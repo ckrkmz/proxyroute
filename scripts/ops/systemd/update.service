@@ -1,0 +1,10 @@
+[Unit]
+Description=Install the latest proxyroute release
+# Started by proxyroute-update.path when the dashboard writes the request file.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/update --from-request
+TimeoutStartSec=15min

@@ -1,0 +1,18 @@
+{
+  "name": "proxyroute-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Unit tests for proxyroute embeddings endpoint",
+  "scripts": {
+    "test": "vitest run --reporter=verbose",
+    "test:watch": "vitest --reporter=verbose"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,25 @@
+name: Gateway checks
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix tests install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+      - run: scripts/ops/check.sh
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          ENABLE_REQUEST_LOGS: "false"
+          DATA_DIR: ${{ runner.temp }}/gateway-build
+      - run: python3 scripts/ops/http-smoke.py

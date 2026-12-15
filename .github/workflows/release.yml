@@ -1,0 +1,82 @@
+name: Release
+# Publishes the installable CLI tarball for every new version, after the
+# gateway checks passed on that exact commit. The release is created as a DRAFT:
+# hosts only install releases whose checksum carries the maintainer's SSH signature,
+# and the signing key is not on GitHub. The maintainer publishes the draft with
+# scripts/ops/sign-release.sh <version>; production then installs it through
+# scripts/ops/update.sh (dashboard "Update now" or `update` on the host).
+on:
+  workflow_run:
+    workflows: ["Gateway checks"]
+    types: [completed]
+    branches: ["main"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Resolve version
+        id: version
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          cli_version="$(node -p 'require("./cli/package.json").version')"
+          [[ "$version" == "$cli_version" ]] || { echo "package.json ($version) and cli/package.json ($cli_version) differ" >&2; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release version: $version" >&2; exit 1; }
+          # The listing includes drafts, which `gh release view <tag>` may not find.
+          if gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name' | grep -qxF "v$version"; then
+            echo "Release v$version already exists; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.skip != 'true'
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm --prefix cli install --ignore-scripts --no-audit --no-fund
+      - if: steps.version.outputs.skip != 'true'
+        name: Build tarball
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm run cli:pack
+          mkdir -p dist
+          mv proxyroute-*.tgz "dist/proxyroute-${{ steps.version.outputs.version }}.tgz"
+      - if: steps.version.outputs.skip != 'true'
+        name: Check tarball contents
+        run: |
+          tgz="dist/proxyroute-${{ steps.version.outputs.version }}.tgz"
+          files="$(tar -tzf "$tgz")"
+          if grep -E '(^|/)(\.env|docs/production-upgrade-plan\.md|AGENTS\.md|.*\.sqlite)$' <<<"$files"; then
+            echo "Tarball contains files that must not ship" >&2; exit 1
+          fi
+          bash scripts/ops/test-update.sh "$tgz"
+      - if: steps.version.outputs.skip != 'true'
+        name: Publish release
+        run: |
+          cd dist
+          name="proxyroute-${{ steps.version.outputs.version }}.tgz"
+          sha256sum "$name" > "$name.sha256"
+          gh release create "v${{ steps.version.outputs.version }}" "$name" "$name.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft \
+            --title "v${{ steps.version.outputs.version }}" \
+            --notes "Build of commit $SHA. Draft until signed with scripts/ops/sign-release.sh. Install with \`update\` on the host or from the dashboard."

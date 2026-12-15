@@ -1,0 +1,48 @@
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { initConsoleLogCapture } = await import("@/lib/consoleLogBuffer");
+    initConsoleLogCapture();
+    if (!["phase-production-build", "phase-export", "phase-static"].includes(process.env.NEXT_PHASE)) {
+      if (process.env.NODE_ENV === "production") {
+        const { default: { validateDashboardStartup } } = await import("../startup-config.cjs");
+        const host = process.env.PROXYROUTE_BIND_HOST ||
+          (process.env.__NEXT_PRIVATE_STANDALONE_CONFIG ? process.env.HOSTNAME : undefined);
+        try {
+          validateDashboardStartup(host, process.env.JWT_SECRET);
+        } catch (error) {
+          const { writeSync } = await import("node:fs");
+          try { writeSync(2, `[startup] Fatal configuration error: ${error.message} Exiting (1)\n`); }
+          finally { process.exit(1); }
+        }
+      }
+      const { initDb } = await import("@/lib/db/index.js");
+      const { startNotifications } = await import("@/lib/notifications/scheduler");
+      try {
+        await initDb(); // Run retention before serving, even when the gateway is idle.
+      } catch (error) {
+        const { FATAL_DB_STARTUP } = await import("@/lib/db/fatalStartupError.js");
+        if (process.env.NODE_ENV === "production" && error?.code === FATAL_DB_STARTUP) {
+          // Flush the redacted diagnostic to the service journal before exiting.
+          const { writeSync } = await import("node:fs");
+          const { redactLogValue } = await import("@/lib/observability/logPrivacy.js");
+          try { writeSync(2, `[startup] Fatal database error: ${redactLogValue(error.message)}; exiting (1)\n`); }
+          finally { process.exit(1); }
+        }
+        throw error;
+      }
+      const { ensureInitialPassword } = await import("@/lib/auth/dashboardPassword");
+      await ensureInitialPassword();
+      startNotifications();
+      const { startModelDiscovery } = await import("@/lib/modelDiscovery/sync.js");
+      startModelDiscovery();
+    }
+
+    // Server-only: lets capabilities.js read the synced catalog without pulling
+    // node:fs into the dashboard's browser bundle.
+    const { installCatalogSource } = await import("open-sse/providers/catalogOverride.js");
+    await installCatalogSource();
+
+    const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
+    startModelCatalogSync();
+  }
+}

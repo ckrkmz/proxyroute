@@ -1,0 +1,2 @@
+export const MAX_KEY_CONNECTIONS = 200;
+export const MAX_KEY_BLOCKED_PROVIDERS = 100;

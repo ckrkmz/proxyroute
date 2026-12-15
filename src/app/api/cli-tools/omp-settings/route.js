@@ -1,0 +1,160 @@
+"use server";
+import { parseYAML, stringifyYAML } from "confbox";
+
+import { NextResponse } from "next/server";
+import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
+import fs from "fs/promises";
+import path from "path";
+import os from "os";
+import { exec } from "child_process";
+import { promisify } from "util";
+
+const execAsync = promisify(exec);
+
+const PROVIDER_ID = "proxyroute";
+const getOmpDir = () => path.join(os.homedir(), ".omp", "agent");
+const getOmpDbPath = () => path.join(getOmpDir(), "agent.db");
+const getOmpModelsYmlPath = () => path.join(getOmpDir(), "models.yml");
+
+const checkOmpInstalled = async () => {
+  const isWindows = os.platform() === "win32";
+  try {
+    const command = isWindows ? "where omp" : "which omp";
+    await execAsync(command, { windowsHide: true });
+    return true;
+  } catch {
+    try {
+      await fs.access(getOmpDbPath());
+      return true;
+    } catch {
+      try {
+        await fs.access(getOmpModelsYmlPath());
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+};
+
+const readModelsYml = async () => {
+  try {
+    return await fs.readFile(getOmpModelsYmlPath(), "utf-8");
+  } catch {
+    return "";
+  }
+};
+
+const hasProxyRouteInYml = (content) => {
+  if (!content) return false;
+  return content.includes("proxyroute:") || content.includes("localhost:20128");
+};
+
+export async function GET() {
+  try {
+    const installed = await checkOmpInstalled();
+    if (!installed) {
+      return NextResponse.json({
+        installed: false,
+        config: null,
+        message: "Oh My Pi is not installed",
+      });
+    }
+
+    const ymlContent = await readModelsYml();
+    const hasProxyRoute = hasProxyRouteInYml(ymlContent);
+
+    return NextResponse.json({
+      installed: true,
+      hasProxyRoute,
+      configPath: getOmpModelsYmlPath(),
+    });
+  } catch (err) {
+    return NextResponse.json({ error: { message: err.message } }, { status: 500 });
+  }
+}
+
+export async function POST(request) {
+  let rawBody;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: { message: "Invalid JSON body" } }, { status: 400 });
+  }
+
+  try {
+    const { baseUrl, apiKey } = rawBody || {};
+    if (!baseUrl) {
+      return NextResponse.json({ error: { message: "baseUrl is required" } }, { status: 400 });
+    }
+
+    const config = parseYAML(await readModelsYml()) || {};
+    config.providers ??= {};
+    const previous = config.providers[PROVIDER_ID];
+    const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : baseUrl + "/v1";
+    const resolvedKey = resolveCliApiKey(apiKey, normalizedBaseUrl, previous?.baseUrl, previous?.apiKey);
+    config.providers[PROVIDER_ID] = { ...previous, baseUrl: normalizedBaseUrl, apiKey: resolvedKey,
+      api: "openai-completions", authHeader: true, disableStrictTools: true, discovery: { type: "proxy" } };
+    const ymlContent = stringifyYAML(config);
+    await fs.mkdir(getOmpDir(), { recursive: true });
+    await fs.writeFile(getOmpModelsYmlPath(), ymlContent, "utf-8");
+
+    // Best-effort update to agent.db if better-sqlite3 or node:sqlite is present
+    try {
+      let Database;
+      try {
+        const mod = await import("better-sqlite3");
+        Database = mod.default || mod;
+      } catch {
+        // fallback ignored
+      }
+      if (Database) {
+        const dbPath = getOmpDbPath();
+        const db = new Database(dbPath);
+        db.prepare("DELETE FROM auth_credentials WHERE provider = ?").run(PROVIDER_ID);
+        db.prepare(
+          "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?)"
+        ).run(
+          PROVIDER_ID,
+          "api_key",
+          JSON.stringify({ apiKey: resolvedKey, baseUrl }),
+          Math.floor(Date.now() / 1000),
+          Math.floor(Date.now() / 1000)
+        );
+        db.close();
+      }
+    } catch {
+      // Non-critical: models.yml is primary
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Oh My Pi settings applied! Run 'omp' and all ProxyRoute models appear under proxyroute in /model.",
+      configPath: getOmpModelsYmlPath(),
+    });
+  } catch (err) {
+    if (err instanceof CliKeySelectionError) return NextResponse.json({ error: { message: err.message } }, { status: 400 });
+    return NextResponse.json({ error: { message: err.message } }, { status: 500 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    let ymlContent = await readModelsYml();
+    const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");
+    ymlContent = ymlContent.replace(regex, "");
+
+    if (ymlContent.trim() === "providers:") {
+      await fs.rm(getOmpModelsYmlPath(), { force: true });
+    } else {
+      await fs.writeFile(getOmpModelsYmlPath(), ymlContent, "utf-8");
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "ProxyRoute removed from Oh My Pi",
+    });
+  } catch (err) {
+    return NextResponse.json({ error: { message: err.message } }, { status: 500 });
+  }
+}

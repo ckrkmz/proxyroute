@@ -1,0 +1,56 @@
+{
+  "name": "proxyroute",
+  "version": "1.0.0",
+  "description": "ProxyRoute CLI - Start and manage ProxyRoute server",
+  "bin": {
+    "proxyroute": "./cli.js"
+  },
+  "files": [
+    "cli.js",
+    "src",
+    "hooks",
+    "app",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "nodemon -I --watch cli.js --watch src --watch hooks --ext js,json cli.js",
+    "build": "node scripts/build-cli.js",
+    "build:tray-arm64": "node scripts/buildTrayArm64.js",
+    "pack:cli": "npm ls --omit=dev --all && npm run build && npm pack --pack-destination ..",
+    "publish:cli": "npm run build && npm publish",
+    "postinstall": "node hooks/postinstall.js",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "enquirer": "2.4.1",
+    "node-forge": "1.4.4",
+    "node-machine-id": "1.1.12",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "confbox": "0.2.4"
+  },
+  "bundleDependencies": true,
+  "comment_sqlite": "ProxyRoute uses node:sqlite or the sql.js bundled in app/node_modules. The community launcher can also install better-sqlite3 outside the install directory to avoid Windows EBUSY errors when updating.",
+  "comment_systray": "The CLI skips the Unix tray; Windows uses PowerShell NotifyIcon. The community launcher can install systray2 outside the install directory.",
+  "comment_tray_arm64": "tray_darwin_arm64 is built by scripts/buildTrayArm64.js (npm run build:tray-arm64) from felixhao28/systray-portable — the same source systray2's binary comes from — and uploaded to the pinned 'tray-binaries' GitHub release. Its sha256 is pinned as ARM64_TRAY_SHA256 in hooks/trayRuntime.js and verified after every download; rebuild and update both together. .github/workflows/tray-binaries.yml builds the same artifact in CI but refuses to publish when the sha diverges from the pin.",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "proxyroute",
+    "cli",
+    "proxy",
+    "ai",
+    "api"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "brace-expansion": "^5.0.13"
+  }
+}

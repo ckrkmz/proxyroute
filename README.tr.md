@@ -1,0 +1,149 @@
+# ProxyRoute
+
+ProxyRoute, kendi sunucunuzda çalıştırabileceğiniz bir yapay zeka yönlendirme ağ geçidi ve yönetim panelidir. Sağlayıcı hesaplarını bağlayabilir, istekleri ortak bir API üzerinden yönlendirebilir, erişimi ve kullanımı yerel olarak yönetebilirsiniz.
+
+![ProxyRoute paneli](docs/images/readme/dashboard.png)
+
+Claude Code, Codex, Cursor ve Cline gibi istemciler, her sağlayıcı bağlantısını ayrı yönetmek yerine ağ geçidini kullanacak şekilde yapılandırılabilir. Panel hesap sağlığını, erişim politikasını ve kullanımı operatöre gösterir.
+
+## İçerik
+
+- Sağlayıcı bağlantıları, model yönlendirme ve OpenAI uyumlu `/v1` ağ geçidi.
+- SQLite kalıcılığı, şifrelenmiş ağ geçidi anahtarı saklama ve yedeklerden hassas anahtarları temizleme.
+- Panel kimlik doğrulaması, SSO (OIDC ve SAML), roller, oturum iptali ve CSRF kontrolleri.
+- Anahtar bazında bütçe, hız ve eşzamanlılık sınırları, son kullanma tarihi ve Daybreak Blue erişim anahtarları.
+- Kullanım analizi, canlı rotalar ve bildirimler; üst sağlayıcı URL günlüklerinde sorgu dizgeleri yer almaz.
+- İmzalı sürüm güncellemeleri ve Linux servis güçlendirme araçları.
+
+## Özellikler
+
+### Canlı görünürlük
+
+![Canlı rotalar](docs/images/readme/live-routes.png)
+
+- Live Routes, devam eden etkinliği hesap, model, istemci ve oturum üzerinden gösterir.
+- Paneldeki sağlık ve son istek görünümleri başarısız trafiğin belirlenmesine yardımcı olur.
+- Sağlayıcı uyarı rozeti, kimlik bilgileri süresi dolan veya testi başarısız olan bağlantıları vurgular.
+- İstek korelasyonu ağ geçidi etkinliğini günlükler ve üst sağlayıcı denemeleriyle ilişkilendirir. Bkz. [istek korelasyonu](docs/architecture/request-correlation.md).
+
+Live Routes küme genelinde değil, süreç yerelinde çalışır. İstem ve yanıt gövdelerini veya ham ağ geçidi anahtarlarını değil, istek üst verilerini kaydeder. Bkz. [Live Routes](docs/architecture/live-routes.md).
+
+### Kullanım ve kotalar
+
+![Kullanım ayrıntıları](docs/images/readme/usage-details.png)
+
+- İstekleri, tokenları, tahmini maliyetleri ve gecikmeleri inceleyin; kullanım analizini CSV veya JSON olarak dışa aktarın.
+- Fiyatlandırma verileri önbelleğe alınmış token ücretlerini ve models.dev kaynaklı bir anlık görüntüyü içerir. Tahminler sağlayıcı faturasının yerine geçmez; bkz. [kullanım analizi](docs/architecture/usage-analytics.md).
+- Abonelik kotalarını izleyebilir ve sağlayıcı kullanım pencereleri için isteğe bağlı otomatik ping kullanabilirsiniz.
+
+### Anahtarlar ve politikalar
+
+![API anahtarları](docs/images/readme/endpoint-keys.png)
+
+- Anahtara sahip, son kullanma tarihi ve dakika, saat, gün veya ay bazında istek sınırı atayın.
+- Token ve maliyet bütçeleri, dakika başına token ve eşzamanlı istek sınırları yapılandırın. Denetimler `/v1` yollarının yanı sıra ağ geçidi takma yollarını da kapsar.
+- Anahtarları belirli sağlayıcı bağlantılarıyla sınırlayın veya anahtar bazında sağlayıcıları engelleyin.
+- Anahtarlar şifrelenmiş olarak ve HMAC doğrulayıcılarıyla saklanır; panelden ve CLI'dan döndürülebilir. Bkz. [anahtar bağlantıları](docs/architecture/key-connections.md) ve [anahtar döndürme](docs/architecture/key-rotation.md).
+- Daybreak Blue ayrı bir erişim programıdır. Blue anahtarları `[1m]` model varyantlarını isteyemez.
+
+### Yönlendirme ve token tasarrufu
+
+![Kombinasyonlar](docs/images/readme/combos.png)
+
+- Kombinasyonlar, yedekleme için sıralı bir model listesini tek ad altında sunar.
+- Hesap seçimi round-robin, ağırlıklı ve en az bağlantı stratejilerini destekler.
+- Ağ geçidi OpenAI, Claude, Gemini ve sağlayıcı biçimleri arasında çeviri yapar; bkz. [yönlendirme](docs/architecture/routing.md).
+- RTK, gürültülü araç çıktılarını azaltabilir. Headroom isteğe bağlı harici bir token tasarrufu servisidir; yan servis kurulumu için [Docker](DOCKER.md) belgesine bakın.
+
+### Yönetim ve güvenlik
+
+- Yönetici ve görüntüleyici rolleri panel yeteneklerini sınırlar. Parolaya ek olarak SAML ve OIDC desteklenir; ilgili SSO ayarları değiştiğinde mevcut oturumlar iptal edilir.
+- Yönetim işlemleri denetlenir. İstek gövdesi kaydı varsayılan olarak kapalıdır ve süreli hata ayıklama oturumu gerektirir; üst sağlayıcı URL günlükleri sorgu dizgelerini değil yalnızca origin ve yolu içerir. Bkz. [günlük gizliliği](docs/architecture/log-privacy.md).
+- Kota, sona erme, sağlayıcı sağlığı ve operasyon uyarıları panel, webhook ve Telegram üzerinden iletilebilir. Bkz. [bildirimler](docs/architecture/notifications.md).
+- İletilen istemci IP başlıklarına yalnızca güvenilir proxy üzerinden geldiklerinde güvenilir. Hassas sağlayıcı ve medya isteklerinde SSRF korumaları bulunur.
+- Panel İngilizce ve Türkçeyi, aranabilir anahtar listesini ve sağlayıcı bağlantı ayarlarını destekler.
+
+
+Bildirim kuralları %80 ve %100 anahtar kotası, yaklaşan anahtar sona ermesi, sağlayıcı yeniden kimlik doğrulaması ve erişilebilirliği, yüksek hata oranı, başarısız sağlık kontrolü, kritik disk kullanımı ve başarısız yedekleri kapsar. Teslimat, yapılandırılmış kanallara ve zamanlayıcıya bağlıdır; bağımsız izlemenin yerini almaz.
+
+## Başlangıç
+
+Yerleşik SQLite sürücüsü için Node.js 22.5 veya üstünü kullanın. Paketin asgari Node.js sürümü 20.18.1'dir; SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
+
+1. İmzalı sürüm arşivini ve sağlama toplamını kurulum kılavuzunda anlatıldığı gibi edinin ve doğrulayın.
+2. Doğrulanmış arşivi kurun: `npm install -g ./proxyroute-<version>.tgz`.
+3. Gizli değerleri ve yazılabilir `DATA_DIR` dizinini yapılandırın, ardından `proxyroute --host 127.0.0.1` komutunu çalıştırın.
+4. `http://localhost:20128/dashboard` adresini açın. Ayarlıysa `INITIAL_PASSWORD`, değilse `DATA_DIR` içindeki oluşturulmuş `initial-password` dosyasını kullanarak giriş yapın; istendiğinde parolanızı değiştirin.
+
+Başlatıcı varsayılan olarak tüm ağ arayüzlerini dinler. Servisi erişime açmadan önce erişimi sınırlandırın, güçlü bir `JWT_SECRET` ayarlayın ve [yapılandırmayı](docs/CONFIGURATION.md) inceleyin. Konteyner kurulumu için [Docker](DOCKER.md) belgesine bakın.
+
+### İstemci bağlama
+
+1. Panelde bir sağlayıcı bağlantısı ekleyin.
+2. Bir ağ geçidi anahtarı oluşturun; erişim politikasını ve sınırlarını seçin.
+3. OpenAI uyumlu istemcinizi `http://localhost:20128/v1` adresine yönlendirin ve ağ geçidi anahtarını istemcinin kimlik bilgileri ayarına girin.
+4. Yapılandırılmış bir model veya kombinasyon seçin. Kullanımı ve istek ayrıntılarını panelde inceleyin.
+
+Ağ geçidi anahtarları hassastır; bunları issue, günlük veya kabuk geçmişine yazmayın. Sağlayıcı istekleri yapılandırılmış üst servislere gider; sağlayıcı kimlik bilgilerini ve gözlemlenebilirlik sistemlerini koruyun.
+
+### Kaynaktan derleme
+
+Bu çatalın çalışma kopyasını edinin ve `main` dalını seçin:
+
+```sh
+git clone https://github.com/ckrkmz/proxyroute.git
+cd proxyroute
+git checkout main
+```
+
+Ardından bağımlılıkları kurup derleyin:
+
+```sh
+cp .env.example .env
+npm install
+npm run build
+npm start
+```
+
+Başlamadan önce örnek gizli değerleri değiştirin. Kaynak kodun `npm start` komutu açıkça `20127` portunu kullanır; CLI ve konteyner varsayılanı `20128`'dir. Derlenmiş çalışma kopyasından CLI arşivi oluşturmak için `npm run cli:pack` çalıştırın; imzalı sürümler ve doğrulama için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
+
+### Temel ayarlar
+
+| Ayar | Amaç |
+| --- | --- |
+| `INITIAL_PASSWORD` | İsteğe bağlı ilk panel parolası; yoksa `DATA_DIR` içindeki `initial-password` dosyasını okuyun. |
+| `JWT_SECRET` | Panel oturumlarını imzalar; loopback dışı bağlantı için gereklidir. |
+| `API_KEY_SECRET` | Ağ geçidi anahtar doğrulamasını korur; örnek değeri değiştirin. |
+| `MACHINE_ID_SALT` | Makine kimlikleri için salt; örnek değeri değiştirin. |
+| `DATA_DIR` | Kalıcı veri dizini; Unix kullanıcısının ev dizinindeki `.proxyroute` varsayılandır. |
+| `TRUSTED_PROXIES` | Güvenilir proxy adımları için isteğe bağlı, virgülle ayrılmış IP veya CIDR listesi. |
+
+SQLite ana veritabanını `DATA_DIR/db/data.sqlite` altında tutar; geçişler başlangıçta çalışır. Güncellemeden önce verileri ve eşleşen gizli değerleri yedekleyin. Tutarlı yedekleme ve kurtarma için [operasyonlara](docs/OPERATIONS.md) bakın.
+
+### Ters proxy kontrol listesi
+
+1. Uygulamaya doğrudan erişimi sınırlandırın ve TLS bağlantısını güvenilir bir proxy üzerinde sonlandırın.
+2. Loopback dışı proxy adımları için `TRUSTED_PROXIES` ayarlayın; rastgele istemcilere güvenmeyin.
+3. Proxy'nin gözlemlediği istemci adresini `X-Forwarded-For` sonuna eklemesini veya başlığı değiştirmesini sağlayın; yalnız `X-Real-IP` kullanılıyorsa onu da üzerine yazın.
+4. Farklı istemciler için giriş ve hız sınırlama davranışını doğrulayın. Bu sürüm `TRUST_PROXY` okumaz.
+5. Proxy üzerinden panel yönetimine güvenmeden önce `tunnelDashboardAccess` ayarını inceleyin.
+
+İmzalı güncellemeler, host güncelleyicisinin kurulumu ve panelden güncelleme için [kurulum](docs/INSTALL.md) ve [operasyonlar](docs/OPERATIONS.md) belgelerine bakın. Konteynerler ise imaj yeniden derlenip dağıtılarak güncellenir.
+
+## Belgeler
+
+- [Kurulum](docs/INSTALL.md) ve [yapılandırma](docs/CONFIGURATION.md)
+- [Operasyon ve kurtarma](docs/OPERATIONS.md) ve [yönetim kılavuzu](docs/ADMINISTRATION.md)
+- [Mimari](docs/ARCHITECTURE.md) ve [proje durumu](docs/PROJECT_STATUS.md)
+- [Mevcut istek akışı](docs/architecture/current-state.md), [RBAC](docs/architecture/rbac.md) ve [bütçe çıkarımı](docs/architecture/budget-inference.md)
+- [CLI](cli/README.md) ve [testler](tests/README.md)
+- [Değişiklik günlüğü](CHANGELOG.md), [motor kuralları](open-sse/AGENTS.md) ve [geliştirici rehberi](CLAUDE.md)
+- [English](README.md)
+
+## Güvenlik bildirimleri
+
+Güvenlik açıklarını herkese açık issue yerine deponun özel güvenlik bildirimi yoluyla iletin. Sağlayıcı kimlik bilgilerini, ağ geçidi anahtarlarını veya hassas günlükleri yayımlamayın.
+
+## Lisans ve kaynak
+
+MIT; [LICENSE](LICENSE) dosyasına bakın. [ProxyRoute](https://github.com/ckrkmz/proxyroute) ve katkıda bulunanların çalışmaları temel alınmıştır. Sürümler `<major>.<minor>.<patch>` biçimindedir.

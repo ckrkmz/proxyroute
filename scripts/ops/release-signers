@@ -1,0 +1,2 @@
+# allowed_signers for proxyroute releases (ssh-keygen -Y verify). Public key only.
+proxyroute-release namespaces="proxyroute-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDVHt+x4I1xpnDwDRQ+l+5K257xEku03PVD/2bHTqKzd
