@@ -56,6 +56,9 @@ docs/*
 !docs/INSTALL.md
 !docs/CONFIGURATION.md
 !docs/CODEX_STT.md
+!docs/images/
+!docs/images/readme/
+!docs/images/readme/*.png
 test/*
 open-sse/test/*
 RM.vn.md
