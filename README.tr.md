@@ -35,6 +35,7 @@ Live Routes küme genelinde değil, süreç yerelinde çalışır. İstem ve yan
 - İstekleri, tokenları, tahmini maliyetleri ve gecikmeleri inceleyin; kullanım analizini CSV veya JSON olarak dışa aktarın.
 - Fiyatlandırma verileri önbelleğe alınmış token ücretlerini ve models.dev kaynaklı bir anlık görüntüyü içerir. Tahminler sağlayıcı faturasının yerine geçmez; bkz. [kullanım analizi](docs/architecture/usage-analytics.md).
 - Abonelik kotalarını izleyebilir ve sağlayıcı kullanım pencereleri için isteğe bağlı otomatik ping kullanabilirsiniz.
+- **Süresi dolan sıfırlama haklarını otomatik kullanma:** Codex ve Claude hesaplarındaki limit sıfırlama hakları kullanılmazsa yanar. Kota izleyicide **Otomatik sıfırlama** açıldığında ProxyRoute hakkı bitişinden 5 dakika önce kullanır. Tüm hesaplar için veya hesap bazında açılabilir; süre 2 ile 60 dakika arasında ayarlanabilir. Kullanılan hak geri alınamadığı için varsayılan olarak kapalıdır.
 
 ### Anahtarlar ve politikalar
 

@@ -166,11 +166,12 @@ export async function getCodexRateLimitResetCredits(accessToken, proxyOptions = 
 
   if (!response.ok) {
     const message = errorMessage(data?.message || data?.error || data?.detail, `Codex reset credits API unavailable (${response.status}).`);
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status });
   }
 
   const credits = Array.isArray(data?.credits) ? data.credits : [];
   return {
+    ...(!Array.isArray(data?.credits) && { unreadable: true }), // not the same as "no credits"
     availableCount: Math.max(0, toFiniteNumber(data?.available_count ?? data?.availableCount, 0)),
     credits: credits.map((credit) => ({
       status: String(credit?.status || "unknown"),
@@ -201,6 +202,7 @@ export async function consumeCodexRateLimitResetCredit(accessToken, redeemReques
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ redeem_request_id: redeemRequestId }),
+      singleAttempt: proxyOptions?.singleAttempt === true, // no automatic resend of an irreversible request
     }, proxyOptions);
 
     const text = await response.text();

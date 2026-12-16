@@ -41,7 +41,7 @@ export async function getClaudeUsage(accessToken, proxyOptions = null, options =
   const stale = (!force && accessToken && usageCache.get(accessToken)?.result) || null;
 
   const promise = (async () => {
-    const result = await fetchClaudeUsageRaw(accessToken, proxyOptions);
+    const result = await fetchClaudeUsageRaw(accessToken, proxyOptions, options);
     // Only cache real quota data, not soft-failure {message: ...} payloads
     if (accessToken && result?.quotas) {
       usageCache.set(accessToken, {
@@ -59,11 +59,12 @@ export async function getClaudeUsage(accessToken, proxyOptions = null, options =
   return promise;
 }
 
-async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
+async function fetchClaudeUsageRaw(accessToken, proxyOptions = null, options = {}) {
   try {
-    // Skip OAuth usage call while this token is cooling down from a recent 429
+    // Skip OAuth usage call while this token is cooling down from a recent 429.
+    // ignoreCooldown: for rare, self-paced reads that cannot wait (a grant about to expire).
     const cooldownUntil = oauthCooldown.get(accessToken);
-    if (cooldownUntil && Date.now() < cooldownUntil) {
+    if (!options?.ignoreCooldown && cooldownUntil && Date.now() < cooldownUntil) {
       return await getClaudeUsageLegacy(accessToken, proxyOptions);
     }
 
@@ -182,7 +183,9 @@ export function parseClaudeResetGrants(block) {
 }
 
 // Spend one reset grant: refills the limits listed in grant.clears. Irreversible.
-export async function consumeClaudeResetGrant(accessToken, grantId, proxyOptions = null) {
+// Pass a stable requestId to make retries of the same spend idempotent.
+// beforeSpend runs right before the spending request; returning false cancels it ({ aborted: true }).
+export async function consumeClaudeResetGrant(accessToken, grantId, proxyOptions = null, requestId = crypto.randomUUID(), beforeSpend = null) {
   if (!accessToken) throw new Error("No Claude access token available. Please re-authorize the connection.");
   if (!/^[a-z0-9_-]{1,40}$/.test(grantId || "")) throw new Error("Invalid reset grant id.");
 
@@ -198,11 +201,13 @@ export async function consumeClaudeResetGrant(accessToken, grantId, proxyOptions
   const profile = await profileRes.json().catch(() => null);
   const orgId = profile?.organization?.uuid;
   if (!profileRes.ok || !orgId) throw new Error(`Cannot resolve Claude organization (${profileRes.status}).`);
+  if (beforeSpend && !(await beforeSpend())) return { ok: false, aborted: true };
 
   const res = await proxyAwareFetch(CLAUDE_CONFIG.resetUrl.replace("{org_id}", orgId), {
     method: "POST",
     headers,
-    body: JSON.stringify({ program: "cedar_ember", grant_id: grantId, request_id: crypto.randomUUID() }),
+    body: JSON.stringify({ program: "cedar_ember", grant_id: grantId, request_id: requestId }),
+    singleAttempt: proxyOptions?.singleAttempt === true, // no automatic resend of an irreversible request
   }, proxyOptions);
   const data = await res.json().catch(() => null);
 

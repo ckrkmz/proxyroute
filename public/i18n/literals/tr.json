@@ -2361,5 +2361,20 @@
   "Could not load model discovery status": "Model keşif durumu yüklenemedi",
   "Model discovery is already running": "Model keşfi zaten çalışıyor",
   "Model discovery could not finish": "Model keşfi tamamlanamadı",
-  "Model discovery status could not be saved": "Model keşif durumu kaydedilemedi"
+  "Model discovery status could not be saved": "Model keşif durumu kaydedilemedi",
+  "Auto-use expiring resets": "Süresi dolan sıfırlama haklarını otomatik kullan",
+  "Uses a reset credit shortly before it expires, so it is not lost. A used credit cannot be restored.": "Sıfırlama hakkını süresi dolmadan hemen önce kullanır; böylece hak yanmaz. Kullanılan hak geri alınamaz.",
+  "Also covers accounts added later. Accounts you set individually below keep their own choice.": "Sonradan eklenen hesapları da kapsar. Aşağıda tek tek ayarladığınız hesaplar kendi seçimini korur.",
+  "Minutes before expiry": "Bitişten kaç dakika önce",
+  "No Codex or Claude accounts support reset credits yet.": "Henüz sıfırlama hakkını destekleyen Codex veya Claude hesabı yok.",
+  "disabled, will not run": "devre dışı, çalışmaz",
+  "Next expiry: {date}": "Sıradaki bitiş: {date}",
+  "Used automatically: {date}": "Otomatik kullanıldı: {date}",
+  "Last attempt failed: {date} ({reason})": "Son deneme başarısız: {date} ({reason})",
+  "Auto-use resets for {name}": "{name} için sıfırlamaları otomatik kullan",
+  "Auto-reset": "Otomatik sıfırlama",
+  "Configure auto-reset": "Otomatik sıfırlamayı ayarla",
+  "Auto-reset is off. Click to configure.": "Otomatik sıfırlama kapalı. Ayarlamak için tıklayın.",
+  "Auto-reset runs {minutes} min before {date}. Click to configure.": "Otomatik sıfırlama {date} tarihinden {minutes} dk önce çalışır. Ayarlamak için tıklayın.",
+  "Auto-reset is on. No expiring credit found yet. Click to configure.": "Otomatik sıfırlama açık. Henüz süresi dolacak hak bulunmadı. Ayarlamak için tıklayın."
 }

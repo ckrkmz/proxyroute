@@ -35,6 +35,7 @@ Live Routes is process-local rather than a cluster-wide view. It records request
 - Explore requests, tokens, estimated costs and latency; export usage analytics as CSV or JSON.
 - Pricing data includes cached-token rates and a snapshot sourced from models.dev. Estimates are not a substitute for provider billing; see [usage analytics](docs/architecture/usage-analytics.md).
 - Subscription quota tracking and optional auto-ping help manage provider usage windows.
+- **Auto-use of expiring resets:** Codex and Claude accounts can hold limit-reset credits that expire if unused. Turn on **Auto-reset** in the quota tracker and ProxyRoute uses such a credit 5 minutes before it expires. Enable it for all accounts or per account, and set the lead time from 2 to 60 minutes. It is off by default because a used credit cannot be restored.
 
 ### Keys and policy
 
