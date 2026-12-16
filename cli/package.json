@@ -1,6 +1,6 @@
 {
   "name": "proxyroute",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ProxyRoute CLI - Start and manage ProxyRoute server",
   "bin": {
     "proxyroute": "./cli.js"
