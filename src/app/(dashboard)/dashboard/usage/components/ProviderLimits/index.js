@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
+import AutoResetModal from "./AutoResetModal";
+import { isAutoUseEnabled } from "@/shared/services/resetCreditAutoUseConfig";
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
 import {
@@ -38,6 +40,7 @@ import {
   ACCOUNT_PAGE_SIZE_MAX,
   ACCOUNT_FILTER_OPTIONS,
   QUOTA_SORT_OPTIONS,
+  formatCreditDate,
 } from "./utils";
 import Card from "@/shared/components/Card";
 import { ConfirmModal, EditConnectionModal } from "@/shared/components";
@@ -127,19 +130,6 @@ function claudeGrantStatus(grant) {
   return grant.useRequiresLimit ? "at limit only" : "unavailable";
 }
 
-function formatCreditDate(value) {
-  if (!value) return "N/A";
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "N/A";
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 function formatTimeRemaining(value) {
   if (!value) return "N/A";
   const diffMs = new Date(value).getTime() - Date.now();
@@ -165,6 +155,8 @@ export default function ProviderLimits() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [autoPingConfigs, setAutoPingConfigs] = useState({ claude: {}, codex: {} });
   const [scheduleConnection, setScheduleConnection] = useState(null);
+  const [autoReset, setAutoReset] = useState(null); // { config, accounts } once loaded
+  const [showAutoReset, setShowAutoReset] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [hasHydratedAutoRefresh, setHasHydratedAutoRefresh] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -612,6 +604,27 @@ export default function ProviderLimits() {
         setQuotaVisibility(s?.quotaVisibility || {});
       })
       .catch(() => {});
+  }, []);
+
+  // Reload with each quota refresh: the scheduler updates expiry and last result on its own.
+  const loadAutoReset = useCallback(async () => {
+    const response = await fetch("/api/usage/reset-credit-auto", { cache: "no-store" }).catch(() => null);
+    if (response?.ok) setAutoReset(await response.json());
+  }, []);
+
+  useEffect(() => {
+    loadAutoReset();
+  }, [loadAutoReset, lastUpdated]);
+
+  const handleSaveAutoReset = useCallback(async (patch) => {
+    const response = await fetch("/api/usage/reset-credit-auto", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Failed to save auto-reset settings");
+    setAutoReset(result);
   }, []);
 
   const handleSaveAutoPing = useCallback(async (connectionId, provider, { reactive, schedule }) => {
@@ -1066,6 +1079,22 @@ export default function ProviderLimits() {
             <span className="hidden sm:inline">Turn on Available</span>
           </button>
 
+          {/* Auto-use reset credits before they expire */}
+          <button
+            type="button"
+            onClick={() => setShowAutoReset(true)}
+            disabled={!autoReset}
+            className="flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-border px-2 text-[12px] text-text-main transition-colors hover:bg-surface-2 disabled:opacity-50"
+            title="Auto-use expiring resets"
+          >
+            <span
+              className={`material-symbols-outlined text-[14px] ${autoReset?.accounts.some((account) => isAutoUseEnabled(autoReset.config, account.id)) ? "text-brand-500" : "text-text-muted"}`}
+            >
+              alarm_on
+            </span>
+            <span className="hidden sm:inline">Auto-reset</span>
+          </button>
+
           {/* Auto-refresh toggle */}
           <button
             onClick={() => setAutoRefresh((prev) => !prev)}
@@ -1128,6 +1157,8 @@ export default function ProviderLimits() {
           const isResettingLimit = resettingLimitId === conn.id;
           const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
           const rawQuotas = quota?.quotas || [];
+          const autoResetAccount = autoReset?.accounts.find((account) => account.id === conn.id);
+          const autoResetOn = Boolean(autoResetAccount) && isAutoUseEnabled(autoReset.config, conn.id);
           const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
           const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
 
@@ -1253,6 +1284,27 @@ export default function ProviderLimits() {
                           </button>
                         </Tooltip>
                       </>
+                    )}
+                    {autoResetAccount && (
+                      <Tooltip
+                        text={!autoResetOn
+                          ? tf("Auto-reset is off. Click to configure.")
+                          : autoResetAccount.nextExpiresAt
+                            ? tf("Auto-reset runs {minutes} min before {date}. Click to configure.", {
+                                minutes: autoReset.config.leadMinutes,
+                                date: formatCreditDate(autoResetAccount.nextExpiresAt),
+                              })
+                            : tf("Auto-reset is on. No expiring credit found yet. Click to configure.")}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setShowAutoReset(true)}
+                          aria-label="Configure auto-reset"
+                          className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors hover:bg-surface-2 ${autoResetOn ? "text-brand-500" : "text-text-muted"}`}
+                        >
+                          <span className="material-symbols-outlined text-[18px]">{autoResetOn ? "alarm_on" : "alarm_off"}</span>
+                        </button>
+                      </Tooltip>
                     )}
                     {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (() => {
                       const cfg = autoPingConfigs[conn.provider] || {};
@@ -1687,6 +1739,16 @@ export default function ProviderLimits() {
           setSelectedConnection(null);
         }}
       />
+
+      {showAutoReset && autoReset && (
+        <AutoResetModal
+          isOpen
+          onClose={() => setShowAutoReset(false)}
+          onSave={handleSaveAutoReset}
+          config={autoReset.config}
+          accounts={autoReset.accounts}
+        />
+      )}
 
       {scheduleConnection && (
         <AutoPingScheduleModal

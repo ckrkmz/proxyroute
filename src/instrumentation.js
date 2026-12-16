@@ -35,6 +35,16 @@ export async function register() {
       startNotifications();
       const { startModelDiscovery } = await import("@/lib/modelDiscovery/sync.js");
       startModelDiscovery();
+      // Started here, not from the dashboard layout: credits must not expire on an API-only server.
+      const { getSettings } = await import("@/lib/db/index.js");
+      const { hasAnyAutoUseEnabled } = await import("@/shared/services/resetCreditAutoUseConfig");
+      const settings = await getSettings();
+      if (hasAnyAutoUseEnabled(settings)) {
+        await import("@/lib/network/initOutboundProxy");
+        const { configureResetCreditAutoUse } = await import("@/shared/services/resetCreditAutoUse");
+        // First tick after a minute, once outbound proxy settings are applied.
+        configureResetCreditAutoUse(settings, { immediate: false });
+      }
     }
 
     // Server-only: lets capabilities.js read the synced catalog without pulling
