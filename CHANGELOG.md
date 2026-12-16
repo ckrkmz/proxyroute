@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Quota tracker: optionally use Codex and Claude limit-reset credits shortly before they expire (5 minutes by default), for all accounts or per account.
 
