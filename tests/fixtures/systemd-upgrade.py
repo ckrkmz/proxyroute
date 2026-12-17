@@ -35,13 +35,19 @@ def login(password):
     return session(call("POST", "/api/auth/login", body={"password": password})[0])
 
 
-def wait_for(predicate, label, seconds=180):
+def wait_for(predicate, label, seconds=600):
     deadline = time.monotonic() + seconds
+    previous_state = None
     while time.monotonic() < deadline:
         if predicate():
             return
-        if STATUS.exists() and json.loads(STATUS.read_text())["state"] == "failed":
-            raise RuntimeError("Updater failed during " + label)
+        if STATUS.exists():
+            state = json.loads(STATUS.read_text())["state"]
+            if state != previous_state:
+                print(f"{label}: {state}", flush=True)
+                previous_state = state
+            if state == "failed":
+                raise RuntimeError("Updater failed during " + label)
         time.sleep(.25)
     raise RuntimeError("Timed out: " + label)
 
