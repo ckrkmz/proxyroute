@@ -42,6 +42,16 @@ it("does not impose a default cap or total deadline", () => {
     expect(() => configure(patch)).toThrow();
 });
 
+it.each(["rate", "ipRate"])("preserves %s refill across denied requests", field => {
+  const acquire = ingress.capacity();
+  const admit = now => acquire("192.0.2.1", { [field]: 1 }, now);
+  admit(0)();
+  admit(0)();
+  for (let now = 100; now < 1000; now += 100) expect(admit(now)).toBeNull();
+  expect(admit(1000)).toBeTypeOf("function");
+  expect(admit(1000)).toBeNull();
+});
+
 it("applies optional capacity per IP and globally and releases once", () => {
   const acquire = ingress.capacity();
   const policy = { ipSlots: 1, slots: 2, ipRate: 1 };

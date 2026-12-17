@@ -27,6 +27,7 @@ Options:
                          ${TOOL_IDS.join(", ")}, all
   --password <pw>        Dashboard password (or env PROXYROUTE_PASSWORD;
                          prompted if omitted — preferred, keeps it out of shell history)
+                         Two-step verification prompts for a code in the terminal.
   --save                 After a successful login, save the password for this server
                          to ~/.proxyroute/connect.env (plain text, mode 600) so later
                          runs skip the prompt. Delete that file to forget it.
@@ -173,8 +174,21 @@ function extractAuthCookie(headers) {
   return null;
 }
 
-async function login(server, password) {
-  const res = await request(`${server}/api/auth/login`, { method: "POST", body: { password } });
+async function promptFactor() {
+  if (!process.stdin.isTTY) throw new Error("Two-step verification requires an interactive terminal or --api-key");
+  const { Password } = require("enquirer");
+  return prompt(new Password({ message: "Authenticator or recovery code" }));
+}
+
+async function login(server, password, readFactor = promptFactor) {
+  const url = `${server}/api/auth/login`;
+  let res = await request(url, { method: "POST", body: { password } });
+  if (res.status === 401 && res.data?.requiresFactor === true) {
+    const code = (await readFactor()).trim();
+    if (!code) throw new Error("A verification code is required");
+    res = await request(url, { method: "POST", body: { password, code } });
+    if (res.status === 401) throw new Error("Login failed: invalid or already used verification code");
+  }
   if (res.status === 200 && res.data?.success) {
     const cookie = extractAuthCookie(res.headers);
     if (!cookie) throw new Error("Login succeeded but server returned no session cookie");
@@ -450,4 +464,4 @@ async function runConnect(argv) {
   return failed || skipped ? 1 : 0;
 }
 
-module.exports = { run, __test__: { parseArgs, normalizeServerUrl, extractAuthCookie, maskKey, Cancelled, loadSavedPassword, savedEnvPath } };
+module.exports = { run, __test__: { login, parseArgs, normalizeServerUrl, extractAuthCookie, maskKey, Cancelled, loadSavedPassword, savedEnvPath } };

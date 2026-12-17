@@ -28,12 +28,10 @@ function capacity() {
   const clients = new Map();
   const total = { active: 0 };
   let sweep = 0;
-  function consume(bucket, rate, now) {
-    if (!rate) return true;
+  function available(bucket, rate, now) {
+    if (!rate) return Infinity;
     const burst = rate * 2;
-    const tokens = bucket.rate === rate ? Math.min(burst, bucket.tokens + Math.max(0, now - bucket.last) * rate / 1000) : burst;
-    Object.assign(bucket, { rate, tokens: Math.max(0, tokens - 1), last: now });
-    return tokens >= 1;
+    return bucket.rate === rate ? Math.min(burst, bucket.tokens + Math.max(0, now - bucket.last) * rate / 1000) : burst;
   }
   return (ip, policy, now = Date.now()) => {
     if (!policy.rate && !policy.ipRate && !policy.slots && !policy.ipSlots) return () => {};
@@ -50,7 +48,12 @@ function capacity() {
       client.seen = now;
       clients.set(ip, client);
     }
-    if ((policy.ipSlots && client.active >= policy.ipSlots) || !consume(client, policy.ipRate, now) || !consume(total, policy.rate, now)) return null;
+    if (policy.ipSlots && client.active >= policy.ipSlots) return null;
+    const perIp = available(client, policy.ipRate, now);
+    const overall = available(total, policy.rate, now);
+    if (perIp < 1 || overall < 1) return null;
+    if (policy.ipRate) Object.assign(client, { rate: policy.ipRate, tokens: perIp - 1, last: now });
+    if (policy.rate) Object.assign(total, { rate: policy.rate, tokens: overall - 1, last: now });
     client.active++;
     total.active++;
     let released = false;
