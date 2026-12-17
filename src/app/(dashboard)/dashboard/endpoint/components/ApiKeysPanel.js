@@ -24,6 +24,7 @@ function writeSelection(id, replace = false) {
 export default function ApiKeysPanel({
   keys,
   requireApiKey,
+  publicApi = false,
   onRequireKey,
   onCreate,
   isRemoteHost,
@@ -126,6 +127,7 @@ export default function ApiKeysPanel({
             </div>
             <Toggle
               checked={requireApiKey}
+              disabled={publicApi}
               aria-label={translate("Require API key")}
               onChange={onRequireKey}
             />

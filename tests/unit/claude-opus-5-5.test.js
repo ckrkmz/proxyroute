@@ -55,11 +55,12 @@ describe("Claude Opus 5.5 request shape", () => {
     expect(body.output_config).toEqual({ effort: "high" });
   });
 
-  it("maps forced tool_choice to auto", () => {
-    expect(prepare({ model: "claude-opus-5-5", tool_choice: { type: "any" } }).tool_choice).toEqual({ type: "auto" });
-    expect(prepare({ model: "claude-opus-5-5", tool_choice: { type: "tool", name: "run", disable_parallel_tool_use: true } }).tool_choice)
-      .toEqual({ type: "auto", disable_parallel_tool_use: true });
-  });
+  it.each([{ type: "any" }, { type: "tool", name: "run", disable_parallel_tool_use: true }])(
+    "rejects unsupported forced tool use (%j)", tool_choice => {
+      expect(() => prepare({ model: "claude-opus-5-5", tool_choice }))
+        .toThrow(expect.objectContaining({ code: "unsupported_feature", param: "tool_choice" }));
+    }
+  );
 
   it("leaves Opus 5 forced tool_choice untouched", () => {
     expect(prepare({ model: "claude-opus-5", tool_choice: { type: "any" } }).tool_choice).toEqual({ type: "any" });
@@ -67,7 +68,7 @@ describe("Claude Opus 5.5 request shape", () => {
 
   it("covers the OpenAI-client path end to end", () => {
     const out = translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "claude-opus-5-5", {
-      model: "claude-opus-5-5", reasoning_effort: "none", tool_choice: "required",
+      model: "claude-opus-5-5", reasoning_effort: "none", tool_choice: "auto",
       tools: [{ type: "function", function: { name: "run", parameters: { type: "object", properties: {} } } }],
       messages: [{ role: "user", content: "hi" }],
     }, true, null, "claude");

@@ -93,8 +93,9 @@ function openaiToGeminiBase(model, body, stream, signature = DEFAULT_THINKING_AG
   if (allowSampling && body.top_k !== undefined) {
     result.generationConfig.topK = body.top_k;
   }
-  if (body.max_tokens !== undefined) {
-    result.generationConfig.maxOutputTokens = body.max_tokens;
+  const cap = body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens;
+  if (cap !== undefined) {
+    result.generationConfig.maxOutputTokens = cap;
   }
 
   // Build tool_call_id -> name map
@@ -146,10 +147,8 @@ function openaiToGeminiBase(model, body, stream, signature = DEFAULT_THINKING_AG
       const content = msg.content;
 
       if (role === ROLE.SYSTEM && body.messages.length > 1) {
-        result.systemInstruction = {
-          role: GEMINI_ROLE.USER,
-          parts: [{ text: typeof content === "string" ? content : extractTextContent(content) }]
-        };
+        result.systemInstruction ??= { role: GEMINI_ROLE.USER, parts: [] };
+        result.systemInstruction.parts.push(...convertOpenAIContentToParts(content));
       } else if (role === ROLE.USER || (role === ROLE.SYSTEM && body.messages.length === 1)) {
         const parts = convertOpenAIContentToParts(content);
         if (parts.length > 0) {
@@ -306,6 +305,11 @@ function openaiToGeminiBase(model, body, stream, signature = DEFAULT_THINKING_AG
     }
   }
 
+  if (body.tool_choice && body.tool_choice !== "auto") {
+    const name = body.tool_choice.function?.name;
+    const mode = body.tool_choice === "none" ? "NONE" : "ANY";
+    result.toolConfig = { functionCallingConfig: { mode, ...(name && { allowedFunctionNames: [name] }) } };
+  }
   result.contents = normalizeGeminiContents(result.contents, model);
   return result;
 }
@@ -367,7 +371,7 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
   }
 
   if (geminiCLI.tools?.length > 0) {
-    envelope.request.toolConfig = {
+    envelope.request.toolConfig = geminiCLI.toolConfig ?? {
       functionCallingConfig: { mode: "VALIDATED" }
     };
   }

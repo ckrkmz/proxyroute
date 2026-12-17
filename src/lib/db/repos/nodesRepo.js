@@ -1,10 +1,10 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
-import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { decodeConfig, encodeConfig } from "../helpers/providerEncryption.js";
 
-function rowToNode(row) {
+function rowToNode(db, row) {
   if (!row) return null;
-  const extra = parseJson(row.data, {});
+  const extra = decodeConfig(db, "providerNodes", row);
   return {
     ...extra,
     id: row.id,
@@ -15,20 +15,20 @@ function rowToNode(row) {
   };
 }
 
-function nodeToRow(n) {
+function nodeToRow(db, n) {
   const { id, type, name, createdAt, updatedAt, ...rest } = n;
   return {
     id,
     type: type ?? null,
     name: name ?? null,
-    data: stringifyJson(rest),
+    data: encodeConfig(db, "providerNodes", id, rest),
     createdAt,
     updatedAt,
   };
 }
 
 function upsert(db, n) {
-  const r = nodeToRow(n);
+  const r = nodeToRow(db, n);
   db.run(
     `INSERT INTO providerNodes(id, type, name, data, createdAt, updatedAt)
      VALUES(?, ?, ?, ?, ?, ?)
@@ -44,12 +44,12 @@ export async function getProviderNodes(filter = {}) {
   const params = [];
   if (filter.type) { where.push("type = ?"); params.push(filter.type); }
   const sql = `SELECT * FROM providerNodes${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
-  return db.all(sql, params).map(rowToNode);
+  return db.all(sql, params).map(row => rowToNode(db, row));
 }
 
 export async function getProviderNodeById(id) {
   const db = await getAdapter();
-  return rowToNode(db.get(`SELECT * FROM providerNodes WHERE id = ?`, [id]));
+  return rowToNode(db, db.get(`SELECT * FROM providerNodes WHERE id = ?`, [id]));
 }
 
 export async function createProviderNode(data) {
@@ -75,7 +75,7 @@ export async function updateProviderNode(id, data) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerNodes WHERE id = ?`, [id]);
     if (!row) return;
-    const merged = { ...rowToNode(row), ...data, updatedAt: new Date().toISOString() };
+    const merged = { ...rowToNode(db, row), ...data, updatedAt: new Date().toISOString() };
     upsert(db, merged);
     result = merged;
   });
@@ -88,7 +88,7 @@ export async function deleteProviderNode(id) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerNodes WHERE id = ?`, [id]);
     if (!row) return;
-    removed = rowToNode(row);
+    removed = rowToNode(db, row);
     db.run(`DELETE FROM providerNodes WHERE id = ?`, [id]);
     db.run(`DELETE FROM kv WHERE scope = 'customModels' AND key LIKE ?`, [`${id}|%`]);
   });

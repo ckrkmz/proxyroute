@@ -16,7 +16,6 @@ export async function register() {
         }
       }
       const { initDb } = await import("@/lib/db/index.js");
-      const { startNotifications } = await import("@/lib/notifications/scheduler");
       try {
         await initDb(); // Run retention before serving, even when the gateway is idle.
       } catch (error) {
@@ -30,21 +29,36 @@ export async function register() {
         }
         throw error;
       }
-      const { ensureInitialPassword } = await import("@/lib/auth/dashboardPassword");
-      await ensureInitialPassword();
-      startNotifications();
-      const { startModelDiscovery } = await import("@/lib/modelDiscovery/sync.js");
-      startModelDiscovery();
-      // Started here, not from the dashboard layout: credits must not expire on an API-only server.
-      const { getSettings } = await import("@/lib/db/index.js");
-      const { hasAnyAutoUseEnabled } = await import("@/shared/services/resetCreditAutoUseConfig");
-      const settings = await getSettings();
-      if (hasAnyAutoUseEnabled(settings)) {
-        await import("@/lib/network/initOutboundProxy");
-        const { configureResetCreditAutoUse } = await import("@/shared/services/resetCreditAutoUse");
-        // First tick after a minute, once outbound proxy settings are applied.
-        configureResetCreditAutoUse(settings, { immediate: false });
+      const { ensureInitialPassword, usesDefaultPassword } = await import("@/lib/auth/dashboardPassword");
+      const initial = await ensureInitialPassword();
+      if (process.env.PROXYROUTE_PUBLIC_HOST) {
+        const { default: { publicPolicyError } } = await import("../public-ingress.cjs");
+        const problem = !process.env.PROXYROUTE_BIND_HOST || !process.env.PROXYROUTE_PEER_TOKEN
+          ? "Start public API mode with custom-server.js."
+          : publicPolicyError(initial) || (await usesDefaultPassword(initial) && "Complete local password setup first.");
+        if (problem) {
+          const { writeSync } = await import("node:fs");
+          writeSync(2, `[startup] Public API refused: ${problem} Remove PROXYROUTE_PUBLIC_HOST to repair locally.\n`);
+          process.exit(1);
+        }
       }
+      const { finishUpgradeHandoff } = await import("@/lib/db/upgradeHandoff.js");
+      await finishUpgradeHandoff(async () => {
+        const { startNotifications } = await import("@/lib/notifications/scheduler");
+        startNotifications();
+        const { startModelDiscovery } = await import("@/lib/modelDiscovery/sync.js");
+        startModelDiscovery();
+        // Started here, not from the dashboard layout: credits must not expire on an API-only server.
+        const { getSettings } = await import("@/lib/db/index.js");
+        const { hasAnyAutoUseEnabled } = await import("@/shared/services/resetCreditAutoUseConfig");
+        const settings = await getSettings();
+        if (hasAnyAutoUseEnabled(settings)) {
+          await import("@/lib/network/initOutboundProxy");
+          const { configureResetCreditAutoUse } = await import("@/shared/services/resetCreditAutoUse");
+          // First tick after a minute, once outbound proxy settings are applied.
+          configureResetCreditAutoUse(settings, { immediate: false });
+        }
+      });
     }
 
     // Server-only: lets capabilities.js read the synced catalog without pulling

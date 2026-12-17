@@ -72,6 +72,11 @@ export function installPxpipe() {
 }
 
 async function runInstall() {
+  if (process.env.NODE_ENV === "production" || process.env.PROXYROUTE_BUNDLED_RUNTIME === "1") {
+    const err = new Error("PXPIPE downloads are disabled in production. Ask the host administrator to provision it.");
+    err.code = "RUNTIME_INSTALL_DISABLED";
+    throw err;
+  }
   const npm = findNpm();
   if (!npm) {
     const err = new Error("npm not found on PATH — Node.js/npm is required to install PXPIPE");

@@ -1,4 +1,5 @@
-import { hasMaskedSettingsMetadata, MaskedSecretError, maskSettingsMetadata, restoreSettingsMetadata } from "@/lib/secretMasking.js";
+import { dashboardSettings } from "@/lib/dashboardSettings.js";
+import { hasMaskedSettingsMetadata, MaskedSecretError, restoreSettingsMetadata } from "@/lib/secretMasking.js";
 import { isCompressionProfile } from "open-sse/config/compressionProfiles.js";
 import { validateHeadroomUrl } from "@/lib/headroom/transport.js";
 import { audit, auditActor } from "@/lib/observability/audit";
@@ -27,29 +28,32 @@ const PROTECTED_SETTING_KEYS = ["password", "generatedPasswordPending", "mitmSud
 export async function GET(request) {
   try {
     const settings = await getSettings();
-    const { password, oidcClientSecret, mitmSudoEncrypted, ...safeSettings } = settings;
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
     
     return NextResponse.json({ 
-      ...maskSettingsMetadata(safeSettings),
+      ...dashboardSettings(settings),
       enableRequestLogs,
       canManageLogs: !!request?.cookies && !(await requireDashboardAdmin(request, { requireCredential: true })),
       enableTranslator,
       logRetentionMaxDays: maxLogRetentionDays(),
-      hasPassword: !!password
+      hasPassword: !!settings.password
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
-    console.log("Error getting settings:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Cannot read settings" }, { status: 500 });
   }
 }
 
 export async function PATCH(request) {
   try {
-    let body = await request.json();
+    let body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Expected a settings object" }, { status: 400 });
+    }
+    // Only the dedicated endpoints may replace headers or arm automatic resets.
+    delete body.providerOverrides;
+    delete body.resetCreditAutoUse;
     if (hasMaskedSettingsMetadata(body)) body = restoreSettingsMetadata(body, await getSettings());
 
     if (Object.hasOwn(body, "compressionProfile") && !isCompressionProfile(body.compressionProfile))
@@ -94,12 +98,15 @@ export async function PATCH(request) {
 
       const salt = await bcrypt.genSalt(10);
       body.password = await bcrypt.hash(body.newPassword, salt);
-      delete body.newPassword;
-      delete body.currentPassword;
     }
+    delete body.newPassword;
+    delete body.currentPassword;
 
     if (Object.prototype.hasOwnProperty.call(body, "oidcClientSecret")) {
-      if (!body.oidcClientSecret || !String(body.oidcClientSecret).trim()) {
+      if (typeof body.oidcClientSecret !== "string" || body.oidcClientSecret.trim() === "***") {
+        return NextResponse.json({ error: "Enter a valid OIDC client secret" }, { status: 400 });
+      }
+      if (!body.oidcClientSecret.trim()) {
         delete body.oidcClientSecret;
       }
     }
@@ -153,12 +160,10 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[AutoPing] settings update failed:", error.message));
     }
 
-    const { password, oidcClientSecret, mitmSudoEncrypted, ...safeSettings } = settings;
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
-    return NextResponse.json(maskSettingsMetadata(safeSettings), { headers: SETTINGS_RESPONSE_HEADERS });
+    return NextResponse.json(dashboardSettings(settings), { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
+    if (error.code === "PUBLIC_API_POLICY") return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof MaskedSecretError) return NextResponse.json({ error: error.message }, { status: 400 });
-    console.log("Error updating settings:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Cannot update settings" }, { status: 500 });
   }
 }

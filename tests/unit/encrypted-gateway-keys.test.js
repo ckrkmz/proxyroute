@@ -1,3 +1,4 @@
+import { configurationFixture } from "../helpers/configurationFixture.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -165,9 +166,10 @@ describe.each([["native", createNodeSqliteAdapter], ["sql.js", createSqlJsAdapte
     expect(fs.readFileSync(kek)).toHaveLength(32);
     const first = await repo.createApiKey("one", "machine"), second = await repo.createApiKey("two", "machine");
     const read = id => db.get("SELECT key_ciphertext FROM apiKeys WHERE id=?", [id]).key_ciphertext;
-    const before = read(first.id), dump = await repo.exportDb();
+    const before = read(first.id), dump = await configurationFixture(repo);
     expect(dump.apiKeys[0].key).toBe(first.key);
-    expect(await repo.importDb(dump)).toEqual(dump);
+    await repo.importDb(dump);
+    expect(await configurationFixture(repo)).toEqual(dump);
     expect(read(first.id).split(":")[1]).not.toBe(before.split(":")[1]);
     const current = read(first.id);
     db.run("UPDATE apiKeys SET key_ciphertext=? WHERE id=?", [read(second.id), first.id]);

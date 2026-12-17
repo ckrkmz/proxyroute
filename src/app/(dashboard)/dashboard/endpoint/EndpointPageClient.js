@@ -68,6 +68,7 @@ export default function APIPageClient({ machineId }) {
   const [confirmState, setConfirmState] = useState(null);
 
   const [requireApiKey, setRequireApiKey] = useState(false);
+  const [publicApiHost, setPublicApiHost] = useState(null);
   const [requireLogin, setRequireLogin] = useState(true);
   const [hasPassword, setHasPassword] = useState(true);
  const [tunnelDashboardAccess, setTunnelDashboardAccess] = useState(false);
@@ -209,6 +210,7 @@ export default function APIPageClient({ machineId }) {
   ]).then(async ([settingsData, statusRes]) => {
       if (settingsData) {
         setRequireApiKey(settingsData.requireApiKey || false);
+        setPublicApiHost(settingsData.publicApiHost || null);
         setRequireLogin(settingsData.requireLogin !== false);
         setHasPassword(settingsData.hasPassword || false);
         setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
@@ -788,6 +790,9 @@ export default function APIPageClient({ machineId }) {
             copied={copied}
             onCopy={copy}
           />
+          {publicApiHost ? (
+            <EndpointRow label="Public" url={`https://${publicApiHost}/v1`} copyId="public_url" copied={copied} onCopy={copy} />
+          ) : <>
           {/* Cloudflare Tunnel */}
           <div className="flex items-center gap-2">
             <span className={`text-xs font-mono px-1.5 py-0.5 rounded shrink-0 min-w-[88px] text-center ${
@@ -964,6 +969,7 @@ export default function APIPageClient({ machineId }) {
               </Button>
             )}
           </div>
+          </>}
         </div>
 
         {/* Pre-enable security gate banner */}
@@ -1019,6 +1025,7 @@ export default function APIPageClient({ machineId }) {
       <ApiKeysPanel
         keys={keys}
         requireApiKey={requireApiKey}
+        publicApi={!!publicApiHost}
         onRequireKey={handleRequireApiKey}
         onCreate={() => setShowAddModal(true)}
         isRemoteHost={isRemoteHost}

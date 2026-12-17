@@ -16,8 +16,10 @@ beforeEach(() => {
   vi.resetModules();
   // The real proxy module replaces global fetch when it loads.
   vi.stubGlobal("fetch", proxyAwareFetch);
+  vi.stubEnv("PROXYROUTE_IFLOW_CLIENT_SECRET", "fixture");
+  vi.stubEnv("PROXYROUTE_IFLOW_CLIENT_ID", "local-client");
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
   return proxyAwareFetch.mockResolvedValue({
@@ -38,8 +40,18 @@ describe("refreshAccessToken — config-driven profiles", () => {
     const [, init] = fm.mock.calls[0];
     expect(init.headers["Authorization"]).toMatch(/^Basic /);
     const body = new URLSearchParams(init.body);
-    expect(body.get("client_id")).toBeTruthy();
-    expect(body.get("client_secret")).toBeTruthy();
+    expect(body.get("client_id")).toBe("local-client");
+    expect(body.get("client_secret")).toBe("fixture");
+  });
+
+  it("does not send unconfigured iFlow or Edge voice requests", async () => {
+    vi.stubEnv("PROXYROUTE_IFLOW_CLIENT_SECRET", "");
+    vi.stubEnv("PROXYROUTE_EDGE_VOICES_TOKEN", "");
+    const { refreshAccessToken } = await import("open-sse/services/tokenRefresh/providers.js");
+    const { fetchEdgeTtsVoices } = await import("open-sse/handlers/ttsProviders/edgeTts.js");
+    expect(await refreshAccessToken("iflow", "old", {})).toBeNull();
+    await expect(fetchEdgeTtsVoices()).rejects.toThrow("PROXYROUTE_EDGE_VOICES_TOKEN");
+    expect(proxyAwareFetch).not.toHaveBeenCalled();
   });
 
   it("github: omits client_secret when config has none", async () => {

@@ -1,7 +1,8 @@
 import { endCaptureWindow, logRetentionDays } from "../logRetention.js";
 import { COMPRESSION_PROFILES, isCompressionProfile } from "../../../../open-sse/config/compressionProfiles.js";
 import { getAdapter } from "../driver.js";
-import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import ingress from "../../../../public-ingress.cjs";
+import { decodeConfig, encodeConfig } from "../helpers/providerEncryption.js";
 
 import { nextSessionEpoch, normalizeRoleList, sessionEpoch } from "../../auth/dashboardRoles.js";
 
@@ -82,8 +83,8 @@ const DEFAULT_SETTINGS = {
 
 async function readRaw() {
   const db = await getAdapter();
-  const row = db.get(`SELECT data FROM settings WHERE id = 1`);
-  return row ? parseJson(row.data, {}) : {};
+  const row = db.get(`SELECT id, data FROM settings WHERE id = 1`);
+  return row ? decodeConfig(db, "settings", row) : {};
 }
 
 // Merge raw settings with defaults; backward-compat for missing keys
@@ -148,12 +149,16 @@ export async function updateSettings(updates, { revokeSessions = false, provider
     const deriveUpdates = typeof updates === "function";
     // Serialize password provisioning before publishing its file.
     if (deriveUpdates) db.run("UPDATE settings SET data = data WHERE id = 1");
-    const row = db.get(`SELECT data FROM settings WHERE id = 1`);
-    const current = row ? parseJson(row.data, {}) : {};
+    const row = db.get(`SELECT id, data FROM settings WHERE id = 1`);
+    const current = row ? decodeConfig(db, "settings", row) : {};
     if (expectedSessionEpoch !== undefined && sessionEpoch(current) !== expectedSessionEpoch) return;
     const patch = deriveUpdates ? updates(current) : updates;
     if (!patch) return;
     next = { ...current, ...patch, sessionEpoch: current.sessionEpoch ?? 0 };
+    if (process.env.PROXYROUTE_PUBLIC_HOST) {
+      const problem = ingress.publicPolicyError({ ...DEFAULT_SETTINGS, ...next });
+      if (problem) throw Object.assign(new Error(problem), { code: "PUBLIC_API_POLICY" });
+    }
     if (Object.hasOwn(patch, "password") && patch.generatedPasswordPending !== true) {
       delete next.generatedPasswordPending;
     }
@@ -174,7 +179,7 @@ export async function updateSettings(updates, { revokeSessions = false, provider
     }
     db.run(
       `INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
-      [stringifyJson(next)],
+      [encodeConfig(db, "settings", 1, next)],
     );
   });
   return next ? mergeWithDefaults(next) : null;
@@ -195,20 +200,36 @@ export async function getCloudUrl() {
   );
 }
 
+// A configuration file must never transfer control of the destination host.
+const hostSettings = new Set([
+  "password", "generatedPasswordPending", "sessionEpoch", "debugBodyLoggingUntil",
+  "requireLogin", "requireApiKey", "authMode", "baseUrl", "cloudEnabled", "cloudUrl",
+  "tunnelEnabled", "tunnelDashboardAccess", "tunnelUrl", "tunnelProvider",
+  "tailscaleEnabled", "tailscaleUrl", "mitmSudoEncrypted", "mitmEnabled", "dnsToolEnabled",
+  "resetCreditAutoUse", "claudeAutoPing", "codexAutoPing",
+]);
+const hostOnly = name => hostSettings.has(name) || /^(oidc|saml|sso)/i.test(name);
+const portable = settings => Object.fromEntries(Object.entries(settings).filter(([name]) =>
+  !hostOnly(name) && name !== "currentPassword" && name !== "newPassword"));
+
 export async function exportSettings() {
-  // Epoch belongs to this installation, not to a portable settings dump.
-  const settings = await readRaw();
-  delete settings.sessionEpoch;
-  delete settings.debugBodyLoggingUntil;
-  return settings;
+  return portable(await readRaw());
+}
+
+export function restoredSettings(db, incoming) {
+  const row = db.get("SELECT id, data FROM settings WHERE id = 1");
+  const current = row ? decodeConfig(db, "settings", row) : {};
+  const local = Object.fromEntries(Object.entries(current).filter(([name]) => hostOnly(name)));
+  return { ...portable(incoming), ...local, debugBodyLoggingUntil: null, sessionEpoch: nextSessionEpoch(current) };
 }
 
 // Closing the old window and publishing its replacement must commit together.
 export async function updateDebugCaptureWindow(until) {
+  if (until && process.env.PROXYROUTE_PUBLIC_HOST) throw new Error("Body capture is disabled in public API mode");
   const db = await getAdapter();
   db.transaction(() => {
     endCaptureWindow(db);
-    db.run(`INSERT INTO settings(id,data) VALUES(1,json_object('debugBodyLoggingUntil',?))
-      ON CONFLICT(id) DO UPDATE SET data=json_set(settings.data,'$.debugBodyLoggingUntil',?)`, [until, until]);
+    db.run(`INSERT INTO settings(id,data) VALUES(1,?)
+      ON CONFLICT(id) DO UPDATE SET data=json_set(settings.data,'$.debugBodyLoggingUntil',?)`, [encodeConfig(db, "settings", 1, { debugBodyLoggingUntil: until }), until]);
   });
 }

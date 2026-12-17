@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const { pathToFileURL } = require("url");
 const { parseTrustedProxies, resolveClientIp, stripUntrustedForwarding } = require("./trusted-proxies.cjs");
 const { validateDashboardStartup, resolveH2cBodyLimit } = require("./startup-config.cjs");
+const { validatePublicHost, ingressDecision, publicTimeoutMs } = require("./public-ingress.cjs");
 
 const origCreate = http.createServer.bind(http);
 const H2C_BODY_TIMEOUT_MS = 30_000;
@@ -72,10 +73,30 @@ http.createServer = (...args) => {
   const rest = args.filter((a) => typeof a !== "function");
   if (!handler) return origCreate(...args);
   const wrapped = (req, res) => {
+    if (globalThis.__proxyRouteHandoff && (req.method !== "GET" || req.url !== "/api/health")) {
+      res.writeHead(503, { "Retry-After": "2" });
+      res.end("Update in progress");
+      return;
+    }
     const socketIp = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "";
     const xff = req.headers["x-forwarded-for"];
     const viaProxy = ["forwarded", "x-forwarded-for", "x-real-ip", "x-forwarded-host", "x-forwarded-proto"]
       .some((header) => req.headers[header] !== undefined);
+    if (process.env.PROXYROUTE_PUBLIC_HOST) {
+      const status = ingressDecision(process.env.PROXYROUTE_PUBLIC_HOST, req, viaProxy);
+      if (status) {
+        res.writeHead(status, { "Cache-Control": "no-store", "Content-Type": "application/json",
+          "X-Request-Id": crypto.randomUUID(), Connection: "close" });
+        res.end(JSON.stringify({ error: status === 401 ? "API key required" : status === 413 ? "Body exceeds size limit" : "Not available" }));
+        return;
+      }
+      if (viaProxy) {
+        // A busy SSE stream can defeat an idle timeout. Close the transport
+        // at the deadline so Next also aborts the request's upstream signal.
+        const timer = setTimeout(() => res.destroy(), publicTimeoutMs(process.env));
+        res.once("close", () => clearTimeout(timer));
+      }
+    }
     const ip = resolveClientIp(socketIp, xff, getTrustedProxies(), {
       realIp: req.headers["x-real-ip"],
       hasForwarding: viaProxy,
@@ -100,6 +121,9 @@ http.createServer = (...args) => {
       const bindHost = (typeof hostname === "string" && hostname) || "0.0.0.0";
       try {
         validateDashboardStartup(bindHost, process.env.JWT_SECRET);
+        if (process.env.PROXYROUTE_PUBLIC_HOST) {
+          validatePublicHost(process.env.PROXYROUTE_PUBLIC_HOST, bindHost, process.env);
+        }
       } catch (error) {
         fs.writeSync(2, `[startup] Fatal configuration error: ${error.message} Exiting (1)\n`);
         process.exit(1);
@@ -115,6 +139,10 @@ http.createServer = (...args) => {
   // JBR 25 sends h2c upgrades that the HTTP/1.1 server would otherwise close.
   server.emit = function (event, ...eventArgs) {
     const [req, socket, head] = eventArgs;
+    if (process.env.PROXYROUTE_PUBLIC_HOST && (event === "upgrade" || event === "connect")) {
+      socket.destroy();
+      return true;
+    }
     if (event !== "upgrade" || String(req.headers.upgrade || "").toLowerCase() !== "h2c") {
       return origEmit.call(this, event, ...eventArgs);
     }

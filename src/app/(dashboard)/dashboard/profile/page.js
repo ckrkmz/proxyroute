@@ -685,23 +685,15 @@ export default function ProfilePage() {
     }
   };
 
-  const reloadSettings = async () => {
-    try {
-      const res = await fetch("/api/settings");
-      if (!res.ok) return;
-      const data = await res.json();
-      setSettings(data);
-    } catch (err) {
-      console.error("Failed to reload settings:", err);
-    }
-  };
-
-  const handleExportDatabase = async (password) => {
+  const handleExportDatabase = async (mode, password, backupPassword) => {
+    const summary = mode === "summary";
     setDbLoading(true);
     setDbStatus({ type: "", message: "" });
     try {
       const res = await fetch("/api/settings/database", {
-        headers: { "x-pr-password": password },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: mode, password, backupPassword }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -715,13 +707,15 @@ export default function ProfilePage() {
       const anchor = document.createElement("a");
       const stamp = new Date().toISOString().replace(/[.:]/g, "-");
       anchor.href = url;
-      anchor.download = `proxyroute-backup-${stamp}.json`;
+      anchor.download = `proxyroute-${summary ? "configuration-summary" : "encrypted-config"}-${stamp}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
 
-      setDbStatus({ type: "success", message: "Database backup downloaded" });
+      setDbStatus({ type: "success", message: summary
+        ? "Configuration summary downloaded. It cannot be used for recovery."
+        : "Encrypted configuration downloaded. Keep your backup password separately." });
     } catch (err) {
       setDbStatus({ type: "error", message: err.message || "Failed to export database" });
     } finally {
@@ -738,18 +732,22 @@ export default function ProfilePage() {
     setDbAuth({ open: true, mode: "import", password: "" });
   };
 
-  const runImportDatabase = async (password) => {
+  const runImportDatabase = async (password, backupPassword) => {
     const file = pendingImportRef.current;
     if (!file) return;
     setDbLoading(true);
     try {
+      if (file.size > 24 * 1024 * 1024) throw new Error("Backup exceeds the 24 MiB file limit.");
       const raw = await file.text();
       const payload = JSON.parse(raw);
+      if (payload?.format === "proxyroute-configuration-summary-v1") {
+        throw new Error("A configuration summary cannot be restored. Select an encrypted backup.");
+      }
 
       const res = await fetch("/api/settings/database", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, password }),
+        body: JSON.stringify({ action: "import", archive: payload, password, backupPassword }),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -757,8 +755,7 @@ export default function ProfilePage() {
         throw new Error(data.error || "Failed to import database");
       }
 
-      await reloadSettings();
-      setDbStatus({ type: "success", message: "Database imported successfully" });
+      window.location.replace("/login");
     } catch (err) {
       setDbStatus({ type: "error", message: err.message || "Invalid backup file" });
     } finally {
@@ -768,11 +765,15 @@ export default function ProfilePage() {
   };
 
   // Confirm password modal, then run export or import.
+  const isSummary = dbAuth.mode === "summary";
+  const canConfirmBackup = dbAuth.password && (isSummary || (dbAuth.backupPassword?.trim().length >= 16 &&
+    (dbAuth.mode === "import" || (dbAuth.password !== dbAuth.backupPassword && dbAuth.repeat === dbAuth.backupPassword))));
   const handleDbAuthConfirm = async () => {
-    const { mode, password } = dbAuth;
+    if (!canConfirmBackup) return;
+    const { mode, password, backupPassword } = dbAuth;
     setDbAuth({ open: false, mode: "", password: "" });
-    if (mode === "export") await handleExportDatabase(password);
-    else if (mode === "import") await runImportDatabase(password);
+    if (mode === "export" || mode === "summary") await handleExportDatabase(mode, password, backupPassword);
+    else if (mode === "import") await runImportDatabase(password, backupPassword);
   };
 
   const observabilityEnabled = settings.enableObservability === true;
@@ -880,15 +881,24 @@ export default function ProfilePage() {
                 <p className="text-[13px] text-text-muted font-mono break-all">~/.proxyroute/db/data.sqlite</p>
               </div>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
               <Button
                 variant="secondary"
                 icon="download"
-                onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
-                loading={dbLoading}
+                onClick={() => setDbAuth({ open: true, mode: "summary", password: "" })}
+                disabled={dbLoading}
                 className="w-full sm:w-auto"
               >
-                Download Backup
+                Export configuration summary
+              </Button>
+              <Button
+                variant="outline"
+                icon="lock"
+                onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
+                disabled={dbLoading}
+                className="w-full sm:w-auto"
+              >
+                Create encrypted backup
               </Button>
               <Button
                 variant="outline"
@@ -897,7 +907,7 @@ export default function ProfilePage() {
                 disabled={dbLoading}
                 className="w-full sm:w-auto"
               >
-                Import Backup
+                Restore encrypted backup
               </Button>
               <input
                 ref={importFileRef}
@@ -949,13 +959,13 @@ export default function ProfilePage() {
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-[13px] sm:text-[13px]">Require login</p>
                 <p className="text-[13px] text-text-muted">
-                  When ON, dashboard requires password. When OFF, access without login.
+                  {settings.publicApiHost ? "Login is required while the public API is enabled." : "When ON, dashboard requires password. When OFF, access without login."}
                 </p>
               </div>
               <Toggle
                 checked={settings.requireLogin === true}
                 onChange={() => updateRequireLogin(!settings.requireLogin)}
-                disabled={loading}
+                disabled={loading || !!settings.publicApiHost}
               />
             </div>
             {settings.requireLogin === true && (
@@ -1773,30 +1783,45 @@ export default function ProfilePage() {
       <Modal
         isOpen={dbAuth.open}
         onClose={() => setDbAuth({ open: false, mode: "", password: "" })}
-        title="Confirm Password"
+        title={isSummary ? "Export configuration summary" : dbAuth.mode === "export" ? "Encrypt configuration" : "Restore configuration"}
         size="sm"
         footer={
           <>
             <Button variant="ghost" onClick={() => setDbAuth({ open: false, mode: "", password: "" })} disabled={dbLoading}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!dbAuth.password}>
+            <Button variant="primary" onClick={handleDbAuthConfirm} loading={dbLoading} disabled={!canConfirmBackup}>
               Confirm
             </Button>
           </>
         }
       >
         <p className="text-text-muted mb-3 text-[13px]">
-          Enter your current password to {dbAuth.mode === "export" ? "export" : "import"} the database.
+          {isSummary
+            ? "Download a JSON report with provider types, connection priorities and resource counts. It excludes credentials, names and addresses. This report cannot restore a configuration."
+            : dbAuth.mode === "export"
+            ? "Choose a separate backup password (at least 16 characters). Keep it safe: it cannot be recovered. This file contains credentials but excludes usage and budget history."
+            : "This restores provider configuration and signs everyone out. Your current password, SSO and access requirements stay in place. Enter the current dashboard password and the backup password."}
+          {!isSummary && " Metered keys or changes to gateway key identities or access permissions require a full SQLite restore."}
         </p>
         <Input
           type="password"
           value={dbAuth.password}
           onChange={(e) => setDbAuth((s) => ({ ...s, password: e.target.value }))}
-          onKeyDown={(e) => { if (e.key === "Enter" && dbAuth.password) handleDbAuthConfirm(); }}
-          placeholder="Current password"
+          placeholder="Current dashboard password"
+          autoComplete="current-password"
           autoFocus
         />
+        {!isSummary && (
+          <Input type="password" placeholder="Backup password" autoComplete="new-password"
+            value={dbAuth.backupPassword || ""}
+            onChange={(e) => setDbAuth(s => ({ ...s, backupPassword: e.target.value }))} />
+        )}
+        {dbAuth.mode === "export" && (
+          <Input type="password" placeholder="Repeat backup password" autoComplete="new-password"
+            value={dbAuth.repeat || ""}
+            onChange={(e) => setDbAuth(s => ({ ...s, repeat: e.target.value }))} />
+        )}
       </Modal>
     </div>
   );

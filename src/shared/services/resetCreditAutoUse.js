@@ -1,6 +1,8 @@
 // Spends a Codex/Claude limit-reset credit shortly before it would expire unused (opt-in).
 import "open-sse/index.js";
 
+import { getAdapter } from "@/lib/db/driver.js";
+import { claimReset, settleReset, SAME_CREDIT_MS } from "@/lib/db/repos/resetClaims.js";
 import { createHash } from "node:crypto";
 import { getSettings, getProviderConnections, updateProviderConnection } from "@/lib/db/index.js";
 import { getClaudeUsage, consumeClaudeResetGrant } from "open-sse/services/usage/claude.js";
@@ -20,7 +22,6 @@ const TICK_MS = 60_000;
 const DISCOVERY_MS = 30 * 60_000;   // how often to look for newly granted credits
 const RETRY_MS = 5 * 60_000;        // longest wait after repeated failed reads
 const ACCOUNT_TIMEOUT_MS = 45_000;  // below TICK_MS, so stuck accounts never delay the next tick
-const SAME_CREDIT_MS = 60_000;      // reported expiry times jitter between reads
 const KEEP_ATTEMPT_MS = 24 * 60 * 60_000; // how long after its expiry a credit's attempt is remembered
 // Replies that prove nothing was spent. Anything else (409 in progress, 5xx, unknown codes) may
 // hide a spend, so it keeps the request id.
@@ -118,7 +119,7 @@ function withTimeout(promise, ms) {
 async function processConnection(conn, leadMs, deps, account, state, isCurrent) {
   // Outlive state.accounts and the account timeout: a late reply must still see newer results.
   const attemptsById = (state.attempts ??= {});
-  const pending = (state.pending ??= {});
+
   const proxyOptions = buildProxyOptions(await deps.resolveConnectionProxyConfig(conn.providerSpecificData));
   const handler = deps.handlers[conn.provider];
   let connection = conn;
@@ -172,34 +173,35 @@ async function processConnection(conn, leadMs, deps, account, state, isCurrent) 
   account.nextCheckAt = 0; // still inside the window: look again on the next tick
   // Lookups can be slow. Asked right before the spending request: honor a switch-off, a deactivated
   // account, a shorter lead, an expiry or another attempt's success that happened meanwhile.
+  const db = await deps.getAdapter();
+  let claim;
   const beforeSpend = async () => {
     const active = (await deps.getProviderConnections({ isActive: true })).some(({ id }) => id === conn.id);
     // Read last, so a switch-off during the account lookup still counts.
     const config = normalizeAutoUseConfig((await deps.getSettings())?.[RESET_CREDIT_AUTO_USE_KEY]);
     const current = deps.now();
-    return isCurrent() && active && isAutoUseEnabled(config, conn.id) && !attempt.used
-      && current < next.expiresMs && current >= next.expiresMs - config.leadMinutes * 60_000;
+    if (claim || !isCurrent() || !active || !isAutoUseEnabled(config, conn.id) || attempt.used ||
+        current >= next.expiresMs || current < next.expiresMs - config.leadMinutes * 60_000) return false;
+    claim = claimReset(db, conn, next, requestId, deps.now);
+    return !!claim;
   };
 
-  // Saved before spending, so a crash or restart keeps using the id of an attempt whose outcome is unknown.
-  await save();
+  // Only the durable claim authorizes a spend. The account summary is informational.
   const requestId = buildRequestId(connection.id, attempt.key, attempt.refusals);
 
   let result;
-  pending[conn.id] = (pending[conn.id] || 0) + 1;
   try {
     result = await handler.consume(connection.accessToken, next, requestId, proxyOptions, connection, beforeSpend);
   } catch (error) {
     console.warn(`[AutoReset] ${conn.provider}:${conn.id}: ${describeError(error)}`);
     result = { ok: false, failed: true };
-  } finally {
-    pending[conn.id] -= 1;
   }
+  if (claim && !settleReset(db, claim, result)) return;
   if (result.aborted) return;
   if (result.ok) attempt.used = true;
   else if (attempt.used) return; // an overlapping attempt already succeeded
-  // Only a definite refusal may use a fresh id, and only once no timed-out attempt is still open.
-  else if (result.refused && !pending[conn.id]) attempt.refusals += 1;
+  // Only a definite refusal may use a fresh id.
+  else if (claim && result.refused) attempt.refusals += 1;
 
   const message = result.failed ? "request_failed" : toSafeCode(result.code, result.status);
   await save({ at: new Date(deps.now()).toISOString(), ok: result.ok, expiresAt: next.expiresAt, message });
@@ -215,6 +217,7 @@ async function processConnection(conn, leadMs, deps, account, state, isCurrent) 
 function createDefaultDeps() {
   return {
     now: Date.now,
+    getAdapter,
     handlers,
     getSettings,
     getProviderConnections,

@@ -3,13 +3,13 @@
 The `tests/` directory is a separate Vitest package. Install root dependencies first because tests also import application code, then install test dependencies:
 
 ```bash
-npm install
+npm ci
 cd tests
-npm install
+npm ci
 npx vitest run
 ```
 
-Run a focused test from `tests/`:
+The test lockfile uses the peer resolution setting in `tests/.npmrc`. Run a focused test from `tests/`:
 
 ```bash
 npx vitest run unit/capabilities.test.js
@@ -36,7 +36,7 @@ The verifier compares assertion names to the known-fails list; inspect collectio
 
 The suite covers more than embeddings, including provider capabilities, routing, API policies, SQLite, security and translators. `unit/embeddingsCore.test.js` exercises embedding body, URL and header construction, input validation, response handling and credential refresh. `unit/embeddings.cloud.test.js` references the missing cloud worker and cannot run here as written.
 
-Translator tests include data-driven model coverage and round-trip cases; see [translator guidance](translator/AGENTS.md). The configuration also excludes dependencies, nested worktrees and built output from discovery.
+Translator tests include data-driven model coverage, round-trip cases and the 14 regression contracts in `translator/bugs-*.test.js`. Unsupported requests must return structured errors before dispatch; see [translator guidance](translator/AGENTS.md). The configuration also excludes dependencies, nested worktrees and built output from discovery.
 
 ## Other baseline checks
 

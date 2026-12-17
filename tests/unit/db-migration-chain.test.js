@@ -108,7 +108,8 @@ describe("Schema migrations", () => {
     expect(parseInt(row.value, 10)).toBe(latestVersion());
 
     const settings = db2.get(`SELECT data FROM settings WHERE id=1`);
-    expect(JSON.parse(settings.data)).toEqual({ foo: "bar" });
+    expect(JSON.parse(settings.data)).not.toHaveProperty("foo");
+    expect(await (await import("@/lib/db/index.js")).getSettings()).toMatchObject({ foo: "bar" });
   });
 
   it("fresh DB + legacy db.json → imports data automatically", async () => {
@@ -125,7 +126,8 @@ describe("Schema migrations", () => {
     const db = await getAdapter();
 
     const settings = db.get(`SELECT data FROM settings WHERE id=1`);
-    expect(JSON.parse(settings.data)).toEqual({ foo: "legacy-value" });
+    expect(settings.data).not.toContain("legacy-value");
+    expect(await (await import("@/lib/db/index.js")).getSettings()).toMatchObject(legacy.settings);
 
     const keys = db.all(`SELECT * FROM apiKeys`);
     expect(keys).toHaveLength(1);
@@ -137,10 +139,14 @@ describe("Schema migrations", () => {
     expect(aliases).toHaveLength(1);
     const backups = path.join(tempDir, "db", "backups");
     for (const file of [original, path.join(backups, fs.readdirSync(backups)[0], "db.json")]) {
-      const scrubbed = JSON.parse(fs.readFileSync(file, "utf8"));
-      expect(scrubbed.settings).toEqual(legacy.settings);
-      expect(scrubbed.apiKeys[0]).not.toHaveProperty("key");
-      if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(fs.existsSync(file)).toBe(false);
+      const sealed = fs.readFileSync(file + ".enc", "utf8");
+      expect(sealed).not.toContain("legacy-value");
+      const { unseal } = await import("@/lib/db/helpers/envelope.mjs");
+      const key = fs.readFileSync(path.join(tempDir, "provider-keys/v1.key"));
+      const restored = unseal({ key, version: 1 }, ["migration-backup", "db.json"], sealed);
+      expect(JSON.parse(restored)).toEqual(legacy);
+      if (process.platform !== "win32") expect(fs.statSync(file + ".enc").mode & 0o777).toBe(0o600);
     }
   });
 

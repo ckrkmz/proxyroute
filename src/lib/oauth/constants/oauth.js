@@ -41,6 +41,7 @@ export const QODER_CN_CONFIG = { ...PROVIDER_OAUTH["qoder-cn"] };
 
 // iFlow OAuth Configuration (Authorization Code)
 export const IFLOW_CONFIG = { ...PROVIDER_OAUTH["iflow"] };
+export { iflowClient } from "../../../../open-sse/services/iflowClient.js";
 
 // Antigravity OAuth Configuration (Standard OAuth2 with Google)
 // clientId/clientSecret from ANTIGRAVITY_OAUTH_CLIENT (shared.js) — not stored in registry

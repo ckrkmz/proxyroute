@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import open from "open";
-import { IFLOW_CONFIG } from "../constants/oauth.js";
+import { iflowClient, IFLOW_CONFIG } from "../constants/oauth.js";
 import { getServerCredentials } from "../config/index.js";
 import { startLocalServer } from "../utils/server.js";
 import { spinner as createSpinner } from "../utils/ui.js";
@@ -18,12 +18,13 @@ export class IFlowService {
    * Build iFlow authorization URL
    */
   buildAuthUrl(redirectUri, state) {
+    const config = iflowClient(this.config);
     const params = new URLSearchParams({
       loginMethod: this.config.extraParams.loginMethod,
       type: this.config.extraParams.type,
       redirect: redirectUri,
       state: state,
-      client_id: this.config.clientId,
+      client_id: config.clientId,
     });
 
     return `${this.config.authorizeUrl}?${params.toString()}`;
@@ -33,9 +34,9 @@ export class IFlowService {
    * Exchange authorization code for tokens
    */
   async exchangeCode(code, redirectUri) {
-    // Create Basic Auth header
+    const config = iflowClient(this.config);
     const basicAuth = Buffer.from(
-      `${this.config.clientId}:${this.config.clientSecret}`
+      `${config.clientId}:${config.clientSecret}`
     ).toString("base64");
 
     const response = await fetch(this.config.tokenUrl, {
@@ -49,14 +50,13 @@ export class IFlowService {
         grant_type: "authorization_code",
         code: code,
         redirect_uri: redirectUri,
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
       }),
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`Token exchange failed: ${error}`);
+      throw new Error(`Token exchange failed: ${response.status}`);
     }
 
     return await response.json();

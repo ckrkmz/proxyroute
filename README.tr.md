@@ -69,10 +69,25 @@ Bildirim kuralları %80 ve %100 anahtar kotası, yaklaşan anahtar sona ermesi, 
 
 ## Başlangıç
 
+### Tek komutla Linux kurulumu
+
+İlk kurulum için **x86-64 Linux, glibc 2.28+, systemd ve Python 3.9+** gerekir.
+Son [kararlı sürümde](https://github.com/ckrkmz/proxyroute/releases/latest) `proxyroute-install.pyz` varsa aşağıdaki komutu güvenilir bir README kopyasından çalıştırın. Arşiv henüz yayımlanmadıysa [kurulum rehberini](docs/INSTALL.md) izleyin.
+
+```bash
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6119ad9759424c32843e3991b5c881bd0555cdcbd8148acf51fbdb2156a75880  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+```
+
+Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://127.0.0.1:20128/dashboard) açın, `sudo cat /opt/proxyroute_data/initial-password` ile ilk parolayı okuyup değiştirin. Uzak sunucuda önce kendi bilgisayarınızdan `ssh -N -L 20128:127.0.0.1:20128 KULLANICI@SUNUCU` çalıştırın. Servis başlangıçta yalnızca yerel erişime açıktır.
+
+**Güncelleme:** kurucuyu tekrar çalıştırmayın. Panelde **Güncelle** seçeneğini veya sunucuda `sudo update` komutunu kullanın. Docker ve kaynak kurulumları için [ayrı talimatlar](docs/INSTALL.md) geçerlidir.
+
+### Elle kurulum
+
 Yerleşik SQLite sürücüsü için Node.js 22.5 veya üstünü kullanın. Paketin asgari Node.js sürümü 20.18.1'dir; SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
 
 1. İmzalı sürüm arşivini ve sağlama toplamını kurulum kılavuzunda anlatıldığı gibi edinin ve doğrulayın.
-2. Doğrulanmış arşivi kurun: `npm install -g ./proxyroute-<version>.tgz`.
+2. Doğrulanmış arşivi kurun: `npm install -g --offline --ignore-scripts ./proxyroute-<version>.tgz`.
 3. Gizli değerleri ve yazılabilir `DATA_DIR` dizinini yapılandırın, ardından `proxyroute --host 127.0.0.1` komutunu çalıştırın.
 4. `http://localhost:20128/dashboard` adresini açın. Ayarlıysa `INITIAL_PASSWORD`, değilse `DATA_DIR` içindeki oluşturulmuş `initial-password` dosyasını kullanarak giriş yapın; istendiğinde parolanızı değiştirin.
 
@@ -101,7 +116,7 @@ Ardından bağımlılıkları kurup derleyin:
 
 ```sh
 cp .env.example .env
-npm install
+npm ci
 npm run build
 npm start
 ```

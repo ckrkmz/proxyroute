@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG NODE_IMAGE=node:22.23.4-alpine
+ARG NODE_IMAGE=node:22.23.4-alpine@sha256:0e1754758c2df4cfa3e68d59e2e1b7374bb7fd9ea6328eaaacf15cc934af8202
 ARG ALPINE_MIRROR=dl-cdn.alpinelinux.org
 ARG NPM_REGISTRY=https://registry.npmjs.org/
 ARG APP_VERSION=unknown
@@ -19,9 +19,9 @@ ARG NPM_REGISTRY
 
 RUN apk add --no-cache python3 make g++ linux-headers
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
-    npm install \
+    npm ci \
       --registry="${NPM_REGISTRY}" \
       --fetch-retries=5 \
       --fetch-retry-factor=2 \
@@ -30,26 +30,12 @@ RUN --mount=type=cache,target=/root/.npm \
       --fetch-timeout=300000
 
 COPY . ./
+ENV PROXYROUTE_BUNDLED_RUNTIME=1
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-# https://github.com/ckrkmz/proxyroute/issues/5245
-# wreq-js and playwright-core are lazy runtime dependencies (loaded by
-# lazyRuntime.js via createRequire). Next standalone tracing does not include
-# them, so OpenCode Free fails with HTTP 502 ("resolve is undefined").
-# Install them (with their native bindings/transitive deps) in an isolated dir
-# so the runner stage can copy them into /app/node_modules.
-RUN --mount=type=cache,target=/root/.npm \
-    mkdir -p /opt/lazy-runtime && cd /opt/lazy-runtime && \
-    npm init -y >/dev/null && \
-    npm install --no-save \
-      --registry="${NPM_REGISTRY}" \
-      --fetch-retries=5 \
-      --fetch-retry-factor=2 \
-      --fetch-retry-mintimeout=10000 \
-      --fetch-retry-maxtimeout=120000 \
-      --fetch-timeout=300000 \
-      wreq-js playwright-core
+# postbuild copies the locked lazy runtime packages into standalone.
+RUN cd .next/standalone && node -e "require('playwright-core');require('wreq-js')"
 
 FROM ${NODE_IMAGE} AS runner
 ARG ALPINE_MIRROR
@@ -85,21 +71,21 @@ COPY --from=builder /app/node_modules/next ./node_modules/next
 COPY --from=builder /app/node_modules/sql.js ./node_modules/sql.js
 # node-machine-id is createRequire-loaded at runtime; tracing omits it.
 COPY --from=builder /app/node_modules/node-machine-id ./node_modules/node-machine-id
-# wreq-js + playwright-core (and deps) are lazy-loaded at runtime and omitted by
-# tracing. See https://github.com/ckrkmz/proxyroute/issues/5245
-COPY --from=builder /opt/lazy-runtime/node_modules/. ./node_modules/
 
-RUN mkdir -p /app/data && chown -R node:node /app && \
-  mkdir -p /app/data-home && chown node:node /app/data-home && \
-  ln -sf /app/data-home /root/.proxyroute 2>/dev/null || true
+# Docker initializes a fresh named volume from this directory. Never change
+# ownership of a host bind mount or make application code writable at startup.
+# The runtime consumes the locked standalone tree; package managers belong only in the builder.
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg && \
+  rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
+  rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg && \
+  mkdir -p /app/data /app/data-home && chown node:node /app/data /app/data-home && \
+  chmod 700 /app/data /app/data-home
 
-# Avoid a full distribution upgrade in the runtime image. It makes builds less
-# reproducible and is unrelated to installing the runtime entrypoint helper.
-RUN apk add --no-cache su-exec ffmpeg && \
-  printf '#!/bin/sh\nchown -R node:node /app/data /app/data-home 2>/dev/null\nexec su-exec node "$@"\n' > /entrypoint.sh && \
-  chmod +x /entrypoint.sh
+USER node
+COPY scripts/ops/setup-password.mjs ./setup-password.mjs
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||20128)+'/api/health').then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))"]
 
 EXPOSE 20128
 
-ENTRYPOINT ["/entrypoint.sh"]
 CMD ["node", "custom-server.js"]

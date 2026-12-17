@@ -1,0 +1,32 @@
+[Unit]
+Description=ProxyRoute API gateway
+After=network.target
+
+[Service]
+Type=simple
+User=proxyroute
+Group=proxyroute
+EnvironmentFile=/etc/proxyroute.env
+Environment=PATH=/opt/proxyroute/bin:/usr/bin:/bin
+StateDirectory=proxyroute-keys
+StateDirectoryMode=0700
+Environment=PROXYROUTE_PROVIDER_KEY_DIR=/var/lib/proxyroute-keys
+WorkingDirectory=/opt/proxyroute/lib/node_modules/proxyroute/app
+ExecStart=/opt/proxyroute/bin/node custom-server.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/proxyroute_data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

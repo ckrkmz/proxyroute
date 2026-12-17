@@ -10,11 +10,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { BACKUPS_DIR } from "./paths.js";
 import { timestampSlug, getAppVersion } from "./version.js";
+import { seal, unseal } from "./helpers/envelope.mjs";
+import { randomUUID } from "node:crypto";
 
 const KEEP_BACKUPS = 3;
 
 // Tables excluded from safety backups (large, non-critical, reproducible).
 const BACKUP_EXCLUDE_TABLES = ["requestDetails"];
+
+// The pre-migration database still uses the old schema. Authenticate the
+// entire file, then verify the on-disk bytes before retiring its plaintext.
+export function protectSnapshot(file, key, bytes = fs.readFileSync(file)) {
+  const identity = ["migration-backup", path.basename(file)];
+  const temp = file + "." + randomUUID();
+  try {
+    fs.writeFileSync(temp, seal(key, identity, bytes), { mode: 0o600, flag: "wx", flush: true });
+    if (!unseal(key, identity, fs.readFileSync(temp, "utf8")).equals(bytes)) throw new Error("Snapshot verification failed");
+    const destination = file + ".enc";
+    // Do not overwrite a previous recovery file.
+    fs.linkSync(temp, destination);
+    if (process.platform !== "win32") {
+      const fd = fs.openSync(path.dirname(file), "r");
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    }
+    fs.unlinkSync(file);
+  } finally { fs.rmSync(temp, { force: true }); }
+}
 
 export function isSafeBackupDirectory(dir) {
   return fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() &&
@@ -68,6 +89,9 @@ export function backupDbLite(adapter, destDir, destName = "data.sqlite") {
       if (tables.some(t => t.name === "apiKeys") &&
           adapter.get("SELECT (SELECT count(*) FROM bak.apiKeys) = (SELECT count(*) FROM main.apiKeys) AS ok").ok !== 1)
         throw new Error("Incomplete gateway key backup");
+      if (tables.some(t => t.name === "providerConnections") &&
+          adapter.get("SELECT (SELECT count(*) FROM bak.providerConnections) = (SELECT count(*) FROM main.providerConnections) AS ok").ok !== 1)
+        throw new Error("Incomplete provider backup");
     });
   } finally {
     try { adapter.exec("DETACH DATABASE bak"); } catch {}

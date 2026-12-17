@@ -1,3 +1,4 @@
+import { configurationFixture } from "../helpers/configurationFixture.js";
 // Per-API-key access control: a DB written by the previous schema (apiKeys
 // without the access columns, schemaVersion 1) upgrades in place; every existing
 // key stays unrestricted. Backup export/import carries access, and older backups restore
@@ -82,11 +83,11 @@ describe("apiKeys access columns: upgrade from the previous schema", () => {
     expect((await db.getApiKeyById(created.id)).access).toEqual({ restricted: false, allow: [] });
   });
 
-  it("export/import round-trips access; a backup without access restores unrestricted; malformed access is refused", async () => {
+  it("export/import round-trips access; a backup without access preserves local restrictions; malformed access is refused", async () => {
     writeLegacyDb(tempDir);
     const { db } = await boot();
     await db.updateApiKey("k1", { access: { restricted: true, allow: ["Main"] }, accessProgram: "daybreak_blue" });
-    const dump = await db.exportDb();
+    const dump = await configurationFixture(db);
     expect(dump.apiKeys.find((k) => k.id === "k1").access).toEqual({ restricted: true, allow: ["Main"] });
     expect(dump.apiKeys.find((k) => k.id === "k1").accessProgram).toBe("daybreak_blue");
 
@@ -96,8 +97,11 @@ describe("apiKeys access columns: upgrade from the previous schema", () => {
 
     const legacy = { ...dump, apiKeys: dump.apiKeys.map(({ access, accessProgram, ...rest }) => rest) };
     await db.importDb(legacy);
-    expect((await db.getApiKeyById("k1")).access).toEqual({ restricted: false, allow: [] });
-    expect((await db.getApiKeyById("k1")).accessProgram).toBeNull();
+    expect((await db.getApiKeyById("k1")).access).toEqual({ restricted: true, allow: ["Main"] });
+    expect((await db.getApiKeyById("k1")).accessProgram).toBe("daybreak_blue");
+    const stale = structuredClone(dump);
+    stale.apiKeys.find(k => k.id === "k1").access = { restricted: false, allow: [] };
+    await expect(db.importDb(stale)).rejects.toThrow("Changed gateway keys");
 
     const bad = { ...dump, apiKeys: [{ ...dump.apiKeys[0], access: { restricted: "yes", allow: [] } }] };
     await expect(db.importDb(bad)).rejects.toThrow(/access/);

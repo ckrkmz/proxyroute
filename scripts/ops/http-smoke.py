@@ -94,6 +94,8 @@ def smoke():
             cookie = {"Cookie": hd["Set-Cookie"].split(";")[0], "Origin": f"http://127.0.0.1:{port}"}
             for action in ("update", "shutdown"):
                 call("POST", "/api/version/" + action, 409, {}, cookie)
+            _, blocked = call("POST", "/api/pxpipe/install", 403, {}, cookie)
+            assert json.loads(blocked)["code"] == "RUNTIME_INSTALL_DISABLED"
             _, b = call("POST", "/api/provider-nodes", 201,
                         {"name": "Fixture", "prefix": "fixture", "apiType": "chat",
                          "baseUrl": f"http://127.0.0.1:{mock.server_port}/v1"}, cookie)

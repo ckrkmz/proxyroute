@@ -4,6 +4,22 @@ Development uses the repository's Next.js environment files; the packaged system
 
 This is a summary of `.env.example` and runtime reads. Values in `.env.example` are examples, not necessarily code defaults. Protect all secret-bearing files. `Sensitive` below means changing or exposing the value affects security or credentials.
 
+## Optional provider client settings
+
+Only iFlow OAuth and the Edge TTS voice catalog need these settings. Set them
+on the server at runtime, e.g. in the root-only `/etc/proxyroute.env`, then
+restart the service. Keep them out of source control and browser variables.
+
+- iFlow sign-in and refresh: set `PROXYROUTE_IFLOW_CLIENT_SECRET` and, for
+  your own client registration, `PROXYROUTE_IFLOW_CLIENT_ID`. Without the
+  secret, sign-in and refresh stop before contacting the token endpoint.
+- Edge TTS voice listing: set `PROXYROUTE_EDGE_VOICES_TOKEN` only if you have
+  an authorized value. Speech generation uses a separate session. Avoid
+  logging outgoing query strings.
+
+Do not reuse values from repository history. Existing users of these two
+features must provision their own authorized values before upgrading.
+
 ## Minimum production configuration
 
 Use unique random values, supplied by a protected environment file rather than committed to the repository. Set the bind host and proxy configuration for the deployment. `INITIAL_PASSWORD` can be omitted: the generated password is written to `DATA_DIR/initial-password` for local first login.
@@ -26,6 +42,8 @@ MACHINE_ID_SALT=<unique-random-value>
 | `HOSTNAME` | Depends on launcher | No | Server bind hostname. |
 | `BASE_URL`, `NEXT_PUBLIC_BASE_URL` | Context-dependent | No | Base URLs used by application components; the public value also participates in dashboard origin checks. |
 | `TRUSTED_PROXIES` | Loopback peers only | No | Comma-separated trusted proxy IPs/CIDRs. Security-sensitive; configure actual proxy hops only. |
+| `PROXYROUTE_PUBLIC_HOST` | Unset | No | Lowercase DNS name for the [single-host public API](INSTALL.md#public-api-with-private-management). Requires a loopback listener and a local HTTPS proxy. |
+| `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS` | 300 | No | Public requests only. Integer seconds from 1 to 300. The deadline runs from arrival at the application, including time spent streaming. |
 | `PROXYROUTE_H2C_MAX_BODY_SIZE` | `1mb` | No | Body limit for HTTP/2 cleartext upgrades, bounded by the Next.js proxy body limit; at most 16 body-bearing upgrades can buffer per process. |
 
 ## Security and secrets
@@ -45,6 +63,20 @@ MACHINE_ID_SALT=<unique-random-value>
 | `OIDC_ALLOWED_HOSTS` | Empty | No | Exact internal OIDC host allowlist; loopback, link-local and unspecified destinations remain blocked. |
 
 SSO provider configuration and inference-key enforcement are managed in the dashboard. `REQUIRE_API_KEY` appears in `.env.example` but is not read by application runtime.
+
+### Provider and configuration encryption (schemas 17 and 18)
+
+| Variable | Behavior |
+| --- | --- |
+| `PROXYROUTE_PROVIDER_KEY_DIR` | Absolute directory outside the SQLite directory. New systemd installs use `/var/lib/proxyroute-keys`; existing hosts use `DATA_DIR/provider-keys` unless explicitly configured. Keep it on a separate persistent volume in production. |
+| `PROXYROUTE_PROVIDER_KEY_MODE` | `local` creates private 32-byte key files on provisioning or rotation. `external` requires existing regular files named `v1.key`, `v2.key`, etc., readable by the service user only. `vault` obtains wrapped keys directly from Vault Transit. No automatic backend fallback. |
+| `PROXYROUTE_VAULT_ADDR` | HTTPS origin only, e.g. `https://vault.example.org:8200`. No credentials, query string or path. |
+| `PROXYROUTE_VAULT_KEY` | Pre-created Transit key name using letters, digits, underscores and hyphens. Mount: `transit`. |
+| `PROXYROUTE_VAULT_TOKEN_FILE` | Absolute path to a private regular token file from Vault Agent, readable only by the service user (0400 or 0600). |
+| `PROXYROUTE_VAULT_CA_FILE` | Optional PEM CA bundle to authenticate a private Vault endpoint. Defaults to the Node trust store. |
+| `PROXYROUTE_PROVIDER_KEY_VERSION` | Normally unset. Only the current version or its immediate successor is valid. Follow [the rotation procedure](OPERATIONS.md#provider-key-rotation). |
+
+Do not point an existing encrypted database at an empty key directory. Copy its matching keys first, with the service stopped. Keep the directory outside source checkouts, Docker build contexts, and the database backup set.
 
 ## Data and storage
 

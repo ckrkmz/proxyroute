@@ -261,12 +261,16 @@ it("denies anonymous and Viewer rotations even with login disabled; omits creden
   const rotated = await (await rotateRequest(id, 1, await sign({ role: "admin" }))).json();
   const database = await import("@/app/api/settings/database/route.js");
   vi.stubEnv("INITIAL_PASSWORD", "fixture-admin-password");
-  const backup = await database.GET(request("/api/settings/database", "GET", undefined, { "x-pr-password": "fixture-admin-password" }));
+  expect((await database.GET()).status).toBe(405);
+  const backupPassword = "rotation test archive passphrase";
+  const backup = await database.POST(request("/api/settings/database", "POST",
+    { action: "export", password: "fixture-admin-password", backupPassword }));
   expect(backup.status).toBe(200);
   expect(backup.headers.get("cache-control")).toBe("no-store");
   const exported = await backup.text();
-  expect(JSON.parse(exported).apiKeys).toMatchObject([{ id, key: rotated.key }]);
-  for (const excluded of [key, "key_verifier", original.key_verifier, row(id).key_verifier]) expect(exported).not.toContain(excluded);
+  const { openConfiguration } = await import("@/lib/db/helpers/configurationBackup.js");
+  expect((await openConfiguration(backupPassword, JSON.parse(exported))).apiKeys).toMatchObject([{ id, key: rotated.key }]);
+  for (const excluded of [key, rotated.key, "key_verifier", original.key_verifier, row(id).key_verifier]) expect(exported).not.toContain(excluded);
   await expect(repo.importDb({ apiKeys: [] })).rejects.toThrow("Rotated keys require a full SQLite backup");
   const invalid = await item.PUT(request("/api/keys/" + id, "PUT", { access: { [rotated.key]: true } }), ctx(id));
   expect(invalid.status).toBe(400); replies.push(await invalid.text());

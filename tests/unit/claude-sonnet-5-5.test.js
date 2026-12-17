@@ -40,11 +40,12 @@ describe("Claude Sonnet 5.5 request shape", () => {
     expect(body.output_config.effort).toBe("high");
   });
 
-  it("maps forced tool_choice to auto", () => {
-    expect(prepare({ model: "claude-sonnet-5-5", tool_choice: { type: "any" } }).tool_choice).toEqual({ type: "auto" });
-    expect(prepare({ model: "claude-sonnet-5-5", tool_choice: { type: "tool", name: "run", disable_parallel_tool_use: true } }).tool_choice)
-      .toEqual({ type: "auto", disable_parallel_tool_use: true });
-  });
+  it.each([{ type: "any" }, { type: "tool", name: "run", disable_parallel_tool_use: true }])(
+    "rejects unsupported forced tool use (%j)", tool_choice => {
+      expect(() => prepare({ model: "claude-sonnet-5-5", tool_choice }))
+        .toThrow(expect.objectContaining({ code: "unsupported_feature", param: "tool_choice" }));
+    }
+  );
 
   it("leaves other models untouched", () => {
     const body = prepare({ model: "claude-sonnet-5", thinking: { type: "disabled" }, tool_choice: { type: "any" } });
@@ -54,7 +55,7 @@ describe("Claude Sonnet 5.5 request shape", () => {
 
   it("covers the native Claude passthrough path end to end", () => {
     const out = translateRequest(FORMATS.CLAUDE, FORMATS.CLAUDE, "claude-sonnet-5-5", {
-      model: "claude-sonnet-5-5", max_tokens: 1000, thinking: { type: "disabled" }, tool_choice: { type: "any" },
+      model: "claude-sonnet-5-5", max_tokens: 1000, thinking: { type: "disabled" }, tool_choice: { type: "auto" },
       tools: [{ name: "run", input_schema: { type: "object", properties: {} } }],
       messages: [{ role: "user", content: "hi" }],
     }, true, null, "claude");
@@ -64,7 +65,7 @@ describe("Claude Sonnet 5.5 request shape", () => {
 
   it("covers the OpenAI-client path end to end", () => {
     const out = translateRequest(FORMATS.OPENAI, FORMATS.CLAUDE, "claude-sonnet-5-5", {
-      model: "claude-sonnet-5-5", reasoning_effort: "none", tool_choice: "required",
+      model: "claude-sonnet-5-5", reasoning_effort: "none", tool_choice: "auto",
       tools: [{ type: "function", function: { name: "run", parameters: { type: "object", properties: {} } } }],
       messages: [{ role: "user", content: "hi" }],
     }, true, null, "claude");

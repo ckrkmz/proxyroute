@@ -67,6 +67,28 @@ async function check(response, key, path, settled) {
 }
 
 describe.each([messages, responses])("budgeted %s", path => {
+  it("rejects public output overages before reserving money or contacting a provider", async () => {
+    const key = await makeKey({ budget: { ...budget, tokenLimit: 100000, costLimitMicros: 500000 } });
+    const peer = "test-loopback";
+    vi.stubEnv("PROXYROUTE_PUBLIC_HOST", "api.example.com");
+    vi.stubEnv("PROXYROUTE_PEER_TOKEN", peer);
+    try {
+      const body = path === messages ? { messages: [{ role: "user", content: "hi" }], max_tokens: 8193 }
+        : { input: "hi", max_output_tokens: 8193 };
+      const req = request(path, key, { model, ...body });
+      req.headers.set("x-pr-peer-token", peer);
+      req.headers.set("x-pr-via-proxy", "1");
+      const response = await routes[path](req);
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("8192");
+      expect(fake.fetch).not.toHaveBeenCalled();
+      expect(db.all("SELECT state FROM budgetReservations WHERE keyId=?", [key.id])).toEqual([]);
+    } finally {
+      delete process.env.PROXYROUTE_PUBLIC_HOST;
+      delete process.env.PROXYROUTE_PEER_TOKEN;
+    }
+  });
+
   it("translates JSON and settles once at the reserved tariff", async () => {
     const key = await makeKey();
     fake.fetch.mockResolvedValueOnce(Response.json(json));

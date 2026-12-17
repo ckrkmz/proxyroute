@@ -32,8 +32,17 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
 
   // Without it beside server.js the standalone build serves requests unsanitized.
   if (existsSync(resolve(projectRoot, "custom-server.js"))) {
-    for (const file of ["custom-server.js", "trusted-proxies.cjs", "startup-config.cjs"]) {
+    for (const file of ["custom-server.js", "trusted-proxies.cjs", "startup-config.cjs", "public-ingress.cjs"]) {
       cpSync(resolve(projectRoot, file), resolve(standaloneDir, file), { force: true });
+    }
+  }
+
+  // Runtime imports are invisible to Next's file tracing. Use the same
+  // installed packages as the CLI build, never the writable runtime cache.
+  for (const pkg of ["playwright-core", "wreq-js", "@wreq-js"]) {
+    const source = resolve(projectRoot, "node_modules", pkg);
+    if (existsSync(source)) {
+      cpSync(source, resolve(standaloneDir, "node_modules", pkg), { recursive: true, force: true });
     }
   }
 }

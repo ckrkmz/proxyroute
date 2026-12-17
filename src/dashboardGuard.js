@@ -314,6 +314,11 @@ export async function proxy(request) {
   // the API namespace fall through to the unguarded page branch.
   let decodedPath;
   try { decodedPath = decodeURIComponent(pathname); } catch { return unauthorized(); }
+  if (process.env.PROXYROUTE_PUBLIC_HOST && request.method !== "GET" &&
+      (/^\/api\/(tunnel|cli-tools\/antigravity-mitm)(\/|$)/i.test(decodedPath) ||
+        (request.method === "POST" && /^\/api\/settings\/debug-logging\/?$/i.test(decodedPath)))) {
+    return NextResponse.json({ error: "Disabled in public API mode" }, { status: 403 });
+  }
 
   const apiPath = llmApiPath(pathname);
   if (apiPath) {

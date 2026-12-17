@@ -50,10 +50,12 @@ async function ttsRequest(text, voiceId, token) {
 }
 
 export async function fetchEdgeTtsVoices() {
+  const token = process.env.PROXYROUTE_EDGE_VOICES_TOKEN?.trim();
+  if (!token) throw new Error("Edge voice listing requires PROXYROUTE_EDGE_VOICES_TOKEN");
   const now = Date.now();
   if (_voicesCache && now - _voicesCacheTime < VOICES_TTL) return _voicesCache;
   const res = await fetch(
-    "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4",
+    "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=" + encodeURIComponent(token),
     { headers: { "User-Agent": UA } }
   );
   if (!res.ok) throw new Error(`Edge TTS voices fetch failed: ${res.status}`);

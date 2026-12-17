@@ -80,9 +80,9 @@ describe("GitHub Copilot /v1/messages request shape for Claude 5.5", () => {
     expect(out.output_config).toEqual({ effort: "high" });
   });
 
-  it("Opus 5.5: forced tool_choice becomes auto", () => {
-    const out = viaGithub("claude-opus-5.5", { ...mainLoopRequest, tool_choice: { type: "any" } });
-    expect(out.tool_choice?.type).toBe("auto");
+  it("Opus 5.5: rejects unsupported forced tool_choice", () => {
+    expect(() => viaGithub("claude-opus-5.5", { ...mainLoopRequest, tool_choice: { type: "any" } }))
+      .toThrow(expect.objectContaining({ code: "unsupported_feature", param: "tool_choice" }));
   });
 
   it("Sonnet 5.5: a thinking-off request sends between_tools", () => {

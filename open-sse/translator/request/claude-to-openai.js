@@ -154,6 +154,12 @@ function systemReminderText(content) {
   return `<instructions>\n${text}\n</instructions>`;
 }
 
+function imagePart(source) {
+  const url = source?.type === "url" ? source.url
+    : source?.type === "base64" ? encodeDataUri(source.media_type, source.data) : null;
+  return url ? { type: OPENAI_BLOCK.IMAGE_URL, image_url: { url } } : null;
+}
+
 // Convert single Claude message - returns single message or array of messages
 function convertClaudeMessage(msg, opts = {}) {
   // Some clients send content as a single block object; normalize to the
@@ -190,16 +196,11 @@ function convertClaudeMessage(msg, opts = {}) {
           });
           break;
 
-        case CLAUDE_BLOCK.IMAGE:
-          if (block.source?.type === "base64") {
-            parts.push({
-              type: OPENAI_BLOCK.IMAGE_URL,
-              image_url: {
-                url: encodeDataUri(block.source.media_type, block.source.data)
-              }
-            });
-          }
+        case CLAUDE_BLOCK.IMAGE: {
+          const image = imagePart(block.source);
+          if (image) parts.push(image);
           break;
+        }
 
         case CLAUDE_BLOCK.TOOL_USE:
           toolCalls.push({
@@ -219,12 +220,8 @@ function convertClaudeMessage(msg, opts = {}) {
             resultContent = block.content;
           } else if (Array.isArray(block.content)) {
             for (const c of block.content) {
-              if (c?.type === CLAUDE_BLOCK.IMAGE && c.source?.type === "base64") {
-                resultImages.push({
-                  type: OPENAI_BLOCK.IMAGE_URL,
-                  image_url: { url: encodeDataUri(c.source.media_type, c.source.data) }
-                });
-              }
+              const image = c?.type === CLAUDE_BLOCK.IMAGE && imagePart(c.source);
+              if (image) resultImages.push(image);
             }
             const textOnly = block.content.filter(c => c?.type === CLAUDE_BLOCK.TEXT);
             resultContent = textOnly.map(c => c.text).join("\n")
@@ -236,7 +233,7 @@ function convertClaudeMessage(msg, opts = {}) {
           toolResults.push({
             role: ROLE.TOOL,
             tool_call_id: block.tool_use_id,
-            content: resultContent
+            content: block.is_error === true ? JSON.stringify({ is_error: true, content: resultContent }) : resultContent
           });
           // The OpenAI tool role is text-only, so a screenshot or any other image a
           // tool returned would otherwise vanish. Hand it to the model in the user
@@ -291,6 +288,7 @@ function convertToolChoice(choice) {
   if (typeof choice === "string") return choice;
   
   switch (choice.type) {
+    case "none": return "none";
     case "auto": return "auto";
     case "any": return "required";
     case "tool": return { type: OPENAI_BLOCK.FUNCTION, function: { name: choice.name } };

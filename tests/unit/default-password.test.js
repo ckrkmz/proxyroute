@@ -180,7 +180,7 @@ it.each([undefined, "", "change-me-to-a-long-random-secret"])("requires a config
 
 it("refuses a non-loopback startup before opening its HTTP listener", () => {
   const dir = mkdtempSync(join(scratch, "standalone-"));
-  for (const file of ["custom-server.js", "startup-config.cjs", "trusted-proxies.cjs"]) {
+  for (const file of ["custom-server.js", "startup-config.cjs", "trusted-proxies.cjs", "public-ingress.cjs"]) {
     copyFileSync(new URL(`../../${file}`, import.meta.url), join(dir, file));
   }
   writeFileSync(join(dir, "server.js"), `

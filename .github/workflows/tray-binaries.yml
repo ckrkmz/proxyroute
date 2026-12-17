@@ -35,16 +35,18 @@ jobs:
     name: Build darwin/arm64
     runs-on: macos-15
     timeout-minutes: 20
-    permissions:
-      contents: write
+    outputs:
+      digest: ${{ steps.sha.outputs.pinned }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           # The Go module lives in a temp clone of the upstream repo, so there is
@@ -109,11 +111,13 @@ jobs:
       # Uploaded before the mismatch gate below, so a publish run that fails on a
       # checksum mismatch still leaves the bytes downloadable — that is exactly
       # the run where a maintainer needs them to verify the new sha256.
-      - uses: actions/upload-artifact@v4
+      - run: cp cli/.tray-build/tray_darwin_arm64 tray_darwin_arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tray_darwin_arm64
+          name: tray_darwin_arm64-${{ github.run_attempt }}
+          if-no-files-found: error
           path: |
-            cli/.tray-build/tray_darwin_arm64
+            tray_darwin_arm64
             sdk-provenance.txt
 
       - name: Refuse to publish on checksum mismatch
@@ -125,11 +129,29 @@ jobs:
           echo "Update cli/hooks/trayRuntime.js and land it before publishing."
           exit 1
 
+  publish:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: cli/hooks
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tray_darwin_arm64-${{ github.run_attempt }}
+          path: dist
       - name: Publish to tray-binaries release
-        if: ${{ inputs.publish && steps.sha.outputs.match == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED: ${{ needs.build.outputs.digest }}
         run: |
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  dist/tray_darwin_arm64\n' "$EXPECTED" | sha256sum --check --strict
           # Clients fetch from the hardcoded ARM64_TRAY_URL, so publishing from a
           # different repo would gate an asset stream nobody downloads and silently
           # decouple the sha pin from the bytes Apple Silicon users execute.
@@ -154,7 +176,7 @@ jobs:
               --notes "Built by .github/workflows/tray-binaries.yml. Provenance and the pinned sha256 live in that workflow and in cli/hooks/trayRuntime.js (ARM64_TRAY_SHA256)."
           fi
 
-          gh release upload tray-binaries cli/.tray-build/tray_darwin_arm64 --clobber
+          gh release upload tray-binaries dist/tray_darwin_arm64 --clobber
 
           echo "Uploaded. Verifying public download URL..."
           URL="https://github.com/${{ github.repository }}/releases/download/tray-binaries/tray_darwin_arm64"
@@ -162,14 +184,14 @@ jobs:
           for attempt in 1 2 3; do
             if curl -fsSL --max-time 60 -o /tmp/verify "$URL"; then
               GOT=$(shasum -a 256 /tmp/verify | cut -d' ' -f1)
-              if [ "$GOT" = "${{ steps.sha.outputs.built }}" ]; then break; fi
+              if [ "$GOT" = "$EXPECTED" ]; then break; fi
             fi
             # A just-uploaded asset can 404 or serve stale bytes until the CDN catches up.
             echo "attempt $attempt: got '${GOT:-<download failed>}' — retrying in 15s"
             sleep 15
           done
-          if [ "$GOT" != "${{ steps.sha.outputs.built }}" ]; then
-            echo "::error::downloaded asset sha256 '${GOT:-<none>}' != built ${{ steps.sha.outputs.built }} after 3 attempts"
+          if [ "$GOT" != "$EXPECTED" ]; then
+            echo "::error::downloaded asset sha256 '${GOT:-<none>}' != built $EXPECTED after 3 attempts"
             exit 1
           fi
           echo "✅ $URL serves the expected bytes"

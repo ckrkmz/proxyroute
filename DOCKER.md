@@ -1,6 +1,6 @@
 # Docker deployment
 
-The repository Dockerfile builds the application in a Node 22 Alpine builder and copies the standalone build into a runtime image. The image listens on port `20128`, binds `0.0.0.0`, uses `/app/data` for `DATA_DIR`, and starts as root only to adjust data-directory ownership before switching to the `node` user. It includes `ffmpeg` and the lazy runtime dependencies.
+The repository Dockerfile builds the application in a Node 22 Alpine builder and copies the standalone build into a runtime image. The image listens on port `20128`, binds `0.0.0.0`, uses `/app/data` for `DATA_DIR`, and runs as the `node` user (UID 1000) from startup. It checks `/api/health` every 30 seconds. It includes `ffmpeg` and the lazy runtime dependencies.
 
 ## Build the image
 
@@ -17,24 +17,24 @@ docker run -d --name proxyroute --restart unless-stopped \
   -v proxyroute-data:/app/data proxyroute
 ```
 
-Ensure `.env` does not override `DATA_DIR` to a location outside the mounted volume. Open `http://localhost:20128/dashboard`; if `INITIAL_PASSWORD` was not set, read the generated password inside the container:
+Ensure `.env` does not override `DATA_DIR` to a location outside the mounted volume. On a fresh 1.1.1 image without `INITIAL_PASSWORD`, wait for the container to become healthy, then set your dashboard password locally:
 
 ```sh
-docker exec proxyroute cat /app/data/initial-password
+docker exec -it proxyroute node setup-password.mjs
 ```
 
-Change the password when prompted. Check health with `curl http://localhost:20128/api/health` and logs with `docker logs proxyroute`.
+Enter your new password twice, then open `http://localhost:20128/dashboard`. This one-time command works inside the container because Docker bridge connections are not local setup connections. It cannot reset an existing password. The published 1.1.0 image lacks this command; use a strong, unique `INITIAL_PASSWORD` before first start on that version. Check health with `curl http://localhost:20128/api/health` and logs with `docker logs proxyroute`.
 
 ## Compose
 
-The supplied `docker-compose.yml` references `ckrkmz/proxyroute:latest`, not the locally built image. To deploy a locally built image, change its `image` to the locally built image or add an appropriate `build` configuration. Compose reads `.env`, mounts the named `proxyroute-data` volume at `/app/data`, publishes `20128:20128` on all host interfaces, and starts a separate Headroom service bound to host loopback on port `8787`. Restrict the published dashboard port as appropriate before deployment.
+The supplied `docker-compose.yml` pins published GHCR images by version and digest. It reads `.env`, mounts the named `proxyroute-data` volume at `/app/data`, and publishes the gateway and Headroom only on host loopback (ports 20128 and 8787). A local source change is not present in a previously published image.
 
 ```sh
 docker compose up -d
 docker compose logs -f proxyroute
 ```
 
-For a local build, change the image in a deployment copy of the Compose configuration to `proxyroute`. Change the existing port mapping to `127.0.0.1:20128:20128` to restrict it to host loopback. Do not assume adding a second loopback mapping removes the original all-interface mapping.
+For a local build, set the gateway image in a deployment copy of the Compose file to `proxyroute`. To upgrade a pinned image, verify the new published manifest and update its version and digest together, then run `docker compose pull` and `docker compose up -d`. Check `curl -fsS http://127.0.0.1:20128/api/health` and sign in. A pull without a pin change will retain the old version.
 
 The host systemd updater is not a container update mechanism. Rebuild and redeploy the image for updates. Preserve the data volume and matching secrets, and follow [operations](docs/OPERATIONS.md) for backups and recovery. See [installation](docs/INSTALL.md) for reverse-proxy and initial-access guidance.
 
@@ -78,7 +78,7 @@ docker run -d --name proxyroute --restart unless-stopped \
   -v "$HOME/.proxyroute:/app/data" proxyroute
 ```
 
-Use either this command or the named-volume example, not both with the same container name. The entrypoint attempts to change ownership of `/app/data` and `/app/data-home` to `node`; check host filesystem permissions and platform volume behavior if startup fails. The image also uses `/app/data-home` internally; persist `/app/data` for application state.
+Use either this command or the named-volume example, not both with the same container name. Use a named volume for automatic initialization. Existing bind mounts must already be writable by UID 1000. The image no longer changes host file ownership. Check permissions before replacement and keep the previous image and matching backup for recovery. The image also uses `/app/data-home` internally; persist `/app/data` for application state.
 
 Back up the complete data directory and matching environment secrets using a SQLite-consistent method; do not copy a live SQLite file in isolation or mix it with stale WAL/SHM files. Scrubbed update backups are not a substitute for a full recovery backup. Test recovery separately before exposing restored traffic. See [operations](docs/OPERATIONS.md).
 
@@ -91,7 +91,7 @@ Back up the complete data directory and matching environment secrets using a SQL
 | `HOSTNAME` | `0.0.0.0` | Bind inside the container; publishing to host loopback limits host exposure. |
 | `NODE_ENV` | `production` | Set by the image. |
 | `JWT_SECRET` | Not set by image | Configure a strong value for the image's non-loopback bind. |
-| `INITIAL_PASSWORD` | Not set by image | If unset on first run, retrieve the generated password from the data volume. |
+| `INITIAL_PASSWORD` | Not set by image | If unset on first run, use the local setup command above. |
 
 Set unique `API_KEY_SECRET` and `MACHINE_ID_SALT` too. Keep the env file protected and outside source control. Existing database settings persist across container replacement, so changing `INITIAL_PASSWORD` is not a general password reset. For recovery, see [administration](docs/ADMINISTRATION.md).
 
@@ -120,7 +120,7 @@ For example, substitute an approved version label:
 docker build --build-arg 'APP_VERSION=<version>' -t proxyroute .
 ```
 
-The builder installs build tools, application dependencies and lazy runtime dependencies; the runner contains the standalone app, Node runtime, `ffmpeg`, and `su-exec`. Browser binaries are separate from `playwright-core`. An image built from a trusted checkout is distinct from the signed npm release archive; the archive signature does not authenticate a separately built image.
+The builder installs build tools, application dependencies and lazy runtime dependencies; the runner contains the standalone app, Node runtime and `ffmpeg`. Browser binaries are separate from `playwright-core`. An image built from a trusted checkout is distinct from the signed npm release archive; the archive signature does not authenticate a separately built image.
 
 ## Image publishing workflow
 

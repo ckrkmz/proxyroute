@@ -3,7 +3,7 @@ import { redactLogValue } from "../../observability/logPrivacy.js";
 import { auditConnection } from "../../observability/providerAudit.js";
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
-import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { decodeConnection, encodeConnection } from "../helpers/providerEncryption.js";
 
 const OPTIONAL_FIELDS = [
   "weight", "displayName", "email", "globalPriority", "defaultModel",
@@ -34,9 +34,9 @@ function resetHealthStateOnActivation(existing, patch) {
   return normalized;
 }
 
-function rowToConn(row) {
+function rowToConn(db, row) {
   if (!row) return null;
-  const extra = parseJson(row.data, {});
+  const extra = decodeConnection(db, row);
   return {
     ...extra,
     id: row.id,
@@ -51,7 +51,7 @@ function rowToConn(row) {
   };
 }
 
-function connToRow(c) {
+function connToRow(db, c) {
   const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
   return {
     id,
@@ -61,14 +61,14 @@ function connToRow(c) {
     email: email ?? null,
     priority: priority ?? null,
     isActive: isActive === false ? 0 : 1,
-    data: stringifyJson(rest.lastError ? { ...rest, lastError: redactLogValue(rest.lastError) } : rest),
+    data: encodeConnection(db, c, rest.lastError ? { ...rest, lastError: redactLogValue(rest.lastError) } : rest),
     createdAt,
     updatedAt,
   };
 }
 
 function upsert(db, c) {
-  const r = connToRow(c);
+  const r = connToRow(db, c);
   db.run(
     `INSERT INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt)
      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -99,7 +99,7 @@ export async function getProviderConnections(filter = {}) {
   if (filter.isActive !== undefined) { where.push("isActive = ?"); params.push(filter.isActive ? 1 : 0); }
   const sql = `SELECT * FROM providerConnections${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
   const rows = db.all(sql, params);
-  const list = rows.map(rowToConn);
+  const list = rows.map(row => rowToConn(db, row));
   list.sort((a, b) => (a.priority || 999) - (b.priority || 999));
   return list;
 }
@@ -107,7 +107,7 @@ export async function getProviderConnections(filter = {}) {
 export async function getProviderConnectionById(id) {
   const db = await getAdapter();
   const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
-  return rowToConn(row);
+  return rowToConn(db, row);
 }
 
 // Internal sync reorder — must be called INSIDE a transaction.
@@ -120,7 +120,7 @@ export async function getProviderConnectionById(id) {
 // identical with or without the rewrite. Skipping it there is what makes
 // import O(1) per key instead of O(pool) — see createProviderConnection.
 function reorderInTx(db, providerId) {
-  const list = db.all(`SELECT * FROM providerConnections WHERE provider = ?`, [providerId]).map(rowToConn);
+  const list = db.all(`SELECT id,priority,updatedAt FROM providerConnections WHERE provider = ?`, [providerId]);
   list.sort((a, b) => {
     const pDiff = (a.priority || 0) - (b.priority || 0);
     if (pDiff !== 0) return pDiff;
@@ -150,8 +150,8 @@ export async function createProviderConnection(data) {
       ? db.all(
           `SELECT * FROM providerConnections WHERE provider = ? AND authType = ? AND name = ?`,
           [data.provider, "apikey", data.name]
-        ).map(rowToConn)
-      : db.all(`SELECT * FROM providerConnections WHERE provider = ?`, [data.provider]).map(rowToConn);
+        ).map(row => rowToConn(db, row))
+      : db.all(`SELECT * FROM providerConnections WHERE provider = ?`, [data.provider]).map(row => rowToConn(db, row));
     const poolSize = isApikey
       ? db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [data.provider])?.n ?? all.length
       : all.length;
@@ -270,7 +270,7 @@ export async function updateProviderConnection(id, data, { ifUnchangedSince } = 
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
     if (!row) { result = null; return; }
-    const existing = rowToConn(row);
+    const existing = rowToConn(db, row);
     if (ifUnchangedSince && (existing.lastErrorAt !== ifUnchangedSince.lastErrorAt ||
         existing.observedErrorAt !== ifUnchangedSince.observedErrorAt ||
         Object.keys(existing).some(k => k.startsWith(MODEL_LOCK_PREFIX) && existing[k] !== ifUnchangedSince[k]))) return;
@@ -334,7 +334,7 @@ export async function cleanupProviderConnections() {
   db.transaction(() => {
     const rows = db.all(`SELECT * FROM providerConnections`);
     for (const row of rows) {
-      const conn = rowToConn(row);
+      const conn = rowToConn(db, row);
       let dirty = false;
       for (const f of fieldsToCheck) {
         if (conn[f] === null || conn[f] === undefined) {

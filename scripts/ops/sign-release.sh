@@ -30,19 +30,22 @@ packed_sha=${BASH_REMATCH[1]} packed_digest=${BASH_REMATCH[2]}
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
-draft="$(gh release view "v$ver" --repo "$repo" --json isDraft -q .isDraft)"
-[[ "$draft" == true ]] || { echo "v$ver is not a draft release; refusing to re-sign a published release" >&2; exit 1; }
-sha="$(gh api "repos/$repo/releases" --paginate \
-  -q ".[] | select(.tag_name == \"v$ver\") | .target_commitish")"
-[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Release target is not a commit sha: $sha" >&2; exit 1; }
-[[ "$sha" == "$packed_sha" ]] || { echo 'Draft release target differs from the locally packed commit.' >&2; exit 1; }
+sha="$packed_sha"
+checks="$(bash "$here/require-checks.sh" "$repo" "$sha")"
+id="$(gh api "repos/$repo/releases" --paginate \
+  -q ".[] | select(.tag_name == \"v$ver\" and .draft == true and .target_commitish == \"$sha\") | .id")"
+[[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected one draft targeting the locally packed commit.' >&2; exit 1; }
 git -C "$here" cat-file -e "$sha^{commit}" 2>/dev/null \
   && git -C "$here" merge-base --is-ancestor "$sha" HEAD \
   || { echo "Release commit $sha is not on the local branch; review it before signing" >&2; exit 1; }
 
-gh release download "v$ver" --repo "$repo" --dir "$work" --pattern "$name" --pattern "$name.sha256"
-grep -qxE "[0-9a-f]{64}  ${name//./\\.}" "$work/$name.sha256" || { echo "Malformed checksum file" >&2; exit 1; }
-(cd "$work" && sha256sum --quiet -c "$name.sha256")
+gh release download "v$ver" --repo "$repo" --dir "$work" --pattern "$name" --pattern "$name.sha256" --pattern proxyroute-install.pyz
+mkdir "$work/source"
+git -C "$here" archive "$sha" scripts/ops README.md README.tr.md | tar -x -C "$work/source"
+python3 -I "$work/source/scripts/ops/build-installer.py" "$work/expected.pyz" --check
+cmp "$work/expected.pyz" "$work/proxyroute-install.pyz" || { echo "Unexpected installer contents" >&2; exit 1; }
+printf '%s  %s\n' "$packed_digest" "$name" | cmp - "$work/$name.sha256" ||
+  { echo "Unexpected checksum file" >&2; exit 1; }
 actual="$(sha256sum "$work/$name")"
 [[ "${actual%% *}" == "$packed_digest" ]] ||
   { echo 'Draft tarball differs from the local build; upload the assets from pack-release.sh.' >&2; exit 1; }
@@ -54,5 +57,8 @@ ssh-keygen -Y verify -f "$signers" -I proxyroute-release -n proxyroute-release \
   -s "$work/$name.sha256.sig" < "$work/$name.sha256" >/dev/null
 
 gh release upload "v$ver" "$work/$name.sha256.sig" --repo "$repo" --clobber
-gh release edit "v$ver" --repo "$repo" --draft=false --latest
+[[ "$(bash "$here/require-checks.sh" "$repo" "$sha")" == "$checks" ]] ||
+  { echo 'Gateway checks changed while signing; review the new run.' >&2; exit 1; }
+gh api "repos/$repo/releases/$id" | bash "$here/verify-draft.sh" "$ver" "$sha" "$work"
+gh api --silent --method PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest=true
 echo "Signed and published v$ver (commit $sha)."

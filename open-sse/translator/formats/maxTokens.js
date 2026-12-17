@@ -1,4 +1,4 @@
-import { DEFAULT_MAX_TOKENS, DEFAULT_MIN_TOKENS } from "../../config/runtimeConfig.js";
+import { DEFAULT_MAX_TOKENS } from "../../config/runtimeConfig.js";
 
 /**
  * Adjust max_tokens based on request context
@@ -10,25 +10,7 @@ import { DEFAULT_MAX_TOKENS, DEFAULT_MIN_TOKENS } from "../../config/runtimeConf
  * @returns {number} Adjusted max_tokens
  */
 export function adjustMaxTokens(body, ceiling = DEFAULT_MAX_TOKENS) {
-  let maxTokens = body.max_tokens || DEFAULT_MAX_TOKENS;
-
-  // Auto-increase for tool calling to prevent truncated arguments (min never above max)
-  if (body.tools && Array.isArray(body.tools) && body.tools.length > 0) {
-    if (maxTokens < DEFAULT_MIN_TOKENS) {
-      maxTokens = DEFAULT_MIN_TOKENS;
-    }
-  }
-
-  // Ensure max_tokens > thinking.budget_tokens (Claude API requirement)
-  // Claude API requires strictly greater, so add buffer instead of using the
-  // ceiling which could equal budget_tokens when budget_tokens >= ceiling
-  if (body.thinking?.budget_tokens && maxTokens <= body.thinking.budget_tokens) {
-    maxTokens = body.thinking.budget_tokens + 1024;
-  }
-
-  // Never exceed the ceiling
-  if (maxTokens > ceiling) maxTokens = ceiling;
-
-  return maxTokens;
+  // A client's output limit is a ceiling, even when tools or thinking are enabled.
+  const requested = body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens;
+  return Math.min(requested ?? DEFAULT_MAX_TOKENS, ceiling);
 }
-

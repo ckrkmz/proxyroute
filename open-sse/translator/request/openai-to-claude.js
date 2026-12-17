@@ -14,7 +14,8 @@ import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 const CLAUDE_OAUTH_TOOL_PREFIX = "";
 
 // Convert OpenAI request to Claude format
-export function openaiToClaudeRequest(model, body, stream) {
+export function openaiToClaudeRequest(model, body, stream, credentials, { provider } = {}) {
+  const compatible = provider?.startsWith("anthropic-compatible") || provider === "deepseek";
   // Tool name mapping for Claude OAuth (capitalizedName → originalName)
   const toolNameMap = new Map();
   // Cap max_tokens at the model's real output ceiling (e.g. Opus 4.8 = 128000),
@@ -65,6 +66,10 @@ export function openaiToClaudeRequest(model, body, stream) {
     for (const msg of nonSystemMessages) {
       const newRole = (msg.role === ROLE.USER || msg.role === ROLE.TOOL) ? ROLE.USER : ROLE.ASSISTANT;
       const blocks = getContentBlocksFromMessage(msg, toolNameMap);
+      if (compatible && msg.role === ROLE.ASSISTANT && typeof msg.reasoning_content === "string"
+          && msg.reasoning_content.trim() && !blocks.some(b => b.type === CLAUDE_BLOCK.THINKING)) {
+        blocks.unshift({ type: CLAUDE_BLOCK.THINKING, thinking: msg.reasoning_content });
+      }
       const hasToolUse = blocks.some(b => b.type === CLAUDE_BLOCK.TOOL_USE);
       const hasToolResult = blocks.some(b => b.type === CLAUDE_BLOCK.TOOL_RESULT);
 
@@ -139,10 +144,10 @@ Respond ONLY with the JSON object, no other text.`);
   if (systemParts.length > 0) {
     const systemText = systemParts.join("\n");
     result.system = [
-      claudeCodePrompt,
+      ...(compatible ? [] : [claudeCodePrompt]),
       { type: CLAUDE_BLOCK.TEXT, text: systemText, cache_control: { type: "ephemeral", ttl: "1h" } }
     ];
-  } else {
+  } else if (!compatible) {
     result.system = [claudeCodePrompt];
   }
 
@@ -348,7 +353,7 @@ function convertOpenAIToolChoice(choice) {
   // OpenAI string forms: "auto" | "none" | "required"
   if (typeof choice === "string") {
     if (choice === "required") return { type: "any" };
-    return { type: "auto" }; // "auto", "none", or anything unexpected
+    return { type: choice === "none" ? "none" : "auto" };
   }
 
   if (typeof choice === "object") {

@@ -11,18 +11,12 @@ const T = (body) =>
 
 describe("OpenAI → Claude context mapping", () => {
   // openai-to-claude.js:124-134 — always injects CLAUDE_SYSTEM_PROMPT ("You are Claude Code")
-  // KNOWN BUG: pollutes requests for non-official Claude-compatible providers
-  it.fails("does not inject Claude Code system prompt for compatible providers", () => {
+  it("does not inject Claude Code system prompt for compatible providers", () => {
     const out = T({ messages: [{ role: "user", content: "hi" }] });
-    expect(JSON.stringify(out.system), "Claude Code prompt injected").not.toContain("Claude Code");
+    expect(JSON.stringify(out.system || []), "Claude Code prompt injected").not.toContain("Claude Code");
   });
 
-  // KNOWN BUG: assistant.reasoning_content is dropped on the openai→claude leg. c4f80d30
-  // flipped this to a plain `it`, but its change only handles DeepSeek thinking blocks;
-  // the mapping was never implemented (the test fails at c4f80d30 itself). An unsigned
-  // thinking block is only valid for compatible providers (Anthropic requires a
-  // signature), so a fix has to be provider-aware.
-  it.fails("assistant reasoning_content becomes a thinking block", () => {
+  it("assistant reasoning_content becomes a thinking block", () => {
     const out = T({
       messages: [
         { role: "user", content: "q" },
@@ -32,6 +26,7 @@ describe("OpenAI → Claude context mapping", () => {
     });
     expect(JSON.stringify(out), "reasoning_content lost").toContain("my hidden reasoning");
     const assistant = out.messages.find((m) => m.role === "assistant");
+    expect(assistant.content[0].signature).toBeUndefined();
     expect(assistant.content[0]).toEqual(expect.objectContaining({
       type: "thinking",
       thinking: "my hidden reasoning",
@@ -39,26 +34,23 @@ describe("OpenAI → Claude context mapping", () => {
   });
 
   // openai-to-claude.js:298 — tool_choice "none" mapped to {type:"auto"} (loses "do not call" intent)
-  // KNOWN BUG
-  it.fails("tool_choice=none is not turned into auto", () => {
+  it("tool_choice=none is not turned into auto", () => {
     const out = T({
       messages: [{ role: "user", content: "hi" }],
       tools: [{ type: "function", function: { name: "f", parameters: { type: "object", properties: {} } } }],
       tool_choice: "none",
     });
-    expect(out.tool_choice?.type, "none became auto → model may call tools").not.toBe("auto");
+    expect(out.tool_choice?.type, "none became auto → model may call tools").toBe("none");
   });
 
   // getContentBlocksFromMessage — no input_audio branch → audio dropped
-  // KNOWN BUG
-  it.fails("input_audio content is preserved", () => {
-    const out = T({
+  it("rejects unsupported Claude audio", () => {
+    expect(() => T({
       messages: [{ role: "user", content: [
         { type: "text", text: "transcribe" },
         { type: "input_audio", input_audio: { data: "AUDIO_B64", format: "wav" } },
       ] }],
-    });
-    expect(JSON.stringify(out), "audio dropped").toContain("AUDIO_B64");
+    })).toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param: "messages[0].content[1]" }));
   });
 
   // openai-to-claude.js:235-251 — remote http image_url is kept (regression guard)
@@ -113,16 +105,16 @@ describe("OpenAI → Claude context mapping", () => {
     });
 
     // Budget fits under the ceiling but exceeds a small client max_tokens →
-    // raise max_tokens to fit, preserving the requested thinking depth.
-    it("xhigh budget with a low client max_tokens → raise max_tokens, preserve budget", () => {
+    // reduce thinking to fit the client cap.
+    it("xhigh budget with a low client max_tokens → keep cap, reduce budget", () => {
       const out = prepareClaudeRequest({
         model: "claude-opus-4-20250514",
         max_tokens: 16000,
         thinking: { type: "enabled", budget_tokens: 32768 },
         messages: [{ role: "user", content: "q" }],
       }, "anthropic");
-      expect(out.thinking.budget_tokens).toBe(32768);
-      expect(out.max_tokens).toBe(33792); // 32768 + 1024, under the 64000 ceiling
+      expect(out.thinking.budget_tokens).toBe(14976);
+      expect(out.max_tokens).toBe(16000);
     });
 
     // Budget already below max_tokens → nothing to reconcile.
@@ -150,18 +142,15 @@ describe("OpenAI → Claude context mapping", () => {
       expect(out.thinking).toEqual({ type: "adaptive" });
     });
 
-    // Lifted ceiling: a claude-budget model whose caps declare maxOutput 128000
-    // (e.g. fable) may use the full budget at max effort instead of being pinned
-    // to the conservative 64000 default.
-    it("max effort budget on a 128k model → max_tokens up to 128000, budget preserved just under", () => {
+    it("a 128k model still respects a smaller client cap", () => {
       const out = prepareClaudeRequest({
         model: "claude-fable-5",
         max_tokens: 64000,
         thinking: { type: "enabled", budget_tokens: 128000 },
         messages: [{ role: "user", content: "q" }],
       }, "anthropic");
-      expect(out.max_tokens).toBe(128000);
-      expect(out.thinking.budget_tokens).toBe(126976); // 128000 - 1024
+      expect(out.max_tokens).toBe(64000);
+      expect(out.thinking.budget_tokens).toBe(62976);
       expect(out.thinking.budget_tokens).toBeLessThan(out.max_tokens);
     });
 

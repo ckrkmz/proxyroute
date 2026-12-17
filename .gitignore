@@ -27,6 +27,12 @@ product
 # misc
 .DS_Store
 *.pem
+provider-keys/
+*.key
+*.vault
+*.gpg
+*.sqlite.enc
+db.json.enc
 
 # debug
 npm-debug.log*
@@ -68,7 +74,6 @@ PUBLIC.md
 Thanks.md
 PUBLIC.en.md
 PR/*
-package-lock.json
 
 
 #Ignore vscode AI rules

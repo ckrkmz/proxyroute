@@ -41,9 +41,13 @@ name="proxyroute-$ver.tgz"
   [[ "$(node -p 'require("./package.json").version')" == "$ver" &&
      "$(node -p 'require("./cli/package.json").version')" == "$ver" ]] ||
     die "The commit's package versions must both equal $ver."
-  npm install --ignore-scripts --no-audit --no-fund
-  npm --prefix cli install --ignore-scripts --no-audit --no-fund
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm --prefix cli ci --ignore-scripts --no-audit --no-fund
   NEXT_TELEMETRY_DISABLED=1 npm run cli:pack
+  python3 -I scripts/ops/build-installer.py "$work/proxyroute-install.pyz" --check
+  bash scripts/ops/test-update.sh "$name"
+  python3 -I scripts/ops/test-upgrade.py "$name"
+  python3 -I scripts/ops/test-upgrade.py --latest "$name"
 )
 
 tar -tzf "$tree/$name" > "$work/contents"
@@ -58,7 +62,7 @@ fi
 read -r digest _ < "$work/$name.sha256"
 
 mkdir -p -- "$out"
-install -m 0644 -- "$tree/$name" "$work/$name.sha256" "$out/"
+install -m 0644 -- "$tree/$name" "$work/$name.sha256" "$work/proxyroute-install.pyz" "$out/"
 install -d -m 0700 -- "$state"
 if git -C "$state" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   die 'Release state must be outside any repository.'

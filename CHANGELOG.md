@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.1 (unreleased)
+
+- Remove bundled iFlow OAuth and Edge voice catalog credentials. Users of these optional features must configure the server settings in [configuration](docs/CONFIGURATION.md) before upgrading.
+- Add encrypted host manifests, offline backup verification and a metadata-only inventory command. The updater's diagnostic snapshot now contains counts only; use a full encrypted backup for recovery.
+- Limit public API traffic by IP and server capacity, including streaming requests. Validate requested output before provider dispatch. Public mode requires a supported single-generation transport; see the installation guide for limits.
+- Add optional single-host public API mode with a local Nginx TLS configuration. Keep management and health private, enforce stored login and key requirements, and allow only four inference and model routes.
+- Keep dashboard credentials, SSO roles, access requirements and automatic reset settings local during configuration restore. Reject inconsistent provider references and changed gateway permissions. Mask sensitive metadata in dashboard and CLI settings responses.
+- Require offline systemd installation and Docker persistence checks before release. The container runs as UID 1000 and no longer changes ownership of bind mounts. Use `docker exec -it proxyroute node setup-password.mjs` on first boot without an explicit password.
+- Hold the managed schema 16 upgrade until the existing host updater confirms health. Before confirmation a failed restart can revert to the old package and schema together.
+- Persist automatic quota reset attempts before dispatch and flag uncertain outcomes for review instead of replaying them.
+- Cover 14 translation regressions in CI. Preserve supported media, tool errors, instructions and output limits; reject unrepresentable inputs with a field-specific 400.
+- SQLite migrations 17 and 18 encrypt provider credentials, proxy pools, node metadata and private settings. Optional Vault Transit support keeps the master key in Vault. Back up the separate provider key directory. Older releases require their matching database on rollback.
+- Separate the credential-free dashboard summary from password-encrypted configuration backups. Restore keeps disabled gateway keys, stricter request limits, earlier expiry and current usage counters. Changed gateway identities require full SQLite recovery. Full host backups now require GnuPG and a separate passphrase file.
+- Add a verified first-install helper for x86-64 systemd hosts and rehearse signed upgrades with the original updater.
+- Lock dependencies, pin container images, restrict production runtime downloads and bind Compose ports to loopback by default.
+- Require all four checks on the same commit and run attempt. Verify the archive and installer before drafting and all four remote file hashes before publishing. Exercise packaged installs, backup recovery and upgrades from the last signed stable release.
+
 ## 1.1.0
 
 - Quota tracker: optionally use Codex and Claude limit-reset credits shortly before they expire (5 minutes by default), for all accounts or per account.

@@ -90,7 +90,13 @@ export default function AutoResetModal({ isOpen, onClose, onSave, config, accoun
                     {!account.isActive && " · " + tf("disabled, will not run")}
                     {account.nextExpiresAt && " · " + tf("Next expiry: {date}", { date: formatCreditDate(account.nextExpiresAt) })}
                   </p>
-                  {account.last && (
+                  {account.reviewAt ? (
+                    <p className="text-[12px] text-danger">
+                      {tf("Reset unconfirmed: {date}. Check the provider before using this credit again.", {
+                        date: formatCreditDate(account.reviewAt),
+                      })}
+                    </p>
+                  ) : account.last && (
                     <p className={`text-[12px] ${account.last.ok ? "text-success" : "text-danger"}`}>
                       {account.last.ok
                         ? tf("Used automatically: {date}", { date: formatCreditDate(account.last.at) })

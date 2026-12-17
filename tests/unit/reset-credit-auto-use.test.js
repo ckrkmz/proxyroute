@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeSqliteAdapter } from "../../src/lib/db/adapters/nodeSqliteAdapter.js";
+import { pendingReset } from "../../src/lib/db/repos/resetClaims.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeAutoUseConfig, isAutoUseEnabled, hasAnyAutoUseEnabled } from "@/shared/services/resetCreditAutoUseConfig";
 
 vi.mock("open-sse/index.js", () => ({}));
@@ -22,7 +24,13 @@ describe("auto-use of expiring reset credits", () => {
   let now, conn, credits, handler, deps, state, settings;
   const tick = () => runResetCreditAutoUseTick(deps, state);
 
-  beforeEach(() => {
+  let db;
+  afterEach(() => db.close());
+  beforeEach(async () => {
+    db = await createNodeSqliteAdapter(":memory:");
+    db.exec(`CREATE TABLE settings(id INTEGER PRIMARY KEY,data TEXT);
+      CREATE TABLE providerConnections(id TEXT PRIMARY KEY, provider TEXT, authType TEXT, isActive INTEGER);
+      CREATE TABLE kv(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key));`);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
     now = T0;
@@ -35,6 +43,11 @@ describe("auto-use of expiring reset credits", () => {
       consume: vi.fn(async (...args) => ((await args[5]()) ? { ok: true, code: "reset" } : { ok: false, aborted: true })),
     };
     deps = {
+      getAdapter: async () => {
+        db.run("INSERT OR REPLACE INTO settings VALUES(1,?)", [JSON.stringify(settings)]);
+        db.run("INSERT OR REPLACE INTO providerConnections VALUES(?,?,?,1)", [conn.id, conn.provider, conn.authType]);
+        return db;
+      },
       now: () => now,
       handlers: { codex: handler, claude: handler },
       getSettings: async () => settings,
@@ -79,23 +92,22 @@ describe("auto-use of expiring reset credits", () => {
     expect(handler.consume).not.toHaveBeenCalled();
   });
 
-  it("reuses the request id after ambiguous failures and renews it only after a refusal", async () => {
+  it("blocks replay after a dispatched request loses its response, even on restart", async () => {
     now = T0 + 15 * MIN;
-    handler.consume
-      .mockRejectedValueOnce(new Error("socket hang up"))
-      .mockResolvedValueOnce({ ok: false, refused: false, code: "http_502" })
-      .mockResolvedValueOnce({ ok: false, refused: true, code: "nothing_to_reset" });
+    const sent = [];
+    handler.consume.mockImplementation(async (...args) => {
+      if (!(await args[5]())) return { aborted: true };
+      sent.push(args[2]);
+      throw new Error("socket hang up");
+    });
     for (let i = 0; i < 4; i += 1) {
-      state = { running: false, accounts: {} }; // restart between attempts
+      state = { running: false, accounts: {} };
       await tick();
       now += MIN;
     }
-    const ids = handler.consume.mock.calls.map((call) => call[2]);
-    expect(ids).toHaveLength(4);
-    expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(ids[1]).toBe(ids[0]);
-    expect(ids[2]).toBe(ids[0]);
-    expect(ids[3]).not.toBe(ids[0]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(pendingReset(db, conn)).toBe(iso(T0 + 15 * MIN));
   });
 
   it("a failed read never delays past the window start", async () => {
@@ -154,31 +166,31 @@ describe("auto-use of expiring reset credits", () => {
     expect(deps.audit).not.toHaveBeenCalled();
   });
 
-  it("keeps the request id and the used mark while a timed-out attempt is still open", async () => {
+  it("accepts a delayed success from the only dispatch after timeout", async () => {
     vi.useFakeTimers();
     try {
       now = T0 + 15 * MIN;
-      let failFirst;
-      handler.consume
-        .mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject; }))
-        .mockResolvedValueOnce({ ok: false, refused: true, code: "nothing_to_reset" });
+      let complete;
+      const sent = vi.fn();
+      handler.consume.mockImplementation(async (...args) => {
+        if (!(await args[5]())) return { aborted: true };
+        sent();
+        return new Promise(resolve => { complete = resolve; });
+      });
       const first = tick();
       await vi.advanceTimersByTimeAsync(45_000);
       await first;
       now += MIN;
-      await tick(); // refused while the first attempt is open
-      now += MIN;
-      await tick(); // succeeds
-      const ids = handler.consume.mock.calls.map((call) => call[2]);
-      expect(ids).toHaveLength(3);
-      expect(new Set(ids).size).toBe(1);
-
-      failFirst(new Error("late failure"));
+      await tick();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(pendingReset(db, conn)).toBeTruthy();
+      complete({ ok: true });
       await vi.advanceTimersByTimeAsync(0);
-      expect(conn.autoResetCredit).toMatchObject({ ok: true, attempts: [{ key: credits[0].expiresAt, used: true }] });
+      expect(pendingReset(db, conn)).toBeNull();
+      expect(conn.autoResetCredit).toMatchObject({ ok: true, attempts: [{ used: true }] });
       now += MIN;
       await tick();
-      expect(handler.consume).toHaveBeenCalledTimes(3);
+      expect(sent).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -188,6 +200,7 @@ describe("auto-use of expiring reset credits", () => {
     vi.useFakeTimers();
     try {
       for (const late of [[{ expiresAt: iso(T0 + 20 * MIN + 1000) }], []]) {
+        db.run("DELETE FROM kv");
         handler.consume.mockClear();
         conn = { id: "c1", provider: "codex", authType: "oauth", accessToken: "t" };
         state = { running: false, accounts: {} };
@@ -197,7 +210,7 @@ describe("auto-use of expiring reset credits", () => {
         const first = tick();
         await vi.advanceTimersByTimeAsync(45_000);
         await first;
-        handler.consume.mockRejectedValueOnce(new Error("socket hang up")); // ambiguous outcome
+        handler.consume.mockRejectedValueOnce(new Error("lookup failed")); // no dispatch
         await tick();
         const saved = conn.autoResetCredit;
         resume(late);
@@ -287,11 +300,12 @@ describe("auto-use of expiring reset credits", () => {
 
   it("saves the attempt before spending, and does not spend when that fails", async () => {
     now = T0 + 16 * MIN;
-    deps.updateProviderConnection.mockRejectedValueOnce(new Error("disk full"));
+    deps.getAdapter = vi.fn(deps.getAdapter).mockRejectedValueOnce(new Error("disk full"));
     await tick();
     expect(handler.consume).not.toHaveBeenCalled();
-    handler.consume.mockImplementationOnce(async () => {
-      expect(conn.autoResetCredit).toEqual({ attempts: [{ key: credits[0].expiresAt, refusals: 0, used: false }] });
+    handler.consume.mockImplementationOnce(async (...args) => {
+      expect(await args[5]()).toBe(true);
+      expect(pendingReset(db, conn)).toBe(iso(now));
       return { ok: true, code: "reset" };
     });
     await tick();
@@ -326,6 +340,7 @@ describe("auto-use of expiring reset credits", () => {
     const broken = [{ expiresAt: null }];
     const later = { expiresAt: iso(T0 + 90 * MIN) };
     for (const partial of [broken, [...broken, later], [later], []]) {
+      db.run("DELETE FROM kv");
       handler.consume.mockClear();
       conn = { ...conn, autoResetCredit: undefined };
       state = { running: false, accounts: {} };
@@ -353,7 +368,7 @@ describe("auto-use of expiring reset credits", () => {
     credits = both;
     now = T0 + 18 * MIN;
     handler.consume.mockRejectedValueOnce(new Error("socket hang up"));
-    await tick(); // second credit, ambiguous outcome
+    await tick(); // second credit, pre-dispatch failure
     state = { running: false, accounts: {} };
     credits = [];
     now += MIN;
@@ -402,6 +417,7 @@ describe("auto-use of expiring reset credits", () => {
     vi.useFakeTimers();
     try {
       for (const lateOk of [true, false]) {
+        db.run("DELETE FROM kv");
         handler.consume.mockClear();
         conn = { ...conn, autoResetCredit: undefined };
         state = { running: false, accounts: {} };
@@ -410,7 +426,7 @@ describe("auto-use of expiring reset credits", () => {
         let finishFirst;
         handler.consume
           .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
-          .mockRejectedValueOnce(new Error("socket hang up")); // ambiguous outcome for the second credit
+          .mockRejectedValueOnce(new Error("lookup failed")); // no dispatch for the second credit
         const first = tick();
         await vi.advanceTimersByTimeAsync(45_000);
         await first;
@@ -443,7 +459,7 @@ describe("auto-use of expiring reset credits", () => {
     beforeEach(() => { now = Date.now(); deps.handlers = realHandlers; });
 
     it("renews the Codex request id only after a refusal with a success status", async () => {
-      const replies = [reply(503, { code: "no_credit" }), reply(200, { code: "no_credit" }), reply(200, { code: "reset" })];
+      const replies = [reply(200, { code: "no_credit" }), reply(200, { code: "reset" })];
       const ids = [];
       const expires = iso(now + 3 * MIN);
       upstream.fetch = async (_url, init) => {
@@ -452,9 +468,8 @@ describe("auto-use of expiring reset credits", () => {
         return replies.shift();
       };
       for (let i = 0; i < 3; i += 1) { state = { running: false, accounts: {} }; await tick(); }
-      expect(ids).toHaveLength(3);
-      expect(ids[1]).toBe(ids[0]);
-      expect(ids[2]).not.toBe(ids[0]);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).not.toBe(ids[0]);
       expect(conn.autoResetCredit.ok).toBe(true);
     });
 
@@ -469,11 +484,12 @@ describe("auto-use of expiring reset credits", () => {
       };
       await tick();
       expect(conn.autoResetCredit.ok).toBe(false);
+      state = { running: false, accounts: {} };
       await tick();
-      expect(conn.autoResetCredit.ok).toBe(true);
+      expect(conn.autoResetCredit.ok).toBe(false);
       await tick();
-      expect(ids).toHaveLength(2);
-      expect(ids[1]).toBe(ids[0]);
+      expect(ids).toHaveLength(1);
+      expect(pendingReset(db, conn)).toBe(iso(now));
     });
 
     it("sends the spending request without automatic resends", async () => {

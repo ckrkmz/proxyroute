@@ -1,5 +1,5 @@
 // Claude helper functions for translator
-import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../config/defaultThinkingSignature.js";
+import { UnsupportedFeature } from "../concerns/compatibility.js";
 import { ROLE, CLAUDE_BLOCK } from "../schema/index.js";
 import { adjustMaxTokens } from "./maxTokens.js";
 import { applyCloaking } from "../../utils/claudeCloaking.js";
@@ -182,23 +182,6 @@ function handlesThinkingBlocks(provider) {
   return provider === "claude" || provider?.startsWith("anthropic-compatible") || provider === "deepseek";
 }
 
-function buildThinkingPlaceholder(provider, unsigned = false) {
-  const block = {
-    type: CLAUDE_BLOCK.THINKING,
-    thinking: ".",
-  };
-
-  // DeepSeek's Anthropic-compatible endpoint requires a thinking block in
-  // thinking mode, but it does not need Anthropic's signed-thinking fallback.
-  // The same applies to DeepSeek models served through other providers'
-  // Claude transports (opencode-go /messages).
-  if (provider !== "deepseek" && !unsigned) {
-    block.signature = DEFAULT_THINKING_CLAUDE_SIGNATURE;
-  }
-
-  return block;
-}
-
 // Anthropic validates server_tool_use ids against this pattern and rejects the
 // whole request with a 400 when one does not match. A combo that falls back to a
 // provider with its own built-in tools (z.ai/glm emits OpenAI-style `call_` ids for
@@ -278,18 +261,14 @@ export function normalizeClaudePassthrough(body, model = "") {
 
   // 5. Drop thinking blocks whose signature is not Claude's (combo mixes models,
   // so foreign signatures leak into history and Anthropic rejects them).
-  const thinkingEnabled = body.thinking?.type === "enabled";
   const droppedServerToolUseIds = new Set();
   if (Array.isArray(body.messages)) {
     for (const msg of body.messages) {
       if (msg.role !== ROLE.ASSISTANT || !Array.isArray(msg.content)) continue;
-      let hasToolUse = false;
-      let hasKeptThinking = false;
       const kept = [];
       for (const block of msg.content) {
         if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) {
-          if (isValidClaudeSignature(block.signature)) {
-            hasKeptThinking = true;
+          if (block.type === CLAUDE_BLOCK.REDACTED_THINKING ? !!block.data : isValidClaudeSignature(block.signature)) {
             kept.push(block);
           }
           continue;
@@ -298,13 +277,9 @@ export function normalizeClaudePassthrough(body, model = "") {
           if (block.id != null) droppedServerToolUseIds.add(String(block.id));
           continue;
         }
-        if (block.type === CLAUDE_BLOCK.TOOL_USE) hasToolUse = true;
         kept.push(block);
       }
       msg.content = kept;
-      if (thinkingEnabled && !hasKeptThinking && hasToolUse) {
-        msg.content.unshift(buildThinkingPlaceholder("claude"));
-      }
     }
   }
 
@@ -519,8 +494,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
     if (effort === "xhigh" || effort === "max") body.output_config.effort = "high";
   }
   if (modelCaps.forcedToolChoice === false && (body.tool_choice?.type === "any" || body.tool_choice?.type === "tool")) {
-    const { disable_parallel_tool_use } = body.tool_choice;
-    body.tool_choice = { type: "auto", ...(disable_parallel_tool_use !== undefined ? { disable_parallel_tool_use } : {}) };
+    throw new UnsupportedFeature("tool_choice", "this model cannot enforce forced tool use");
   }
 
   // Clamp max_tokens to the model's real output ceiling. Models whose caps
@@ -531,18 +505,12 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
     const ceiling = modelCaps.maxOutput || DEFAULT_MAX_TOKENS;
     if (body.max_tokens > ceiling) body.max_tokens = ceiling;
 
-    // Reconcile against thinking budget. applyThinking (thinkingUnified.js) runs
-    // AFTER adjustMaxTokens capped max_tokens, and the claude-budget format maps
-    // max effort → budget_tokens 128000 — larger than the clamped max_tokens.
-    // Anthropic requires max_tokens strictly greater than budget_tokens (else 400).
-    // Prefer raising max_tokens to preserve the requested thinking depth; if the
-    // budget alone meets/exceeds the ceiling, cap output and shrink the budget so
-    // some tokens remain for the answer.
-    if (body.thinking?.type === "enabled" && body.thinking.budget_tokens && body.thinking.budget_tokens >= body.max_tokens) {
-      body.max_tokens = Math.min(body.thinking.budget_tokens + 1024, ceiling);
-      if (body.thinking.budget_tokens >= body.max_tokens) {
-        body.thinking.budget_tokens = Math.max(1024, body.max_tokens - 1024);
+    // Keep room for the answer without ever increasing the client's output cap.
+    if (body.thinking?.type === "enabled" && body.thinking.budget_tokens >= body.max_tokens) {
+      if (body.max_tokens <= 1024) {
+        throw new UnsupportedFeature("max_tokens", "the output limit is too low for Claude thinking");
       }
+      body.thinking.budget_tokens = Math.max(1024, body.max_tokens - 1024);
     }
   }
 
@@ -630,7 +598,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           let hasKeptThinking = false;
 
           // Claude native: preserve valid signatures, drop invalid blocks.
-          // anthropic-compatible: replace with default (safe fallback for lenient upstreams).
+          // Compatible transports accept unsigned thinking; never invent a signature.
           // DeepSeek (official + opencode-go models): keep existing thinking as-is;
           // add an unsigned placeholder only if missing.
           // Every branch: a block with no visible thinking text goes — the upstream
@@ -641,17 +609,20 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           for (const block of msg.content) {
             const isThinking = block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING;
             if (isThinking) {
+              if (block.type === CLAUDE_BLOCK.REDACTED_THINKING) {
+                if (block.data) {
+                  hasKeptThinking = true;
+                  kept.push(block);
+                }
+                continue;
+              }
               if (!String(block.thinking ?? "").trim()) continue;
               if (isClaudeNative) {
                 if (isValidClaudeSignature(block.signature)) {
                   hasKeptThinking = true;
                   kept.push(block);
                 }
-              } else if (deepSeekServed) {
-                hasKeptThinking = true;
-                kept.push(block);
               } else {
-                block.signature = DEFAULT_THINKING_CLAUDE_SIGNATURE;
                 hasKeptThinking = true;
                 kept.push(block);
               }
@@ -663,8 +634,8 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           msg.content = kept;
 
           // Add thinking block if thinking enabled + has tool_use but no thinking
-          if (thinkingEnabled && !hasKeptThinking && hasToolUse) {
-            msg.content.unshift(buildThinkingPlaceholder(provider, deepSeekServed));
+          if (deepSeekServed && thinkingEnabled && !hasKeptThinking && hasToolUse) {
+            msg.content.unshift({ type: CLAUDE_BLOCK.THINKING, thinking: "." });
           }
         }
       }

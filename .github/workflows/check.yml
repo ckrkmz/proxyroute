@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: ["main"]
+  schedule:
+    - cron: "21 4 * * 1"
 permissions:
   contents: read
 jobs:
@@ -10,12 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: "24"
-      - run: npm install --ignore-scripts --no-audit --no-fund
-      - run: npm --prefix tests install --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24.22.1"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix tests ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix cli ci --ignore-scripts --no-audit --no-fund
       - run: scripts/ops/check.sh
       - run: npm run build
         env:
@@ -23,3 +28,94 @@ jobs:
           ENABLE_REQUEST_LOGS: "false"
           DATA_DIR: ${{ runner.temp }}/gateway-build
       - run: python3 scripts/ops/http-smoke.py
+      - name: Verify private management and public HTTPS routes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nginx
+          python3 -I scripts/ops/test-public-api.py
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build and restart the candidate with persistent storage
+        run: |
+          docker build --build-arg APP_VERSION="$(node -p 'require("./package.json").version')" -t proxyroute:check .
+          python3 -I scripts/ops/test-docker.py proxyroute:check
+      - name: Check candidate image before release
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: proxyroute:check
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          exit-code: "1"
+  systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24.22.1"
+      - name: Prepare disposable Ubuntu guest
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso acl
+          # Permit just this runner user to use the hosted Linux VM's KVM device.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          curl -qfsSL --proto '=https' --retry 2 -o noble.img https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+          echo 'ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2  noble.img' | sha256sum -c -
+          curl -qfsSL --proto '=https' --retry 2 -o node.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+      - name: Package and verify installer, offline updates and encrypted recovery
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          MODEL_CATALOG_SYNC: "off"
+          MODEL_DISCOVERY: "off"
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix cli ci --ignore-scripts --no-audit --no-fund
+          npm run cli:pack
+          python3 -I scripts/ops/build-installer.py "$RUNNER_TEMP/proxyroute-install.pyz" --check
+          bash scripts/ops/test-update.sh proxyroute-*.tgz
+          python3 -I scripts/ops/test-upgrade.py proxyroute-*.tgz
+      - name: Test install, restart and path unit inside the offline VM
+        run: python3 -I scripts/ops/test-systemd.py "$RUNNER_TEMP/noble.img" "$RUNNER_TEMP/node.tar.xz" proxyroute-*.tgz
+      - name: Rehearse signed 1.1.0 upgrade, failed health check, rollback and dashboard retry
+        run: python3 -I scripts/ops/test-systemd.py "$RUNNER_TEMP/noble.img" "$RUNNER_TEMP/node.tar.xz" proxyroute-*.tgz --upgrade
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify scanner downloads
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -qfsSL --proto '=https' --retry 2 -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          curl -qfsSL --proto '=https' --retry 2 -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner' | sha256sum -c -
+          chmod 700 osv-scanner
+      - name: Gitleaks (PR and main history, all refs weekly)
+        run: |
+          range="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then range=--all; fi
+          # Only exact historical fingerprints reviewed in docs/architecture/release-checks.md.
+          # A new commit at the same path and line must still fail.
+          [[ "$(date -u +%F)" < 2027-06-17 ]] || { echo "Renew historical scan review"; exit 1; }
+          echo '1d0b0800fcf64913f2b22ce8eadd0c2eca55e44c475d0b86f3aecb7bec572256  .github/reviewed-history.txt' | sha256sum -c -
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --ignore-gitleaks-allow \
+            --gitleaks-ignore-path=.github/reviewed-history.txt --log-opts="$range"
+      - name: Check all four lockfiles against OSV
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source -L package-lock.json -L cli/package-lock.json -L tests/package-lock.json -L gitbook/package-lock.json

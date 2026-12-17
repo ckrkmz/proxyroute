@@ -49,22 +49,18 @@ describe("OpenAI → Kiro", () => {
   });
 
   // openai-to-kiro.js:309 — maxTokens hardcoded to 32000, ignores body.max_tokens
-  // KNOWN BUG
-  it.fails("respects client max_tokens", () => {
+  it("respects client max_tokens", () => {
     const out = O2K({ max_tokens: 100, messages: [{ role: "user", content: "hi" }] });
     expect(out.inferenceConfig?.maxTokens, "client max_tokens ignored").toBe(100);
   });
 
   // openai-to-kiro.js:132-134 — remote http image becomes "[Image: url]" text (lost)
-  // KNOWN BUG
-  it.fails("remote image url is preserved as an image, not text", () => {
-    const out = O2K({
+  it("requires inline images on Kiro", () => {
+    expect(() => O2K({
       messages: [{ role: "user", content: [
         { type: "text", text: "see" },
         { type: "image_url", image_url: { url: "https://x.com/p.png" } },
       ] }],
-    });
-    const content = out.conversationState?.currentMessage?.userInputMessage?.content || "";
-    expect(content, "remote image flattened to text").not.toContain("[Image:");
+    })).toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param: "messages[0].content[1]" }));
   });
 });
