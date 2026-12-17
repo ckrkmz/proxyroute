@@ -112,7 +112,7 @@ jobs:
       # checksum mismatch still leaves the bytes downloadable — that is exactly
       # the run where a maintainer needs them to verify the new sha256.
       - run: cp cli/.tray-build/tray_darwin_arm64 tray_darwin_arm64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tray_darwin_arm64-${{ github.run_attempt }}
           if-no-files-found: error
