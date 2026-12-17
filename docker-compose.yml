@@ -19,7 +19,7 @@ services:
       - headroom
 
   headroom:
-    image: ghcr.io/chopratejas/headroom:0.6.7@sha256:87c39c929f31f9e24612ec3dedc7bbb280662ea297789451c51d8cb99b4304d6
+    image: ghcr.io/chopratejas/headroom:0.27.0@sha256:10fe505b1bcc7d0ff15daad62ccc1cdea53fafa2ad72ae870f1781bcbb948ebd
     container_name: headroom
     restart: always
     ports:
