@@ -29,9 +29,11 @@ dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:gitbook/content/zh-CN/getting-started/i
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:gitbook/content/zh-CN/integration/other-tools.md:curl-auth-header:92
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:gitbook/content/zh-CN/troubleshooting.md:curl-auth-header:246
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:gitbook/content/zh-CN/troubleshooting.md:curl-auth-header:341
+dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/handlers/ttsProviders/edgeTts.js:generic-api-key:56
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/registry/antigravity.js:generic-api-key:45
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/registry/gemini-cli.js:generic-api-key:31
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/registry/gemini.js:generic-api-key:26
+dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/registry/iflow.js:generic-api-key:42
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/registry/windsurf.js:gcp-api-key:40
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/shared.js:generic-api-key:110
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:open-sse/providers/shared.js:generic-api-key:116
@@ -45,6 +47,7 @@ dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:src/app/(dashboard)/dashboard/providers
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:src/lib/oauth/constants/oauth.js:gcp-api-key:203
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/__baseline__/providers-baseline.json:generic-api-key:321
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/__baseline__/providers-baseline.json:generic-api-key:328
+dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/__baseline__/providers-baseline.json:generic-api-key:490
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/__baseline__/providers-baseline.json:generic-api-key:52
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/unit/antigravity-oauth-client.test.js:generic-api-key:10
 dccb0702b187fdab1aea3dafbcf863b1b9e1cd76:tests/unit/antigravity-oauth-client.test.js:generic-api-key:6

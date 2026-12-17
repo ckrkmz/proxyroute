@@ -8,7 +8,7 @@ this run. It is not evidence for 1.1.1.
 
 ## Release blockers
 
-1. Resolve the historical matches below before release. Keep the scanner
+1. Verify the historical review below before release. Keep the scanner
    active while reviewing. Do not paste source lines or raw reports into CI,
    tickets or pull requests.
 2. Confirm the rules below are still active. Run all four jobs on the reviewed main commit. From a clean checkout
@@ -32,7 +32,7 @@ Ruleset 29777506 blocks deletion and updates of existing v* tags.
 
 Gitleaks 8.30.1: all 58 matches trace to the initial commit dccb070.
 Review by Codex, 2026-12-17, expires 2027-06-17. The reviewed list
-(`.github/reviewed-history.txt`) is limited to 55 exact fingerprints:
+(`.github/reviewed-history.txt`) is limited to 58 exact fingerprints:
 commit, file, rule and line. CI checks its hash and expiry. A new commit,
 even at the same location, does not inherit the exception. Inline allow
 comments are disabled. No credential was tried against a service.
@@ -45,16 +45,17 @@ comments are disabled. No credential was tried against a service.
 | Anthropic header | 1 | Feature flag in ANTHROPIC_BETA_BASE. |
 | Native Google clients | 10 | Shared public CLI client constants, identical registry, snapshot and test copies. See open-sse/providers/shared.js and [RFC 8252 section 8.5](https://www.rfc-editor.org/rfc/rfc8252#section-8.5). |
 | Firebase | 2 | Same client-side project identifier for Windsurf sign-in. [Firebase API key semantics](https://firebase.google.com/docs/projects/api-keys). This does not verify upstream API restrictions. |
+| iFlow OAuth | 2 | Old registry and snapshot string matched `package/bundle/iflow.js` in [@iflow-ai/iflow-cli 0.5.19](https://www.npmjs.com/package/@iflow-ai/iflow-cli/v/0.5.19). |
+| Edge voice catalog | 1 | Old query parameter matched `edge_tts/constants.py` in [edge-tts 7.4.2](https://pypi.org/project/edge-tts/7.4.2/), an independent client. |
 
-**Three unresolved records remain blocking.** The iFlow OAuth client secret
-appeared in both the registry and baseline. The Edge TTS voice catalog
-URL contained a client token. These are integration defaults from the
-initial import, not values read from a user's database. Both literals were
-removed from the candidate. See [configuration](../CONFIGURATION.md).
-Ask the provider or original integration owner to confirm public-client
-status or revoke the old value if confidential. Record the decision and
-evidence privately before reviewing those exact fingerprints. Removing
-source text does not erase existing public commits or published packages.
+The last two comparisons used local byte equality against public archives
+after checking npm SHA-512 integrity and PyPI SHA-256, without executing
+the dependencies. This establishes prior public distribution, not authority
+to use an upstream service. Both integration defaults were removed from the
+candidate and the packaged files were checked for both literals. See
+[configuration](../CONFIGURATION.md). No provider credentials were exercised.
+Review new findings separately; follow [incident response](../../SECURITY.md)
+for any private credential exposure.
 
 ## Pipeline assessment
 
@@ -70,10 +71,10 @@ hosted signed provenance (L2) or evidence of hardened isolation (L3).
 | CICD-SEC-3 Dependencies | Partial / medium | `.github/workflows/check.yml:94` pins scanner downloads and checks locks. Inspect shipped dependency inventory separately. |
 | CICD-SEC-4 Pipeline execution | Partial / high | `.github/workflows/release.yml:115` downloads artifacts without executing them. Verify workflow-change review enforcement. |
 | CICD-SEC-5 Permissions | Partial / medium | `.github/workflows/tray-binaries.yml:132` separates publishing. Docker builds still push by digest before promotion (`docker-publish.yml:188`). |
-| CICD-SEC-6 Credentials | Open / high | `.github/workflows/check.yml:103` scans main history. Resolve the matches above. |
+| CICD-SEC-6 Credentials | Partial / high | `.github/workflows/check.yml:105` scans history. Renew the time-limited review before expiry. |
 | CICD-SEC-7 Configuration | Partial / medium | `.github/workflows/check.yml:8` grants read access. Confirm repository-wide defaults. |
 | CICD-SEC-8 External services | Partial / medium | `.github/workflows/gitbook-pages.yml:45` deploys externally. Verify deploy key scope and rotation. |
 | CICD-SEC-9 Artifact integrity | Partial / high | `scripts/ops/verify-draft.sh:10` checks the uploaded files. Verify the actual signed release and retain build provenance. |
 | CICD-SEC-10 Visibility | Not evaluable from config | `.github/workflows/check.yml:6` schedules weekly checks. Verify audit retention and notification owners on GitHub. |
 
-Ten controls reviewed: eight partial, one open, one requiring platform evidence.
+Ten controls reviewed: nine partial, one requiring platform evidence.

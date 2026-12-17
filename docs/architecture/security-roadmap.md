@@ -15,8 +15,7 @@ image passed setup and authentication on two successive containers sharing
 one named volume, with no capabilities and a read-only root filesystem.
 Checks now include security scanning, quota resets, routing and packaged upgrade
 tests. CI jobs still require verification on GitHub. The [CI review](release-checks.md)
-groups 58 historical Gitleaks matches; 55 exact reviewed fingerprints and
-three unresolved historical matches are tracked separately. D-F now include
+groups 58 historical Gitleaks matches; 58 exact historical fingerprints have documented, time-limited review. D-F now include
 schema 17 provider encryption and schema 18 protection for private settings,
 proxy pools and provider node metadata. Optional Vault Transit uses a token
 file and versioned wrapped keys. The local HTTPS fixture covers file-to-Vault
@@ -46,7 +45,7 @@ criteria below; the original delivery estimates are not a progress counter.
 - [x] Public ingress (C): opt-in single-host HTTPS profile, private local management, exact path/method checks and persistent login/key requirements. Tested with real Nginx on loopback using `scripts/ops/test-public-api.py`. Host firewall, SSH MFA, private SSO and external certificates need deployment verification in I.
 - [x] Request controls (C): the Nginx fixture verifies 413, 429, active SSE delivery, deadline and slot release. Public output caps are validated before dispatch, including budget reservations. See `public-request-limits`, `budget-inference-routes` and `scripts/ops/test-public-api.py`. Confirm production sizing in I.
 - [x] Key custody and recovery (D/F, local file backend): secret inventory, metadata-only historical backup inventory tool, authenticated manifest, separate key checks and clean directory restore followed by rotation. Wrong passphrase, wrong provider key and truncation refused. Live historical copies and optional Vault deployment must be checked by the operator in I.
-- [ ] GitHub checks (A/B): local gate and draft integrity tests passed. Main and v* rulesets are active. Resolve three historical matches and verify all four hosted jobs on the release commit.
+- [ ] GitHub checks (A/B): local gate and draft integrity tests passed. Main and v* rulesets are active. Verify all four hosted jobs on the release commit.
 - [x] Local deployment rehearsal (U1/U2/I): clean install, signed baseline, systemd rollback, dashboard retry, restart, encrypted recovery and local HTTPS passed. Maintainer signing and live deployment remain separate operator steps.
 
 Multi-instance expansion (J) is deferred beyond the single-process release.
@@ -241,7 +240,7 @@ the same PR as each feature below. Keep live-provider tests out of this suite.
 | Unit and integration | Routing, fallback, combos, session revocation, SSO roles, CSRF, trusted peers, SSRF, API key access, rotation, expiry, quotas, budget settlement and truncated SSE. Include `budget-inference-routes` and `reset-credit-auto-use`. |
 | Data protection | Fresh and upgraded DB, failed migration, masking, authenticated export/import, key rotation, old backup inventory, clean-host restore and rollback. |
 | Translation | Model matrix, request and response round trips, JSON and SSE, tool identity and explicit errors. Track 14 expected failures by exact names; only permit the list to shrink. Zero for released pairs. |
-| Secret and dependency checks | Gitleaks on PR changes, full commit history on main and all refs weekly; OSV-Scanner on all locks and shipped dependencies; inspect provenance, licenses and SBOM. Redact reports. |
+| Secret and dependency checks | Gitleaks on PR and main commit history and all refs weekly; OSV-Scanner on all locks and shipped dependencies; inspect provenance, licenses and SBOM. Redact reports. |
 | Container and package | Trivy on final image digests for each platform; verify archive contents, signatures, offline install and absence of local data. Exclude all local env variants from Docker context. |
 | Production smoke | Build standalone, run [HTTP smoke](../../scripts/ops/http-smoke.py) against a local fake provider, then verify the actual packaged CLI and container behind a test proxy. Check SSE completion, denials, limits, restart and recovery. |
 

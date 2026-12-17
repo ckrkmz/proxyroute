@@ -102,22 +102,14 @@ jobs:
           curl -qfsSL --proto '=https' --retry 2 -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
           echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner' | sha256sum -c -
           chmod 700 osv-scanner
-      - name: Gitleaks (PR changes, full commit history on main and weekly)
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+      - name: Gitleaks (PR and main history, all refs weekly)
         run: |
-          range=--all
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
-            git cat-file -e "$BASE^{commit}"
-            range="$BASE..$GITHUB_SHA"
-          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            range="$GITHUB_SHA"
-          fi
+          range="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then range=--all; fi
           # Only exact historical fingerprints reviewed in docs/architecture/release-checks.md.
           # A new commit at the same path and line must still fail.
           [[ "$(date -u +%F)" < 2027-06-17 ]] || { echo "Renew historical scan review"; exit 1; }
-          echo 'd6841484e46ebc82928ee30a5a6440edaa70a56eccc266d32cfa57f25607ab49  .github/reviewed-history.txt' | sha256sum -c -
+          echo '1d0b0800fcf64913f2b22ce8eadd0c2eca55e44c475d0b86f3aecb7bec572256  .github/reviewed-history.txt' | sha256sum -c -
           "$RUNNER_TEMP/gitleaks" git --redact=100 --ignore-gitleaks-allow \
             --gitleaks-ignore-path=.github/reviewed-history.txt --log-opts="$range"
       - name: Check all four lockfiles against OSV

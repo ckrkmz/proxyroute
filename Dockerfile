@@ -74,7 +74,10 @@ COPY --from=builder /app/node_modules/node-machine-id ./node_modules/node-machin
 
 # Docker initializes a fresh named volume from this directory. Never change
 # ownership of a host bind mount or make application code writable at startup.
-RUN apk add --no-cache ffmpeg && \
+# The runtime consumes the locked standalone tree; package managers belong only in the builder.
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg && \
+  rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
+  rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg && \
   mkdir -p /app/data /app/data-home && chown node:node /app/data /app/data-home && \
   chmod 700 /app/data /app/data-home
 
