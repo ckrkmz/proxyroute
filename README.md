@@ -74,12 +74,18 @@ Notification rules include key quota at 80% and 100%, impending key expiry, prov
 For new **x86-64 Linux, glibc 2.28+, systemd and Python 3.9+** hosts. Use this command from a trusted README when the [latest stable release](https://github.com/ckrkmz/proxyroute/releases/latest) includes `proxyroute-install.pyz`. Otherwise use the [installation guide](docs/INSTALL.md).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6119ad9759424c32843e3991b5c881bd0555cdcbd8148acf51fbdb2156a75880  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "45c1da5174efdbd30867327107cde7fa1e7f51c01129eea9f9d3724123cb5cee  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 The installer provisions Node.js, the signed application and the updater. Open the [local dashboard](http://127.0.0.1:20128/dashboard), read the initial password with `sudo cat /opt/proxyroute_data/initial-password` and change it. For a remote server, first run `ssh -N -L 20128:127.0.0.1:20128 USER@SERVER` on your workstation. The service listens on loopback only.
 
 **Updates:** use **Update now** in the dashboard or `sudo update` on the host. Do not reinstall. Docker and source checkouts have [separate upgrade procedures](docs/INSTALL.md).
+
+**1.1.1 public Nginx installations only:** the original updater cannot change Nginx. Once 1.1.2 is published, run this verified command **once** on a managed Linux server instead of the usual dashboard update. It refreshes the stock updater and installs the latest signed release. It also works if the dashboard already installed the release. [Custom profiles and recovery](docs/INSTALL.md#public-api-limits).
+
+```bash
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "45c1da5174efdbd30867327107cde7fa1e7f51c01129eea9f9d3724123cb5cee  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+```
 
 ### Manual installation
 

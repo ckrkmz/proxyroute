@@ -3,8 +3,6 @@ import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer.js";
 import { BUDGET_ENDPOINT, budgetEndpoint } from "@/shared/utils/keyBudget.js";
 import { jsonBodyLimit } from "./jsonBodyLimits.js";
 
-const MAX_OUTPUT = 8192;
-const DEFAULT_OUTPUT = 4096;
 const caps = ["max_tokens", "max_completion_tokens", "max_output_tokens"];
 
 export function isPublicRequest(request) {
@@ -14,18 +12,24 @@ export function isPublicRequest(request) {
 
 export function chatBodyLimit(request) {
   const limit = jsonBodyLimit("chat");
-  return isPublicRequest(request) ? Math.min(limit, ingress.PUBLIC_BODY_BYTES) : limit;
+  return isPublicRequest(request) && ingress.activePolicy().bodyMiB ? Math.min(limit, ingress.activePolicy().bodyMiB * 1024 ** 2) : limit;
 }
 
 // Metered clients must still supply a cap themselves for the ledger reservation.
 export function publicOutputPolicy(request, body, metered = false) {
   if (!isPublicRequest(request)) return {};
+  const policy = ingress.activePolicy();
+  if (!policy.defaultOutput && !policy.maxOutput) return {};
   const endpoint = budgetEndpoint(new URL(request.url).pathname);
   if (!endpoint || !body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Expected a public text generation request" };
   }
   const primary = endpoint === BUDGET_ENDPOINT.RESPONSES ? "max_output_tokens" : "max_tokens";
   const supplied = caps.filter(field => Object.hasOwn(body, field));
+  if (!policy.maxOutput) {
+    if (!metered && !supplied.length && !body.generationConfig && !body.generation_config) body[primary] = policy.defaultOutput;
+    return {};
+  }
   const field = supplied[0] ?? primary;
   if (supplied.length > 1 || (field !== primary &&
       !(endpoint === BUDGET_ENDPOINT.CHAT && field === "max_completion_tokens" && !metered))) {
@@ -35,10 +39,12 @@ export function publicOutputPolicy(request, body, metered = false) {
       body.generationConfig !== undefined || body.generation_config !== undefined || body.background === true) {
     return { error: "Public API requests support one foreground generation only" };
   }
-  if (!supplied.length && !metered) body[field] = DEFAULT_OUTPUT;
+  if (!supplied.length && !metered) {
+    body[field] = policy.defaultOutput || policy.maxOutput;
+  }
   const limit = body[field];
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_OUTPUT) {
-    return { error: `${field} must be an integer from 1 to ${MAX_OUTPUT}` };
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > policy.maxOutput) {
+    return { error: field + " must be a positive integer up to " + policy.maxOutput };
   }
   return { limit };
 }

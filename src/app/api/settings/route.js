@@ -23,7 +23,7 @@ const SETTINGS_RESPONSE_HEADERS = {
 };
 
 // Secrets must never be mass-assigned from request body (CWE-915)
-const PROTECTED_SETTING_KEYS = ["password", "generatedPasswordPending", "mitmSudoEncrypted", "sessionEpoch", "debugBodyLoggingUntil", "canManageLogs", "logRetentionMaxDays"];
+const PROTECTED_SETTING_KEYS = ["adminFactor", "pendingFactor", "publicPolicy", "password", "generatedPasswordPending", "mitmSudoEncrypted", "sessionEpoch", "debugBodyLoggingUntil", "canManageLogs", "logRetentionMaxDays"];
 
 export async function GET(request) {
   try {

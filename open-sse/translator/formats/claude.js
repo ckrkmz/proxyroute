@@ -8,7 +8,6 @@ import { isValidClaudeSignature } from "../../utils/claudeSignature.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
-import { DEFAULT_MAX_TOKENS } from "../../config/runtimeConfig.js";
 
 const CACHE_CONTROL_5M = { type: "ephemeral" };
 const CACHE_CONTROL_1H = { type: "ephemeral", ttl: "1h" };
@@ -486,7 +485,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   // Models whose API rejects thinking "disabled" and forced tool use with a 400
   // (Sonnet 5.5). Runs on every Claude-bound body, so OpenAI clients, native
   // passthrough and the provider-level "off" override are all covered.
-  const modelCaps = getCapabilitiesForModel(provider, body.model);
+  const modelCaps = getCapabilitiesForModel(provider, body.model, { requireDeclaredOutput: true });
   if (modelCaps.thinkingOffType && body.thinking?.type === "disabled") {
     body.thinking = { type: modelCaps.thinkingOffType };
     // between_tools only accepts effort up to high.
@@ -497,13 +496,8 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
     throw new UnsupportedFeature("tool_choice", "this model cannot enforce forced tool use");
   }
 
-  // Clamp max_tokens to the model's real output ceiling. Models whose caps
-  // declare a higher maxOutput (e.g. Opus 4.8 / Sonnet 4.6 = 128000) are allowed
-  // up to it, so max-effort thinking gets full budget; others fall back to the
-  // conservative 64000 default.
   if (body.max_tokens) {
-    const ceiling = modelCaps.maxOutput || DEFAULT_MAX_TOKENS;
-    if (body.max_tokens > ceiling) body.max_tokens = ceiling;
+    if (modelCaps.maxOutput && body.max_tokens > modelCaps.maxOutput) body.max_tokens = modelCaps.maxOutput;
 
     // Keep room for the answer without ever increasing the client's output cap.
     if (body.thinking?.type === "enabled" && body.thinking.budget_tokens >= body.max_tokens) {

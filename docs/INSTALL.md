@@ -12,7 +12,7 @@ The service runs as `proxyroute`, listens on `127.0.0.1:20128`, and keeps applic
 
 ## Updating an existing installation
 
-- **Linux service with signed updater:** choose **Update now** or run `sudo update`. Check first with `sudo update --check`. Keep the original service, data directory, secrets and updater. No installer rerun is required. Application updates do not replace the host's Node.js runtime or updater; maintain those separately.
+- **Linux service with signed updater:** choose **Update now** or run `sudo update`. Check first with `sudo update --check`. Keep the original service, data directory, secrets and updater. The [1.1.1 Nginx migration](#public-api-limits) needs one host helper refresh on old public installations. Application updates do not replace the host's Node.js runtime or updater; maintain those separately.
 - **Linux service without updater:** verify your npm prefix, unit, port and data location and follow [Enable signed updates](#enable-signed-updates) once. Do not install a second service.
 - **Manual CLI:** verify the new archive as in Path A, stop the service, install offline in the same npm prefix and restart with the original environment.
 - **Docker:** follow the [Compose upgrade steps](../DOCKER.md#compose). **Source:** check out the reviewed revision, run `npm ci` and rebuild before restarting. Preserve the original data directory and secret files.
@@ -276,6 +276,7 @@ The installer installs `/usr/bin/update`, the allowed signers and systemd update
 | --- | --- |
 | `/usr/bin/update` | Release updater; an existing executable is saved as `/usr/bin/update.before-proxyroute-updater`. |
 | `/usr/local/lib/proxyroute-update/backup.py` | Backup helper. |
+| `/usr/local/lib/proxyroute-update/migrate-nginx.py` | Root-owned 1.1.1 public profile migration. |
 | `/etc/proxyroute-update/allowed_signers` | Locally installed trusted release signers. |
 | `/etc/systemd/system/proxyroute-update.service` | One-shot privileged updater service. |
 | `/etc/systemd/system/proxyroute-update.path` | Watcher enabled and started by the installer. |
@@ -330,28 +331,81 @@ reach the public API, with no query string or trailing slash:
 
 ### Public API limits
 
-The supplied Nginx profile shares these limits across all four public routes.
-Keep the listener private until they have been tested at your expected load.
+By default ProxyRoute adds no public request rate, concurrency, output token
+or total generation deadline. Client parameters, provider limits, explicit
+key budgets, quotas, expiry and access rules still apply. A budgeted request
+must specify its output limit for the reservation. Translations to protocols
+that require a token count use the model capacity when known, otherwise a
+compatibility default. The JSON parser still has a memory safety limit
+(128 MiB for chat by default). GET requests cannot have a body. Network
+connection and idle timers remain, including Nginx's one hour between reads.
 
-| Resource | Default | Result at the limit |
-| --- | --- | --- |
-| Request body | 8 MiB; GET has no body | 413. A lower application chat limit still applies. |
-| Rate | 5 requests/s per IP, 40/s total; excess bursts of 20 and 80 | 429 with `Retry-After: 1` |
-| Concurrent requests, including open streams | 4 per IP and 32 total | 429 with `Retry-After: 1` |
-| Upstream inactivity | 120 s between reads at Nginx | Gateway timeout or interrupted stream |
-| Total application lifetime | 300 s, lower with `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS` | Connection closes; do not treat partial SSE as success |
-| Requested output per generation | 4096 tokens if omitted, 8192 maximum | 400 on conflicting, invalid or excessive limits |
+In **Profile → Security → Public API**, enter only the limits you intend to
+apply. Blank or 0 means off. Save to apply to new public requests without
+restarting. **Clear limits** then **Save** keeps key policies unchanged.
+Uncheck **Accept public requests** and save to pause new external requests;
+this does not change DNS, TLS, existing streams or private management.
 
-Use `max_tokens` for Messages and Chat Completions, `max_output_tokens` for
-Responses. Unmetered Chat Completions also accepts `max_completion_tokens`
-instead of `max_tokens`. Budgeted requests always need an explicit limit.
-Public access supports a single foreground generation through the default
-JSON executor with a verified output field. Specialized executors (including
-Codex and Cursor), smart routing and fusion are unavailable through this
-profile. Use a compatible provider and scoped keys. Private routes retain
-their existing behavior. Provider spending caps remain necessary: the token
-limit applies to the upstream request, not an invoice or a guarantee of
-provider-side cancellation. Check usage before retrying an interrupted call.
+- Rates use a token bucket with a two-second burst. Rates and concurrency
+  apply across the four public routes in one process. Excess returns 429.
+- A default output only fills an omitted value. A maximum also acts as the
+  default if none is set. Excess returns 400. A strict maximum requires one
+  foreground generation with a verifiable output field; smart/fusion and
+  unsupported specialized transports cannot be used with that maximum.
+- Body size and total duration can be lowered independently. A deadline
+  closes the connection; incomplete SSE is not success. Check provider
+  usage before retrying. An explicit `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS`
+  takes precedence over the dashboard, including zero.
+
+**Upgrading the 1.1.1 public Nginx profile:** on an existing managed host use
+the one-time [verified installer command with `--upgrade`](../README.md#quick-install-on-linux)
+once 1.1.2 is published. The original updater cannot replace itself and package
+scripts are disabled. The command checks the stock updater and signer file,
+refreshes only the updater and migration helper, then runs the signed update.
+It also handles an already updated application. Hosts without this profile
+can use the ordinary dashboard update. For a manual service installation
+install the trusted [updated host helpers](#enable-signed-updates) before
+updating from 1.1.1, or run `sudo python3 -I /usr/local/lib/proxyroute-update/migrate-nginx.py 20128`
+after the upgrade, using your actual backend port.
+
+The refreshed updater migrates on a successful update from 1.1.1 to stable
+1.1.2 or later. Set `UPDATE_NGINX=0` in `/etc/default/proxyroute-update`
+before updating to keep the old profile. The migration requires the matching
+`PROXYROUTE_PUBLIC_HOST` in `/etc/proxyroute.env` and one active, root-owned
+standalone profile in `/etc/nginx/conf.d/*.conf` or `/etc/nginx/sites-enabled/`
+(including normal links to sites-available). It preserves the domain,
+certificate paths and backend port. Custom, ambiguous or unrecognized files
+stay untouched and their old limits can still apply. For those configurations
+compare with the new template and check `sudo nginx -t` before reloading.
+An explicit timeout in the service environment still takes precedence.
+
+The migration saves a private copy under `/var/backups/proxyroute-nginx-*/`,
+replaces the file atomically, runs `nginx -t` and reloads Nginx. If validation
+or reload fails it restores the original and reports the issue in the updater
+journal or terminal. The healthy application stays installed. To revert manually,
+copy the backup over the original file (the target of any sites-enabled link),
+preserve file permissions, test the configuration and reload Nginx.
+To retain previous defaults, set 5/40 requests per second and 4/32 concurrent
+requests (IP/total), 8 MiB, 4096/8192 tokens and 300 seconds before switching.
+Rate burst behavior differs from the previous Nginx rules.
+
+### Administrator verification
+
+Under **Profile → Security → Two-step verification**, enter the current
+password, add the displayed key to a TOTP app (SHA-1, six digits, 30 s),
+store all eight recovery codes offline and verify within ten minutes.
+Enabling or disabling signs out all dashboard sessions. Wait for the next
+code to sign in. Each recovery code works once with the password. Keep
+the host clock synchronized. If you lose the device, use one code to log in
+and another to disable verification before enrolling a new device. Password
+reset does not remove the second factor. Enforce MFA at the IdP for SSO.
+Two-step verification and public policy stay local on configuration import;
+keep an encrypted full host backup for disaster recovery.
+
+Notifications track five failed login or reauthentication attempts in ten
+minutes, recovery-code use, disabling verification and public policy changes.
+Configure channels under Notifications. Alerts group repeated events and
+resolve after ten quiet minutes; review the audit log for individual events.
 
 ### Private networks only
 

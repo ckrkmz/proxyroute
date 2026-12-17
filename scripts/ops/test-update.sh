@@ -129,6 +129,21 @@ grep -qF '"version":"1.0.21"' "$T/groot/proxyroute/package.json"
 expect "latest older is refused"        1 "refusing to downgrade"           1.0.30 1.0.22 --from-request
 expect "explicit downgrade allowed"     0 "Updated to v1.0.22" 1.0.30 unused --yes 1.0.22
 expect "1.0.9 < 1.0.22" 0 "Updated to v1.0.22" 1.0.9  1.0.22 --from-request
+mk 1.1.2; sign 1.1.2 "$T/good"
+cat > "$T/lib/migrate-nginx.py" <<'PY'
+from pathlib import Path
+import sys
+assert sys.argv[1:] == ["20128"]
+root = Path(__file__).parents[1]
+assert (root / "systemctl.calls").read_text().splitlines() == ["stop", "start"]
+(root / "migrated").touch()
+PY
+expect "dashboard migrates the legacy public profile" 0 "Updated to v1.1.2" 1.1.1 1.1.2 --from-request
+[[ -f "$T/migrated" ]]
+rm "$T/migrated"
+mk 1.1.3
+expect "invalid signature cannot trigger migration" 1 "not signed" 1.1.1 1.1.3 --from-request
+[[ ! -e "$T/migrated" ]]
 printf 'untouched\n' > "$T/other-file"
 rm -f "$T/data/update-status.json"
 ln -s "$T/other-file" "$T/data/update-status.json"

@@ -1,3 +1,4 @@
+import { brokerFetch, isBrokerKey } from "../utils/credentialBroker.js";
 import { assertOutputLimit } from "../translator/concerns/compatibility.js";
 import { logUrl } from "../utils/logUrl.js";
 import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
@@ -164,7 +165,9 @@ export class BaseExecutor {
           : proxyOptions;
         if (dispatched) onRetryAttempt?.();
         dispatched = true;
-        const response = await proxyAwareFetch(url, {
+        const response = isBrokerKey(credentials?.apiKey)
+          ? await brokerFetch(credentials.apiKey, url, bodyStr, mergedSignal)
+          : await proxyAwareFetch(url, {
           method: "POST",
           headers,
           body: bodyStr,

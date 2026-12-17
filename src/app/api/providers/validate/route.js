@@ -1,3 +1,4 @@
+import { checkBroker, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { NextResponse } from "next/server";
 import { ACCEPT_ENCODING } from "open-sse/utils/zstdCompat.js";
 import { getProviderNodeById } from "@/models";
@@ -116,6 +117,7 @@ export async function POST(request) {
         if (!node) {
           return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
         }
+        if (isBrokerKey(apiKey)) return NextResponse.json(await checkBroker(apiKey, node));
         const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
         const res = await fetch(modelsUrl, {
           headers: { "Authorization": `Bearer ${apiKey}` },

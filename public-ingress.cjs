@@ -1,10 +1,73 @@
 const { isLoopbackIp, normalizeIp } = require("./trusted-proxies.cjs");
-const PUBLIC_BODY_BYTES = 8 * 1024 ** 2;
+const defaults = Object.freeze({
+  enabled: true, defaultOutput: 0, maxOutput: 0, bodyMiB: 0, seconds: 0,
+  rate: 0, ipRate: 0, slots: 0, ipSlots: 0,
+});
+const bounds = {
+  defaultOutput: 2000000, maxOutput: 2000000, bodyMiB: 128,
+  seconds: 86400, rate: 1000000, ipRate: 1000000, slots: 100000, ipSlots: 100000,
+};
+function validatePolicy(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(k => !Object.hasOwn(defaults, k))) throw new Error("Invalid public policy");
+  const result = {};
+  for (const key of Object.keys(defaults)) {
+    const v = input[key];
+    if (bounds[key] ? !Number.isSafeInteger(v) || v < 0 || v > bounds[key] : typeof v !== "boolean")
+      throw new Error("Invalid setting: " + key);
+    result[key] = v;
+  }
+  if (result.maxOutput && result.defaultOutput > result.maxOutput) throw new Error("Default output exceeds maximum");
+  return Object.freeze(result);
+}
+// Shared by the standalone server and Next's separately bundled route handlers.
+function activePolicy() { return globalThis.__prIngressPolicy || defaults; }
+function activate(policy) { globalThis.__prIngressPolicy = validatePolicy(policy || defaults); }
+
+function capacity() {
+  const clients = new Map();
+  const total = { active: 0 };
+  let sweep = 0;
+  function consume(bucket, rate, now) {
+    if (!rate) return true;
+    const burst = rate * 2;
+    const tokens = bucket.rate === rate ? Math.min(burst, bucket.tokens + Math.max(0, now - bucket.last) * rate / 1000) : burst;
+    Object.assign(bucket, { rate, tokens: Math.max(0, tokens - 1), last: now });
+    return tokens >= 1;
+  }
+  return (ip, policy, now = Date.now()) => {
+    if (!policy.rate && !policy.ipRate && !policy.slots && !policy.ipSlots) return () => {};
+    if (now >= sweep) {
+      for (const [key, value] of clients) if (!value.active && value.seen < now - 60000) clients.delete(key);
+      sweep = now + 10000;
+    }
+    if (policy.slots && total.active >= policy.slots) return null;
+    const trackClient = policy.ipRate || policy.ipSlots;
+    if (trackClient) ip = normalizeIp(ip);
+    const client = clients.get(ip) || { active: 0 };
+    if (trackClient) {
+      if (!clients.has(ip) && clients.size >= 65536) return null;
+      client.seen = now;
+      clients.set(ip, client);
+    }
+    if ((policy.ipSlots && client.active >= policy.ipSlots) || !consume(client, policy.ipRate, now) || !consume(total, policy.rate, now)) return null;
+    client.active++;
+    total.active++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      client.active--;
+      total.active--;
+    };
+  };
+}
+const acquire = capacity();
 
 function publicTimeoutMs(env) {
-  const seconds = Number(env.PROXYROUTE_PUBLIC_TIMEOUT_SECONDS ?? 300);
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 300) {
-    throw new Error("PROXYROUTE_PUBLIC_TIMEOUT_SECONDS must be an integer from 1 to 300.");
+  const seconds = Number(env.PROXYROUTE_PUBLIC_TIMEOUT_SECONDS || activePolicy().seconds);
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
+    throw new Error("PROXYROUTE_PUBLIC_TIMEOUT_SECONDS must be an integer from 0 to 86400.");
   }
   return seconds * 1000;
 }
@@ -51,9 +114,9 @@ function ingressDecision(host, req, forwarded) {
   if (!forwarded && localAuthority.test(h.host)) return 0;
   if (h.host !== host || h["x-forwarded-proto"] !== "https" ||
       h["x-forwarded-host"] !== host || !normalizeIp(h["x-forwarded-for"])) return 403;
-  if (!publicRoutes.has(req.method + " " + req.url)) return 404;
+  if (!activePolicy().enabled || !publicRoutes.has(req.method + " " + req.url)) return 404;
   if (req.method === "GET" && (h["transfer-encoding"] || Number(h["content-length"]) > 0)) return 413;
-  if (Number(h["content-length"]) > PUBLIC_BODY_BYTES) return 413;
+  if (activePolicy().bodyMiB && Number(h["content-length"]) > activePolicy().bodyMiB * 1024 ** 2) return 413;
   // Public traffic never inherits a management session or a local CLI identity.
   delete h.cookie;
   delete h["x-pr-cli-token"];
@@ -61,4 +124,4 @@ function ingressDecision(host, req, forwarded) {
   return 0;
 }
 
-module.exports = { validatePublicHost, publicPolicyError, ingressDecision, publicTimeoutMs, PUBLIC_BODY_BYTES };
+module.exports = { defaults, bounds, validatePolicy, activePolicy, activate, capacity, acquire, validatePublicHost, publicPolicyError, ingressDecision, publicTimeoutMs };

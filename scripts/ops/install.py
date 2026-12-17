@@ -1,4 +1,4 @@
-"""First install on a Linux/systemd host. Never upgrade an existing installation."""
+"""First install on Linux/systemd. Use --upgrade to refresh a stock managed updater and update."""
 from contextlib import ExitStack
 import fcntl
 import grp
@@ -25,15 +25,17 @@ DEFAULTS = Path("/etc/default/proxyroute-update")
 UPDATE = Path("/usr/bin/update")
 TRUST = Path("/etc/proxyroute-update/allowed_signers")
 BACKUP = Path("/usr/local/lib/proxyroute-update/backup.py")
+MIGRATION = BACKUP.with_name("migrate-nginx.py")
 WATCH = UNIT.with_name("proxyroute-update.path")
 HELPER = UNIT.with_name("proxyroute-update.service")
 CACHE = Path("/var/cache/proxyroute-update")
+UPDATE_LOCK = Path("/run/proxyroute-update.lock")
 PACKAGE = APP / "lib/node_modules/proxyroute"
 NODE = "v24.22.1"
 NODE_SHA256 = "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 FILES = {
-    "update.sh": UPDATE, "backup.py": BACKUP, "release-signers": TRUST,
+    "update.sh": UPDATE, "backup.py": BACKUP, "migrate-nginx.py": MIGRATION, "release-signers": TRUST,
     "systemd/proxyroute.service": UNIT, "systemd/update.path": WATCH,
     "systemd/update.service": HELPER,
 }
@@ -180,19 +182,51 @@ def install():
     dashboard()
 
 
+def upgrade():
+    # 1.1.1 installed an independent, root-owned updater which intentionally
+    # ignores package install scripts. Do not adopt unrelated or edited helpers.
+    if not (APP / ".installed").is_file() or not (PACKAGE / "package.json").is_file():
+        raise RuntimeError("Not a managed installation. See docs/INSTALL.md.")
+    with UPDATE_LOCK.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for path in (UPDATE, MIGRATION.parent, TRUST, DEFAULTS):
+            info = path.lstat()
+            if path.is_symlink() or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise RuntimeError(f"Unsafe updater path: {path}")
+        if TRUST.read_bytes() != asset("release-signers"):
+            raise RuntimeError("Custom signer configuration; update the host helper manually.")
+        script = asset("update.sh")
+        old = UPDATE.read_bytes()
+        if old != script and hashlib.sha256(old).hexdigest() != "da41d4a7e748237cb53422c7d0591594ceaebae4c775aae0b6df59e7e885dc85":
+            raise RuntimeError("Custom or unknown updater; no changes.")
+        helper = asset("migrate-nginx.py")
+        if os.path.lexists(MIGRATION) and (MIGRATION.is_symlink() or MIGRATION.read_bytes() != helper):
+            raise RuntimeError("Existing custom Nginx helper; no changes.")
+        for path, content, mode in [(MIGRATION, helper, 0o644), (UPDATE, script, 0o755)]:
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                staged = Path(tmp) / path.name
+                staged.write_bytes(content)
+                staged.chmod(mode)
+                os.replace(staged, path)
+    run(UPDATE, "--yes", env=dict(os.environ, PROXYROUTE_NGINX_RETRY="1"))
+
+
 def main():
     if sys.argv[1:] in (["--help"], ["-h"]):
         print(__doc__)
         return
-    if sys.argv[1:] or os.geteuid() != 0:
-        raise RuntimeError("Run with sudo python3 -I <installer> and no arguments.")
+    if sys.argv[1:] not in ([], ["--upgrade"]) or os.geteuid() != 0:
+        raise RuntimeError("Run with sudo python3 -I <installer> [--upgrade].")
     os.environ.clear()
     os.environ.update(PATH=SYSTEM_PATH, HOME="/root", LC_ALL="C")
     os.umask(0o022)
     check_host()
     with open("/run/proxyroute-install.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        install()
+        if sys.argv[1:]:
+            upgrade()
+        else:
+            install()
 
 
 if __name__ == "__main__":

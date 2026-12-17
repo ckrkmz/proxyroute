@@ -88,6 +88,13 @@ export async function getNotificationsRepo() {
     connectionRows: () => connectionHealthRows(db),
     insertOutage: (subject, since) => db.run("INSERT INTO notificationOutages VALUES(?,?)", [subject, since]),
     deleteOutage: target => db.run("DELETE FROM notificationOutages WHERE target=?", [target]),
+    securityEvents: now => db.get(`SELECT
+      count(CASE WHEN action IN ('login','security.reauth') AND result='failure' THEN 1 END) AS failures,
+      count(CASE WHEN action='security.2fa.disable' THEN 1 END) AS disabled,
+      count(CASE WHEN action='security.2fa.recovery' THEN 1 END) AS recovery,
+      count(CASE WHEN action='security.policy' THEN 1 END) AS policy
+      FROM auditLog WHERE timestamp BETWEEN ? AND ?`,
+      [new Date(now - 600_000).toISOString(), new Date(now).toISOString()]),
     recentUsage: now => db.get(`SELECT count(*) AS requests,coalesce(sum(${failed}),0) AS errors FROM usageHistory
     WHERE timestamp BETWEEN ? AND ?`, [new Date(now - 900_000).toISOString(), new Date(now).toISOString()]),
 

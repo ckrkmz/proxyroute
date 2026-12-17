@@ -155,6 +155,8 @@ export async function updateSettings(updates, { revokeSessions = false, provider
     const patch = deriveUpdates ? updates(current) : updates;
     if (!patch) return;
     next = { ...current, ...patch, sessionEpoch: current.sessionEpoch ?? 0 };
+    if (next.adminFactor && next.requireLogin === false) throw Object.assign(
+      new Error("Disable two-factor authentication before disabling login."), { code: "PUBLIC_API_POLICY" });
     if (process.env.PROXYROUTE_PUBLIC_HOST) {
       const problem = ingress.publicPolicyError({ ...DEFAULT_SETTINGS, ...next });
       if (problem) throw Object.assign(new Error(problem), { code: "PUBLIC_API_POLICY" });
@@ -202,7 +204,7 @@ export async function getCloudUrl() {
 
 // A configuration file must never transfer control of the destination host.
 const hostSettings = new Set([
-  "password", "generatedPasswordPending", "sessionEpoch", "debugBodyLoggingUntil",
+  "adminFactor", "pendingFactor", "publicPolicy", "password", "generatedPasswordPending", "sessionEpoch", "debugBodyLoggingUntil",
   "requireLogin", "requireApiKey", "authMode", "baseUrl", "cloudEnabled", "cloudUrl",
   "tunnelEnabled", "tunnelDashboardAccess", "tunnelUrl", "tunnelProvider",
   "tailscaleEnabled", "tailscaleUrl", "mitmSudoEncrypted", "mitmEnabled", "dnsToolEnabled",

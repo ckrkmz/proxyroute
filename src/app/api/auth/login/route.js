@@ -1,5 +1,7 @@
 import { audit } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
+import { consumeFactor } from "@/lib/auth/adminTotp.js";
+import { updateSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getSettings } from "@/lib/localDb";
 import { cookies } from "next/headers";
 import { setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
@@ -27,7 +29,7 @@ async function postHandler(request) {
     const lock = checkLock(ip);
     if (lock.locked) return lockedResponse(lock);
 
-    const { password } = await request.json();
+    const { password, code } = await request.json();
     let settings = await getSettings();
 
     // Block login via tunnel/tailscale if dashboard access is disabled
@@ -58,6 +60,23 @@ async function postHandler(request) {
     }
 
     if (await matchesDashboardPassword(password, settings)) {
+      if (settings.adminFactor) {
+        if (!code) return NextResponse.json({ requiresFactor: true, error: "Enter an authenticator or recovery code." },
+          { status: 401, headers: { ...NO_STORE_HEADERS, "X-Auth-Step": "factor" } });
+        const verified = await updateSettings(current => {
+          const adminFactor = consumeFactor(current.adminFactor, code);
+          return adminFactor ? { adminFactor } : null;
+        }, { expectedSessionEpoch: settings.sessionEpoch ?? 0 });
+        if (!verified) {
+          recordFail(ip);
+          return NextResponse.json({ requiresFactor: true, error: "Invalid or already used code." },
+            { status: 401, headers: NO_STORE_HEADERS });
+        }
+        if (code.trim().length === 24) await audit(request, "security.2fa.recovery", {
+          identity: { actor: "password-admin", actorRole: "admin" },
+        });
+        settings = verified;
+      }
       recordSuccess(ip);
       release();
       const cookieStore = await cookies();
@@ -84,6 +103,7 @@ async function postHandler(request) {
 
 export async function POST(request) {
   const response = await postHandler(request);
+  if (response.headers.get("X-Auth-Step") === "factor") return response;
   await audit(request, "login", { identity: response.ok ? { actor: "password-admin", actorRole: "admin" } : { actor: "anonymous", actorRole: "anonymous" }, result: response.ok ? "success" : "failure" });
   return response;
 }

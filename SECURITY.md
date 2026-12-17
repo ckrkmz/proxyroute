@@ -10,7 +10,7 @@ headers, and private keys. Do not test against other people's deployments.
 
 Keep the dashboard private. Use a loopback bind and SSH forwarding or a
 private management network. Expose only the required inference endpoints
-through TLS, enforce client keys, set request and spending limits, and verify
+through TLS, enforce client keys, configure optional quotas as needed, and verify
 both allowed and rejected requests. Use a single application process per
 SQLite data directory. See [installation](docs/INSTALL.md) and
 [configuration](docs/CONFIGURATION.md).
@@ -21,6 +21,11 @@ password; older downloads may contain plaintext keys. The updater's scrubbed
 snapshot is insufficient for a full restore. Protect and test a separate
 encrypted recovery copy and preserve the provider key directory separately. See
 [operations](docs/OPERATIONS.md) and the [security roadmap](docs/architecture/security-roadmap.md).
+
+[Two-step verification](docs/INSTALL.md#administrator-verification) protects
+local password sign-in. Use IdP MFA for SSO. Optional [brokered connections](docs/CREDENTIAL_BROKER.md)
+keep supported provider keys in a separate service account. Review security
+notifications and audit events on the private dashboard.
 
 ## Incident response
 

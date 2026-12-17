@@ -1,3 +1,6 @@
+import ingress from "../../public-ingress.cjs";
+import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { adjustMaxTokens } from "open-sse/translator/formats/maxTokens.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { publicOutputPolicy, chatBodyLimit } from "@/sse/config/publicRequests.js";
 import { BaseExecutor } from "open-sse/executors/base.js";
@@ -14,10 +17,49 @@ beforeEach(() => {
   vi.stubEnv("PROXYROUTE_PUBLIC_HOST", "api.example.com");
   vi.stubEnv("PROXYROUTE_PEER_TOKEN", peer);
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { ingress.activate(null); vi.unstubAllEnvs(); });
+const configure = patch => ingress.activate({ ...ingress.defaults, ...patch });
+
+it("does not impose a default cap or total deadline", () => {
+  const req = request("chat/completions");
+  for (const body of [{}, { n: 2, max_tokens: 180000 }, { background: true }]) {
+    const before = { ...body };
+    expect(publicOutputPolicy(req, body)).toEqual({});
+    expect(body).toEqual(before);
+  }
+  expect(chatBodyLimit(req)).toBe(128 * 1024 ** 2);
+  expect(ingress.publicTimeoutMs({})).toBe(0);
+  const unknown = getCapabilitiesForModel(null, "future-compatible-model", { requireDeclaredOutput: true });
+  expect(adjustMaxTokens({ max_tokens: 180000 }, unknown.maxOutput)).toBe(180000);
+  configure({ defaultOutput: 5000, seconds: 600 });
+  const body = { n: 2 };
+  expect(publicOutputPolicy(req, body)).toEqual({});
+  expect(body.max_tokens).toBe(5000);
+  expect(publicOutputPolicy(req, { max_tokens: 100000 })).toEqual({});
+  expect(ingress.publicTimeoutMs({})).toBe(600000);
+  expect(ingress.publicTimeoutMs({ PROXYROUTE_PUBLIC_TIMEOUT_SECONDS: "0" })).toBe(0);
+  for (const patch of [{ enabled: 1 }, { seconds: -1 }, { rate: 1.5 }, { extra: 1 }, { maxOutput: 5, defaultOutput: 6 }])
+    expect(() => configure(patch)).toThrow();
+});
+
+it("applies optional capacity per IP and globally and releases once", () => {
+  const acquire = ingress.capacity();
+  const policy = { ipSlots: 1, slots: 2, ipRate: 1 };
+  const first = acquire("192.0.2.1", policy, 0);
+  expect(acquire("192.0.2.1", policy, 0)).toBeNull();
+  const second = acquire("192.0.2.2", policy, 0);
+  expect(acquire("192.0.2.3", policy, 0)).toBeNull();
+  first(); first();
+  const third = acquire("192.0.2.1", policy, 0);
+  expect(acquire("192.0.2.3", policy, 0)).toBeNull();
+  third(); second();
+  expect(acquire("192.0.2.1", policy, 0)).toBeNull();
+  expect(acquire("192.0.2.1", policy, 1000)).toBeTypeOf("function");
+});
 
 it.each([["chat/completions", "max_tokens"], ["responses", "max_output_tokens"], ["messages", "max_tokens"]])(
   "bounds %s output without inventing a reservation for a metered caller", (path, field) => {
+    configure({ defaultOutput: 4096, maxOutput: 8192 });
     const req = request(path);
     const body = {};
     expect(publicOutputPolicy(req, body, true).error).toContain(field);
@@ -30,6 +72,7 @@ it.each([["chat/completions", "max_tokens"], ["responses", "max_output_tokens"],
   });
 
 it("preserves smaller limits, rejects ambiguous caps, and leaves local traffic alone", () => {
+  configure({ maxOutput: 8192, bodyMiB: 8 });
   const req = request("chat/completions");
   expect(publicOutputPolicy(req, { max_completion_tokens: 12 }).limit).toBe(12);
   expect(publicOutputPolicy(req, { max_tokens: 8, max_completion_tokens: 12 }).error).toBeTruthy();

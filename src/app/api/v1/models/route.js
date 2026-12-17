@@ -1,3 +1,4 @@
+import { brokerModels, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { codexListingFilter } from "@/lib/codexListingCatalog";
 import { INTERNAL_MODELS_FETCH_HEADER, parseOpenAIStyleModels } from "@/lib/providerModelResolvers";
 import { isSelectableOpenCodeFreeModel } from "@/lib/providerCatalogFilters.js";
@@ -246,6 +247,9 @@ function inferKindFromUnknownModelId(modelId) {
 
 async function fetchCompatibleModelIds(connection) {
   if (!connection?.apiKey) return [];
+  if (isBrokerKey(connection.apiKey)) {
+    return brokerModels(connection.apiKey, connection.providerSpecificData).catch(() => []);
+  }
 
   const baseUrl = typeof connection?.providerSpecificData?.baseUrl === "string"
     ? connection.providerSpecificData.baseUrl.trim().replace(/\/$/, "")
