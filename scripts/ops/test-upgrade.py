@@ -42,8 +42,16 @@ def previous_release(directory, candidate, baseline=None):
     if baseline and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", baseline):
         raise ValueError("Invalid baseline tag")
     source = f"tags/{baseline}" if baseline else "latest"
-    release = json.loads(subprocess.check_output([*curl, "--max-filesize", "1000000",
-                          f"https://api.github.com/repos/{repo}/releases/{source}"]))
+    # Hosted runners share the unauthenticated API quota. Limit the read-only
+    # workflow token to metadata lookup; never pass it into the install or VM.
+    token = os.environ.pop("PROXYROUTE_RELEASE_READ_TOKEN", None)
+    endpoint = f"repos/{repo}/releases/{source}"
+    if token:
+        metadata = subprocess.check_output(["gh", "api", endpoint], env={**os.environ, "GH_TOKEN": token})
+    else:
+        metadata = subprocess.check_output([*curl, "--max-filesize", "1000000",
+                                            f"https://api.github.com/{endpoint}"])
+    release = json.loads(metadata)
     tag = release["tag_name"]
     if baseline and baseline != tag:
         raise ValueError("Unexpected baseline release")

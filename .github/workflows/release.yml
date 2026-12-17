@@ -89,6 +89,12 @@ jobs:
           fi
           bash scripts/ops/test-update.sh "$tgz"
           python3 -I scripts/ops/test-upgrade.py "$tgz"
+      - if: steps.version.outputs.skip != 'true'
+        name: Verify upgrade from the last signed stable release
+        env:
+          PROXYROUTE_RELEASE_READ_TOKEN: ${{ github.token }}
+        run: |
+          tgz="dist/proxyroute-${{ steps.version.outputs.version }}.tgz"
           python3 -I scripts/ops/test-upgrade.py --latest "$tgz"
       - if: steps.version.outputs.skip != 'true'
         name: Package verified first-install helpers
