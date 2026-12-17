@@ -11,9 +11,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 if [[ -f /usr/bin/update ]] && ! grep -q 'proxyroute updater' /usr/bin/update; then
   cp -p /usr/bin/update "/usr/bin/update.before-proxyroute-updater"
 fi
-install -m 755 "$here/update.sh" /usr/bin/update
 install -d -m 755 /usr/local/lib/proxyroute-update
 install -m 644 "$here/backup.py" /usr/local/lib/proxyroute-update/backup.py
+install -m 644 "$here/migrate-nginx.py" /usr/local/lib/proxyroute-update/migrate-nginx.py
+install -m 755 "$here/update.sh" /usr/bin/update
 # Public key that signs releases. Installed only from here (by root, by hand), never
 # fetched from GitHub, so a compromised GitHub account cannot replace it.
 install -d -m 755 /etc/proxyroute-update

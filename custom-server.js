@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const { pathToFileURL } = require("url");
 const { parseTrustedProxies, resolveClientIp, stripUntrustedForwarding } = require("./trusted-proxies.cjs");
 const { validateDashboardStartup, resolveH2cBodyLimit } = require("./startup-config.cjs");
-const { validatePublicHost, ingressDecision, publicTimeoutMs } = require("./public-ingress.cjs");
+const { validatePublicHost, ingressDecision, publicTimeoutMs, activePolicy, acquire } = require("./public-ingress.cjs");
 
 const origCreate = http.createServer.bind(http);
 const H2C_BODY_TIMEOUT_MS = 30_000;
@@ -91,10 +91,18 @@ http.createServer = (...args) => {
         return;
       }
       if (viaProxy) {
-        // A busy SSE stream can defeat an idle timeout. Close the transport
-        // at the deadline so Next also aborts the request's upstream signal.
-        const timer = setTimeout(() => res.destroy(), publicTimeoutMs(process.env));
-        res.once("close", () => clearTimeout(timer));
+        const release = acquire(xff, activePolicy());
+        if (!release) {
+          res.writeHead(429, { "Retry-After": "1", "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
+          res.end(JSON.stringify({ error: "Public API capacity exceeded" }));
+          return;
+        }
+        res.once("close", release);
+        const deadline = publicTimeoutMs(process.env);
+        if (deadline) {
+          const timer = setTimeout(() => res.destroy(), deadline);
+          res.once("close", () => clearTimeout(timer));
+        }
       }
     }
     const ip = resolveClientIp(socketIp, xff, getTrustedProxies(), {

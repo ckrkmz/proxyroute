@@ -87,6 +87,8 @@ jobs:
       - name: Test install, restart and path unit inside the offline VM
         run: python3 -I scripts/ops/test-systemd.py "$RUNNER_TEMP/noble.img" "$RUNNER_TEMP/node.tar.xz" proxyroute-*.tgz
       - name: Rehearse signed 1.1.0 upgrade, failed health check, rollback and dashboard retry
+        env:
+          PROXYROUTE_RELEASE_READ_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ops/test-systemd.py "$RUNNER_TEMP/noble.img" "$RUNNER_TEMP/node.tar.xz" proxyroute-*.tgz --upgrade
   security:
     runs-on: ubuntu-latest

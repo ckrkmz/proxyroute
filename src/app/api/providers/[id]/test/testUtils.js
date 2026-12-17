@@ -1,3 +1,4 @@
+import { checkBroker, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
@@ -520,6 +521,7 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
 
 async function testApiKeyConnection(connection, effectiveProxy = null) {
   if (isOpenAICompatibleProvider(connection.provider) || isCustomEmbeddingProvider(connection.provider)) {
+    if (isBrokerKey(connection.apiKey)) return checkBroker(connection.apiKey, connection.providerSpecificData);
     const modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {

@@ -1,3 +1,4 @@
+import { brokerModels, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import "server-only";
 
 import { AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
@@ -599,6 +600,10 @@ function upstreamFailure(provider, status) {
 }
 
 async function listCompatibleModels(connection, { signal, discovery }, anthropic) {
+  if (isBrokerKey(connection.apiKey)) {
+    const models = await brokerModels(connection.apiKey, connection.providerSpecificData);
+    return { models: models.map(id => ({ id })) };
+  }
   let baseUrl = connection.providerSpecificData?.baseUrl;
   if (!baseUrl) {
     const label = anthropic ? "Anthropic" : "OpenAI";

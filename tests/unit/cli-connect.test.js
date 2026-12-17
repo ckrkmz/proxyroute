@@ -201,6 +201,21 @@ describe("connect run()", () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it("requests a masked factor only after a password challenge and retries once", async () => {
+    const challenge = () => Response.json({ requiresFactor: true }, { status: 401 });
+    const send = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(challenge())
+      .mockResolvedValueOnce(Response.json({ success: true }, { headers: { "set-cookie": "auth_token=fixture" } }))
+      .mockResolvedValueOnce(challenge()).mockResolvedValueOnce(challenge());
+    const read = vi.fn(async () => "012345");
+    const signIn = () => connect.__test__.login("https://gw.test", "x", read);
+    expect(await signIn()).toBe("auth_token=fixture");
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ password: "x" });
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ password: "x", code: "012345" });
+    await expect(signIn()).rejects.toThrow(/verification code/);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
   it("unknown tool fails before any network call", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     await expect(connect.run(["http://gw.test", "--tools", "bogus", "--password", "x"])).rejects.toThrow(/Unknown tool/);

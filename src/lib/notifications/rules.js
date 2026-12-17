@@ -19,6 +19,11 @@ function keyLabel(name) {
 export function evaluate(snapshot, now, thresholds = defaults) {
   const active = [];
   const add = (type, target, label = null, subject = target) => active.push({ type, target, label, subject, severity: severity[type] });
+  const security = snapshot.security;
+  if (security?.failures >= 5) add("security.failed_logins", "gateway");
+  if (security?.disabled) add("security.2fa.disable", "gateway");
+  if (security?.recovery) add("security.2fa.recovery", "gateway");
+  if (security?.policy) add("security.policy", "gateway");
   for (const key of snapshot.keys) {
     const target = "key:" + safeId(key.id), label = keyLabel(key.name);
     for (const percent of [80, 100]) {

@@ -147,8 +147,23 @@ echo "Installed: ${current:-none}"
 echo "Release:   $target"
 [[ "$mode" == check ]] && exit 0
 
+finish_update() {
+  local message="$2"
+  # Only the independently installed host helper has permission to edit Nginx.
+  # Never run a hook from an npm package, a request file or the data directory.
+  if [[ "${UPDATE_NGINX:-1}" == 1 && "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+        ( "$current" == 1.1.1 || "${PROXYROUTE_NGINX_RETRY:-0}" == 1 ) &&
+        "$(printf '%s\n' 1.1.2 "$target" | sort -V | head -n 1)" == 1.1.2 ]]; then
+    if ! python3 -I "$LIB/migrate-nginx.py" "$PORT"; then
+      message+="; review Nginx settings (see updater journal)"
+    fi
+  fi
+  status "$1" "$message" "$target"
+  log "$message"
+}
+
 if [[ "$target" == "$current" ]]; then
-  status up_to_date "Already up to date" "$target"
+  finish_update up_to_date "Already up to date"
   echo "Already up to date."
   exit 0
 fi
@@ -252,8 +267,7 @@ fi
 status installing "Installing v$target" "$target"
 log "Installing v$target"
 if install_tarball "$CACHE/$name"; then
-  status "done" "Updated to v$target" "$target"
-  log "Updated to v$target"
+  finish_update done "Updated to v$target"
 else
   if [[ -n "$current" && -f "$previous" ]]; then
     log "v$target did not become healthy; reinstalling v$current"

@@ -3,6 +3,7 @@
 # in CI: the signing key must not be reachable from GitHub.
 #
 #   scripts/ops/sign-release.sh 0.5.22
+#   bash scripts/ops/sign-release.sh 0.5.22 --check  # read-only preflight
 #
 # The "Release" workflow creates the release as a draft, which hosts do not
 # see (releases/latest skips drafts). Use pack-release.sh and upload its assets to
@@ -10,12 +11,17 @@
 set -euo pipefail
 export LC_ALL=C
 
-ver="${1:?usage: sign-release.sh <version>}"
+ver="${1:?usage: sign-release.sh <version> [--check]}"
+if [[ $# -gt 2 || ( $# -eq 2 && "${2:-}" != --check ) ]]; then
+  echo "usage: sign-release.sh <version> [--check]" >&2
+  exit 2
+fi
 ver="${ver#v}"
 [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release version: $ver" >&2; exit 2; }
 repo="${PROXYROUTE_UPDATE_REPO:-ckrkmz/proxyroute}"
 key="${RELEASE_SIGNING_KEY:-$HOME/.ssh/proxyroute-release-signing}"
 here="$(cd "$(dirname "$0")" && pwd)"
+root="$(git -C "$here" rev-parse --show-toplevel)"
 signers="$here/release-signers"
 name="proxyroute-$ver.tgz"
 manifest="${XDG_STATE_HOME:-$HOME/.local/state}/proxyroute-release/$ver"
@@ -26,7 +32,7 @@ record="$(< "$manifest")"
   { echo "Malformed local release manifest for $ver." >&2; exit 1; }
 packed_sha=${BASH_REMATCH[1]} packed_digest=${BASH_REMATCH[2]}
 
-[[ -r "$key" ]] || { echo "Signing key not found: $key" >&2; exit 1; }
+[[ "${2:-}" == --check || -r "$key" ]] || { echo "Signing key not found: $key" >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
@@ -41,7 +47,8 @@ git -C "$here" cat-file -e "$sha^{commit}" 2>/dev/null \
 
 gh release download "v$ver" --repo "$repo" --dir "$work" --pattern "$name" --pattern "$name.sha256" --pattern proxyroute-install.pyz
 mkdir "$work/source"
-git -C "$here" archive "$sha" scripts/ops README.md README.tr.md | tar -x -C "$work/source"
+git -C "$root" archive --format=tar "$sha" -- scripts/ops README.md README.tr.md > "$work/source.tar"
+tar -xf "$work/source.tar" -C "$work/source"
 python3 -I "$work/source/scripts/ops/build-installer.py" "$work/expected.pyz" --check
 cmp "$work/expected.pyz" "$work/proxyroute-install.pyz" || { echo "Unexpected installer contents" >&2; exit 1; }
 printf '%s  %s\n' "$packed_digest" "$name" | cmp - "$work/$name.sha256" ||
@@ -51,6 +58,11 @@ actual="$(sha256sum "$work/$name")"
   { echo 'Draft tarball differs from the local build; upload the assets from pack-release.sh.' >&2; exit 1; }
 pkg_ver="$(tar -xzOf "$work/$name" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
 [[ "$pkg_ver" == "$ver" ]] || { echo "Tarball version $pkg_ver differs from $ver" >&2; exit 1; }
+
+if [[ "${2:-}" == --check ]]; then
+  echo "Verified v$ver draft against local build ($sha). No signing or publishing."
+  exit 0
+fi
 
 ssh-keygen -q -Y sign -f "$key" -n proxyroute-release "$work/$name.sha256"
 ssh-keygen -Y verify -f "$signers" -I proxyroute-release -n proxyroute-release \

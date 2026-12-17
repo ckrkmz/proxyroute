@@ -1,3 +1,4 @@
+import ingress from "../../public-ingress.cjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -69,6 +70,7 @@ async function check(response, key, path, settled) {
 describe.each([messages, responses])("budgeted %s", path => {
   it("rejects public output overages before reserving money or contacting a provider", async () => {
     const key = await makeKey({ budget: { ...budget, tokenLimit: 100000, costLimitMicros: 500000 } });
+    ingress.activate({ ...ingress.defaults, maxOutput: 8192 });
     const peer = "test-loopback";
     vi.stubEnv("PROXYROUTE_PUBLIC_HOST", "api.example.com");
     vi.stubEnv("PROXYROUTE_PEER_TOKEN", peer);
@@ -84,6 +86,7 @@ describe.each([messages, responses])("budgeted %s", path => {
       expect(fake.fetch).not.toHaveBeenCalled();
       expect(db.all("SELECT state FROM budgetReservations WHERE keyId=?", [key.id])).toEqual([]);
     } finally {
+      ingress.activate(null);
       delete process.env.PROXYROUTE_PUBLIC_HOST;
       delete process.env.PROXYROUTE_PEER_TOKEN;
     }

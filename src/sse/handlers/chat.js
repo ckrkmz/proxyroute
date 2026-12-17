@@ -1,5 +1,5 @@
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
-import { chatBodyLimit, publicOutputPolicy } from "@/sse/config/publicRequests.js";
+import { chatBodyLimit, publicOutputPolicy, isPublicRequest } from "@/sse/config/publicRequests.js";
 import { bindInference, currentInference, noteAttempt } from "@/lib/observability/requestContext.js";
 import { endLiveRoute, updateLiveRoute } from "@/lib/observability/liveRoutes.js";
 import { observeConnection } from "@/lib/observability/providerHealth.js";
@@ -335,7 +335,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
 
   while (true) {
-    if (trace?.publicOutputLimit && request.signal.aborted) return errorResponse(499, "Client disconnected");
+    if (isPublicRequest(request) && request.signal.aborted) return errorResponse(499, "Client disconnected");
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, reserveSelection: true });
 
     if (credentials?.blockedProvider) {
@@ -389,7 +389,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
       result = await handleChatCore({
         publicOutputLimit: trace?.publicOutputLimit,
-        clientSignal: trace?.publicOutputLimit ? request.signal : undefined,
+        clientSignal: isPublicRequest(request) ? request.signal : undefined,
         accessProgram: keyAccess?.accessProgram,
         onAttempt: () => {
           credentials.releaseSelection?.();

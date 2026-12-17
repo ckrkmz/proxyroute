@@ -40,8 +40,12 @@ esac
 
 USER_DATA = r"""#!/bin/bash
 set -euo pipefail
-exec >/dev/ttyS0 2>&1
 trap 'echo "VM exit status: $?"; systemctl poweroff --no-block' EXIT
+# Only the disposable guest uses this console. A login prompt taking over
+# ttyS0 during cloud-init can hang up the rehearsal and lose its exit marker.
+systemctl mask --runtime --now serial-getty@ttyS0.service
+exec >/dev/ttyS0 2>&1
+echo "Starting ProxyRoute guest rehearsal"
 mkdir -p /mnt/fixture
 mount -o ro /dev/disk/by-label/cidata /mnt/fixture
 install -m 755 /mnt/fixture/curl /usr/local/bin/curl

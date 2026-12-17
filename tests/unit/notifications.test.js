@@ -181,3 +181,19 @@ it("measures current UTC quotas, held budget, rolling failures and continuous ou
   expect(snap(950000).providers.find(p => p.subject.endsWith(ids[0])).since).toBe(now + 950000);
   expect(evaluate(snap(3600000), now + 3600000)).toEqual([]);
 });
+
+it("aggregates recent administrator events without including identities in alerts", () => {
+  const log = (action, result, age = 0) => db.run(
+    "INSERT INTO auditLog(timestamp,actorRole,actor,action,result,detail) VALUES(?,?,?,?,?,?)",
+    [new Date(now - age).toISOString(), "admin", "private-name", action, result, "{}"]);
+  for (let i = 0; i < 4; i++) log("login", "failure");
+  log("login", "success");
+  log("login", "failure", 600001);
+  expect(repo.securityEvents(now).failures).toBe(4);
+  log("security.reauth", "failure");
+  log("security.2fa.recovery", "success");
+  const alerts = evaluate({ ...fresh, ...sources.readSources(repo, now) }, now);
+  expect(alerts.map(a => a.type)).toEqual(expect.arrayContaining(["security.failed_logins", "security.2fa.recovery"]));
+  expect(JSON.stringify(alerts)).not.toContain("private-name");
+  expect(repo.securityEvents(now + 600001).failures).toBe(0);
+});

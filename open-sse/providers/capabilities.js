@@ -94,6 +94,7 @@ export const MODEL_CAPABILITIES = {
     maxOutput: 131072,
   },
   // Claude Fable 5.2/5.1, Opus 5.5/5, 4.6/4.7/4.8, and Kiro Sonnet 5 have 1M context + adaptive thinking (override generic claude pattern)
+  "claude-opus-4-20250514": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-budget", maxOutput: 64000 },
   "claude-fable-5-2": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
   "claude-fable-5-1": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
   // Haiku 5.5 is adaptive-only, like the rest of the 5.x line; the *claude*haiku-5*
@@ -823,9 +824,10 @@ function getCatalogSource() {
 // Apply the synced catalog + name heuristic on top of a table-resolved result.
 // Strictly additive: a capability already true stays true, and a false one only
 // flips when an outside source positively declares support.
-function refine(base, provider, model) {
+function refine(base, provider, model, requireDeclaredOutput = false) {
   const result = { ...DEFAULT_CAPABILITIES, ...base };
 
+  if (requireDeclaredOutput && !base?.maxOutput) result.maxOutput = undefined;
   const source = getCatalogSource();
   if (source) {
     const modalities = source.getModalities(provider, model);
@@ -884,8 +886,10 @@ function isCommandCodeTextOnly(model) {
   }
   return false;
 }
-export function getCapabilitiesForModel(provider, model) {
-  if (!model) return { ...DEFAULT_CAPABILITIES };
+// The catalog's display fallback is not an enforceable provider ceiling.
+export function getCapabilitiesForModel(provider, model, { requireDeclaredOutput = false } = {}) {
+  const defaults = requireDeclaredOutput ? { ...DEFAULT_CAPABILITIES, maxOutput: undefined } : DEFAULT_CAPABILITIES;
+  if (!model) return { ...defaults };
 
   // Canonical exact lookup strips vendor prefix: "anthropic/claude-opus-4.7" -> "claude-opus-4.7".
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
@@ -894,8 +898,8 @@ export function getCapabilitiesForModel(provider, model) {
   // (deepseek-v4 → thinkingFormat:deepseek, vision:false) must not win here.
   if (provider === "commandcode" || provider === "cmc") {
     const providerCaps = PROVIDER_CAPABILITIES.commandcode;
-    if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] };
-    if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
+    if (providerCaps?.[model]) return { ...defaults, ...providerCaps[model] };
+    if (providerCaps?.[baseModel]) return { ...defaults, ...providerCaps[baseModel] };
     return {
       ...DEFAULT_CAPABILITIES,
       reasoning: true,
@@ -910,24 +914,24 @@ export function getCapabilitiesForModel(provider, model) {
   // 1. Provider-specific override
   if (provider) {
     const providerCaps = PROVIDER_CAPABILITIES[provider];
-    if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] };
-    if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
+    if (providerCaps?.[model]) return { ...defaults, ...providerCaps[model] };
+    if (providerCaps?.[baseModel]) return { ...defaults, ...providerCaps[baseModel] };
   }
 
   // 2. Canonical exact, then catalog overlay so provider-scoped models.dev
   //    deltas still apply. Step 1 above still short-circuits.
-  if (MODEL_CAPABILITIES[baseModel]) return refine(MODEL_CAPABILITIES[baseModel], provider, model);
-  if (MODEL_CAPABILITIES[model]) return refine(MODEL_CAPABILITIES[model], provider, model);
+  if (MODEL_CAPABILITIES[baseModel]) return refine(MODEL_CAPABILITIES[baseModel], provider, model, requireDeclaredOutput);
+  if (MODEL_CAPABILITIES[model]) return refine(MODEL_CAPABILITIES[model], provider, model, requireDeclaredOutput);
 
   // 3. Pattern match (first match wins), refined by catalog + name heuristic
   for (const { pattern, caps } of PATTERN_CAPABILITIES) {
     if (matchPattern(pattern, baseModel) || matchPattern(pattern, model)) {
-      return refine(caps, provider, model);
+      return refine(caps, provider, model, requireDeclaredOutput);
     }
   }
 
   // 4. Floor
-  return refine(null, provider, model);
+  return refine(null, provider, model, requireDeclaredOutput);
 }
 
 // Gemini 4 (Hydrogen/Carbon/Argon) drops sampling params and requires functionResponse-last merged user turns.

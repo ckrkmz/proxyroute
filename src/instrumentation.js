@@ -32,7 +32,8 @@ export async function register() {
       const { ensureInitialPassword, usesDefaultPassword } = await import("@/lib/auth/dashboardPassword");
       const initial = await ensureInitialPassword();
       if (process.env.PROXYROUTE_PUBLIC_HOST) {
-        const { default: { publicPolicyError } } = await import("../public-ingress.cjs");
+        const { default: { publicPolicyError, activate } } = await import("../public-ingress.cjs");
+        activate(initial.publicPolicy);
         const problem = !process.env.PROXYROUTE_BIND_HOST || !process.env.PROXYROUTE_PEER_TOKEN
           ? "Start public API mode with custom-server.js."
           : publicPolicyError(initial) || (await usesDefaultPassword(initial) && "Complete local password setup first.");

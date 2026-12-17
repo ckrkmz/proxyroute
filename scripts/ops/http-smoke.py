@@ -29,6 +29,7 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         Provider.calls += 1
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Provider.last_output = body.get("max_tokens", body.get("max_completion_tokens"))
         if not body.get("stream"):
             result = {"model": "fixture", "choices": [{"message": {"role": "assistant", "content": "ok"}}],
                       "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}

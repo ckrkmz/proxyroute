@@ -49,5 +49,5 @@ export function readSources(repo, now) {
   });
   for (const target of outages.keys()) repo.deleteOutage(target);
   const usage = repo.recentUsage(now);
-  return { keys, providers, ...usage };
+  return { keys, providers, security: repo.securityEvents(now), ...usage };
 }

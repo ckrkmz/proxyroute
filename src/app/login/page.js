@@ -7,6 +7,8 @@ import { useTf } from "@/i18n/runtime";
 
 export default function LoginPage() {
   const tf = useTf();
+  const [requiresFactor, setRequiresFactor] = useState(false);
+  const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [resetHint, setResetHint] = useState("");
@@ -74,7 +76,7 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, ...(requiresFactor && { code }) }),
       });
 
       if (res.ok) {
@@ -82,6 +84,7 @@ export default function LoginPage() {
         window.location.assign(data.mustChangePassword ? "/dashboard/profile/password" : "/dashboard");
       } else {
         const data = await res.json();
+        if (data.requiresFactor) { setRequiresFactor(true); setCode(""); }
         setError(data.error || "Invalid password");
         if (data.resetHint) setResetHint(data.resetHint);
         if (data.retryAfter) setRetryAfter(Number(data.retryAfter));
@@ -179,6 +182,8 @@ export default function LoginPage() {
                     required
                     autoFocus={!oidcAvailable}
                   />
+                  {requiresFactor && <Input id="login-factor" label="Authenticator or recovery code" autoComplete="one-time-code"
+                    value={code} onChange={e => setCode(e.target.value)} autoFocus required maxLength={24} />}
                   {error && <p className="text-[13px] text-danger">{error}</p>}
                   {retryAfter > 0 && (
                     <p className="text-[13px] text-brand-300">

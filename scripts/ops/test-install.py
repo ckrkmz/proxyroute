@@ -95,6 +95,27 @@ class Install(unittest.TestCase):
         self.assertFalse(self.commands)
         self.assertEqual(a.UPDATE.read_text(), "owned by another application")
 
+    def test_upgrade_refreshes_only_stock_helpers(self):
+        a = self.app
+        a.install()
+        a.UPDATE_LOCK.parent.mkdir()
+        a.MIGRATION.parent.chmod(0o755)
+        a.MIGRATION.unlink()
+        previous = a.UPDATE.read_bytes()
+        a.UPDATE.write_bytes(b"custom")
+        with self.assertRaisesRegex(RuntimeError, "unknown updater"):
+            a.upgrade()
+        self.assertFalse(a.MIGRATION.exists())
+        self.assertEqual(a.UPDATE.read_bytes(), b"custom")
+        a.UPDATE.write_bytes(previous)
+        files = {p: p.read_bytes() for p in [a.ENV, a.DEFAULTS, a.TRUST, a.UNIT]}
+        a.upgrade()
+        self.assertEqual(self.commands[-1], [str(a.UPDATE), "--yes"])
+        self.assertEqual(a.MIGRATION.read_bytes(), (OPS / "migrate-nginx.py").read_bytes())
+        self.assertEqual(a.UPDATE.stat().st_mode & 0o777, 0o755)
+        for path, value in files.items():
+            self.assertEqual(path.read_bytes(), value)
+
     def test_failed_service(self):
         a = self.app
         a.wait_ready.side_effect = RuntimeError("start failed")

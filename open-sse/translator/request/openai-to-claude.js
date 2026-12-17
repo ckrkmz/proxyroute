@@ -18,10 +18,7 @@ export function openaiToClaudeRequest(model, body, stream, credentials, { provid
   const compatible = provider?.startsWith("anthropic-compatible") || provider === "deepseek";
   // Tool name mapping for Claude OAuth (capitalizedName → originalName)
   const toolNameMap = new Map();
-  // Cap max_tokens at the model's real output ceiling (e.g. Opus 4.8 = 128000),
-  // not the conservative 64000 default — otherwise a high-output model is
-  // pre-clamped here before prepareClaudeRequest's model-aware step runs.
-  const modelCeiling = getCapabilitiesForModel(null, model).maxOutput || undefined;
+  const modelCeiling = getCapabilitiesForModel(provider, model, { requireDeclaredOutput: true }).maxOutput;
   const result = {
     model: model,
     max_tokens: adjustMaxTokens(body, modelCeiling),

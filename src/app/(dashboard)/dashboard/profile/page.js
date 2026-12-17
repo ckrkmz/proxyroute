@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import NotificationSettings from "./NotificationSettings";
 import LogSettings from "./LogSettings";
+import SecuritySettings from "./SecuritySettings";
 import SessionSettings from "./SessionSettings";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
@@ -1026,6 +1027,7 @@ export default function ProfilePage() {
           </div>
         </Card>
 
+        <SecuritySettings />
         {Array.isArray(settings.ssoAdminEmails) && Array.isArray(settings.ssoAdminGroups) && (
           <SessionSettings settings={settings} />
         )}

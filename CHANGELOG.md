@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.1.1 (unreleased)
+## 1.1.2 (unreleased)
+
+- Make public usage limits optional in Profile → Security. Preserve per-key quotas, budgets and access restrictions. Migrate the stock 1.1.1 Nginx profile with backup and rollback. Existing public installations need a [one-time host updater refresh](docs/INSTALL.md#public-api-limits).
+- Add optional authenticator verification, one-time recovery codes and security notifications.
+- Support an optional [local credential broker](docs/CREDENTIAL_BROKER.md) for OpenAI-compatible inference.
+- Preserve large client output requests during translation and omit unnecessary Kiro and Gemini output defaults.
+
+## 1.1.1
 
 - Remove bundled iFlow OAuth and Edge voice catalog credentials. Users of these optional features must configure the server settings in [configuration](docs/CONFIGURATION.md) before upgrading.
 - Add encrypted host manifests, offline backup verification and a metadata-only inventory command. The updater's diagnostic snapshot now contains counts only; use a full encrypted backup for recovery.

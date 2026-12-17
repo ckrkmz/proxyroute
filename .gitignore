@@ -61,6 +61,7 @@ docs/*
 !docs/OPERATIONS.md
 !docs/INSTALL.md
 !docs/CONFIGURATION.md
+!docs/CREDENTIAL_BROKER.md
 !docs/CODEX_STT.md
 !docs/images/
 !docs/images/readme/
