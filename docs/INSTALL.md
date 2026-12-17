@@ -2,6 +2,23 @@
 
 Choose a signed Linux release, a source checkout, or Docker. The host updater does not update source checkouts or container images.
 
+## Quick install on a new Linux server
+
+Use the [verified command in the README](../README.md#quick-install-on-linux) when the latest stable GitHub release includes `proxyroute-install.pyz`. For earlier releases, follow Path A. A checksum mismatch means stop and obtain the matching command from a trusted source. Never skip verification or pipe a download into a root shell.
+
+The installer targets x86-64 Linux with systemd, glibc 2.28+, Python 3.9+, OpenSSH with `ssh-keygen -Y verify`, curl, tar, xz, Bash, flock, standard account tools and at least 1 GiB free in /opt. It fetches a checksum-pinned Node.js runtime from nodejs.org and verifies the GitHub release signature before installing offline. It needs no global Node.js installation or npm registry access. Existing accounts, custom services, data or an unrelated `/usr/bin/update` block first installation.
+
+The service runs as `proxyroute`, listens on `127.0.0.1:20128`, and keeps application files under `/opt/proxyroute`, persistent data in `/opt/proxyroute_data` and random secrets in root-only `/etc/proxyroute.env`. Use an [SSH tunnel](#first-sign-in-on-a-remote-host-or-in-docker) for a remote server. Read the first password locally with `sudo cat /opt/proxyroute_data/initial-password`, change it at the dashboard, connect a provider and create a gateway key. Re-running a completed installation does not regenerate credentials.
+
+## Updating an existing installation
+
+- **Linux service with signed updater:** choose **Update now** or run `sudo update`. Check first with `sudo update --check`. Keep the original service, data directory, secrets and updater. No installer rerun is required. Application updates do not replace the host's Node.js runtime or updater; maintain those separately.
+- **Linux service without updater:** verify your npm prefix, unit, port and data location and follow [Enable signed updates](#enable-signed-updates) once. Do not install a second service.
+- **Manual CLI:** verify the new archive as in Path A, stop the service, install offline in the same npm prefix and restart with the original environment.
+- **Docker:** follow the [Compose upgrade steps](../DOCKER.md#compose). **Source:** check out the reviewed revision, run `npm ci` and rebuild before restarting. Preserve the original data directory and secret files.
+
+Back up first using [the correct paths for your installation](OPERATIONS.md#backup-and-restore). Check health, access restrictions and provider connectivity after the upgrade.
+
 ## Requirements
 
 | Requirement | Details |
@@ -46,7 +63,7 @@ The example assumes the independently trusted signer file has been installed at 
 ### 2. Install the package
 
 ```sh
-sudo npm install -g "./$ARCHIVE"
+sudo npm install -g --offline --ignore-scripts "./$ARCHIVE"
 sudo npm root -g
 command -v node
 ```
@@ -100,7 +117,7 @@ git clone https://github.com/ckrkmz/proxyroute.git
 cd proxyroute
 git checkout main
 cp .env.example .env
-npm install
+npm ci
 ```
 
 Replace the example secrets and set a writable `DATA_DIR` in `.env`. The example data directory is an absolute Linux path that may not be writable by your user. Protect `.env` and do not commit it.
@@ -151,7 +168,8 @@ A generated or legacy default password can only be changed from a browser on the
   ```
 
   Then open `http://localhost:20128/dashboard`, sign in with the one-time password from `DATA_DIR/initial-password`, and change it. Do not use a reverse proxy for this step: proxied requests are not treated as local.
-- **Unique `INITIAL_PASSWORD` (required for Docker in practice).** Inside a container, requests arrive from the Docker bridge, not loopback, even through an SSH tunnel. Set a strong, unique `INITIAL_PASSWORD` before the first start; it is not a default password, so it can be used from a remote browser without the local change step. Change it after the first sign-in and remove it from the environment. Docker also needs `JWT_SECRET`, because the container binds `0.0.0.0`.
+- **Docker 1.1.1 and later:** run `docker exec -it proxyroute node setup-password.mjs` once on a fresh container without an explicit initial password. Then sign in from the browser.
+- **Unique `INITIAL_PASSWORD` (older Docker images or unattended setup).** Inside a container, requests arrive from the Docker bridge, not loopback, even through an SSH tunnel. Set a strong, unique `INITIAL_PASSWORD` before the first start; it is not a default password, so it can be used from a remote browser without the local change step. Change it after the first sign-in and remove it from the environment. Docker also needs `JWT_SECRET`, because the container binds `0.0.0.0`.
 
 ### Provider sign-in on a remote host
 
@@ -252,7 +270,7 @@ sudo scripts/ops/install-updater.sh
 sudo update --check
 ```
 
-The installer installs `/usr/bin/update`, the allowed signers and systemd updater units. The dashboard can request the latest signed release through the path unit. Its default watch path is `/opt/proxyroute_data/update-request`; if `DATA_DIR` differs, configure the path unit and updater environment to match. Align the updater's service and port with the actual deployment. The updater verifies the signed checksum, tests offline installation, makes a scrubbed backup by default, and attempts rollback on failed health checks when a suitable previous package is available. See [operations](OPERATIONS.md) for settings, backups and rollback limitations.
+The installer installs `/usr/bin/update`, the allowed signers and systemd updater units. The dashboard can request the latest signed release through the path unit. Its default watch path is `/opt/proxyroute_data/update-request`; if `DATA_DIR` differs, configure the path unit and updater environment to match. Align the updater's service and port with the actual deployment. The updater verifies the signed checksum, tests offline installation, records diagnostic counts by default, and attempts rollback on failed health checks when a suitable previous package is available. See [operations](OPERATIONS.md) for settings, backups and rollback limitations.
 
 | Installed path | Purpose |
 | --- | --- |
@@ -287,9 +305,58 @@ systemctl status proxyroute-update.path
 sudo journalctl -u proxyroute-update.service -n 100 --no-pager
 ```
 
-`--check` exits after reporting versions, so the status file can remain at `checking`; that alone does not indicate an active installation. A scrubbed updater backup is not a full recovery backup.
+Older updaters can leave `checking` after `--check`; that alone does not indicate an active installation. The updater's diagnostic file cannot be restored.
 
 ## Reverse proxy
+
+### Public API with private management
+
+The standard Linux installation stays on loopback. This optional profile is
+for one systemd host with Nginx terminating TLS on the same machine. Do not
+apply it to the Docker listener, a CDN chain or an existing dashboard proxy.
+The app checks the original request before routing; only these paths may
+reach the public API, with no query string or trailing slash:
+
+| Method | Path |
+| --- | --- |
+| GET | `/v1/models` |
+| POST | `/v1/chat/completions`, `/v1/messages`, `/v1/responses` |
+
+1. Complete first sign-in locally. Enable **Require login** and **Require API key**. Disable tunnels, desktop interception and body capture. Create a scoped client key. Keep private provider URL exceptions off.
+2. Keep management on an SSH forward with MFA: `ssh -N -L 20128:127.0.0.1:20128 user@server`. Use `http://localhost:20128/dashboard` for administration and **Update now**. Do not expose port 20128. Keep SSO callbacks on the private origin and test them before relying on SSO.
+3. In the root-only `/etc/proxyroute.env`, keep `HOSTNAME=127.0.0.1`, leave `TRUSTED_PROXIES` unset and set `PROXYROUTE_PUBLIC_HOST=api.example.com` to your DNS name. Keep the installer's random JWT secret. Run `sudo systemctl restart proxyroute` and check local `GET /api/health`. If startup refuses the stored settings, remove the new variable, restart privately and correct the settings.
+4. With public traffic still closed, install [the Nginx configuration](../scripts/ops/public-api.nginx.conf) in the Nginx HTTP context. Replace all occurrences of `api.example.com` and both certificate paths. Avoid other catch-all proxy locations to this application. Check `sudo nginx -t` before `sudo systemctl reload nginx`. The template forwards selected headers only; send a Bearer token or `X-Api-Key`. Browser preflight and URL keys are not supported.
+5. Verify TLS, an authenticated stream, 401 without a key and 404 on the public dashboard and health routes. Confirm request and spend limits before allowing client traffic on TCP 443. To roll back, close the public listener **before** removing the application setting.
+
+### Public API limits
+
+The supplied Nginx profile shares these limits across all four public routes.
+Keep the listener private until they have been tested at your expected load.
+
+| Resource | Default | Result at the limit |
+| --- | --- | --- |
+| Request body | 8 MiB; GET has no body | 413. A lower application chat limit still applies. |
+| Rate | 5 requests/s per IP, 40/s total; excess bursts of 20 and 80 | 429 with `Retry-After: 1` |
+| Concurrent requests, including open streams | 4 per IP and 32 total | 429 with `Retry-After: 1` |
+| Upstream inactivity | 120 s between reads at Nginx | Gateway timeout or interrupted stream |
+| Total application lifetime | 300 s, lower with `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS` | Connection closes; do not treat partial SSE as success |
+| Requested output per generation | 4096 tokens if omitted, 8192 maximum | 400 on conflicting, invalid or excessive limits |
+
+Use `max_tokens` for Messages and Chat Completions, `max_output_tokens` for
+Responses. Unmetered Chat Completions also accepts `max_completion_tokens`
+instead of `max_tokens`. Budgeted requests always need an explicit limit.
+Public access supports a single foreground generation through the default
+JSON executor with a verified output field. Specialized executors (including
+Codex and Cursor), smart routing and fusion are unavailable through this
+profile. Use a compatible provider and scoped keys. Private routes retain
+their existing behavior. Provider spending caps remain necessary: the token
+limit applies to the upstream request, not an invoice or a guarantee of
+provider-side cancellation. Check usage before retrying an interrupted call.
+
+### Private networks only
+
+The general proxy examples below can serve the dashboard. Never use them as
+the public ingress. Leave `PROXYROUTE_PUBLIC_HOST` unset for this topology.
 
 Bind the application to loopback when a local reverse proxy handles external traffic. Only loopback proxy peers are trusted by default; configure `TRUSTED_PROXIES` with the exact proxy IPs or CIDRs for other trusted hops. The proxy must overwrite or safely append the observed client address in `X-Forwarded-For`, or overwrite `X-Real-IP` with it. The custom server discards untrusted forwarding information and derives a client address using trusted hops. With `tunnelDashboardAccess` disabled, proxied dashboard pages and dashboard APIs are blocked, except `/api/health`; plan administration access accordingly. Configure HTTPS and secure cookies for remote access; see [configuration](CONFIGURATION.md).
 
@@ -347,7 +414,7 @@ Provision DNS and certificates for your deployment. With `AUTH_COOKIE_SECURE=tru
 
 ## Upgrade, rollback and uninstall
 
-For host updates, use the signed updater; for source or containers, rebuild and redeploy using the appropriate method. Before upgrading, preserve a protected full backup of data and matching secrets, unit and proxy configuration, and a known-good artifact. SQLite migrations may make an old binary incompatible with newer data: reinstalling an old package alone is not a database rollback. Scrubbed updater backups omit provider credentials, so providers may require reconnection. See [operations](OPERATIONS.md) for backup and restore procedures.
+For host updates, use the signed updater; for source or containers, rebuild and redeploy using the appropriate method. Before upgrading, preserve a protected full backup of data and matching secrets, unit and proxy configuration, and a known-good artifact. SQLite migrations may make an old binary incompatible with newer data: reinstalling an old package alone is not a database rollback. The current updater's diagnostic file contains counts only; recovery requires the independent full backup. See [operations](OPERATIONS.md) for backup and restore procedures.
 
 To uninstall, stop and disable `proxyroute.service` and, if installed, `proxyroute-update.path`; then remove the global package with `sudo npm uninstall -g proxyroute`. Review the unit files, updater files and any saved `/usr/bin/update.before-proxyroute-updater` before making further changes. Preserve `DATA_DIR`, secrets, release artifacts, and configuration until backups and recovery are verified. Removing data or volumes permanently deletes stored state.
 
@@ -359,7 +426,7 @@ To uninstall, stop and disable `proxyroute.service` and, if installed, `proxyrou
 | Startup rejects SQLite | Use Node 22.5 or newer, install `better-sqlite3`, or explicitly accept the `ALLOW_SQLJS=1` durability tradeoff. |
 | Startup rejects a non-loopback bind | Set a strong `JWT_SECRET` in the service environment. |
 | Password not found | Confirm the actual `DATA_DIR` and service user; check whether `INITIAL_PASSWORD` was set and whether a prior password already exists. The CLI Settings menu can reset the password and create a new one-time file; see [administration](ADMINISTRATION.md). |
-| "The initial password must be changed before remote access" | Change it through an SSH tunnel, or set a unique `INITIAL_PASSWORD` (Docker); see [First sign-in on a remote host or in Docker](#first-sign-in-on-a-remote-host-or-in-docker). |
+| "The initial password must be changed before remote access" | Change it through an SSH tunnel, or run the container setup command (Docker); see [First sign-in on a remote host or in Docker](#first-sign-in-on-a-remote-host-or-in-docker). |
 | Provider browser sign-in keeps waiting on a remote host | Use the paste-token or API key path; see [Provider sign-in on a remote host](#provider-sign-in-on-a-remote-host). |
 | Dashboard returns 403 behind a proxy | Check `tunnelDashboardAccess` and proxy trust configuration. |
 | Dashboard writes fail with origin error | Verify the browser origin, external host and scheme, and trusted `X-Forwarded-Host` and `X-Forwarded-Proto`. Do not disable origin protection as a workaround. |

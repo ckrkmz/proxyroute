@@ -88,13 +88,16 @@ export async function GET(request, { params }) {
 
 /**
  * PUT /api/providers/[id]/overrides — body: { headers: {name: value} }
- * Empty payload clears the override.
+ * An explicit empty headers object clears the override.
  */
 export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const canonical = resolveProviderAlias(id);
-    const body = await request.json().catch(() => ({}));
+    const body = await request.json().catch(() => null);
+    if (!body?.headers || typeof body.headers !== "object" || Array.isArray(body.headers)) {
+      return NextResponse.json({ error: "Expected a headers object" }, { status: 400 });
+    }
     const { override, error } = normalizeOverride(body);
     if (error) {
       return NextResponse.json({ error }, { status: 400 });

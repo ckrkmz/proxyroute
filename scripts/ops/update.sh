@@ -4,6 +4,7 @@
 #   update              show current/latest and install after confirmation
 #   update --check      only show current/latest
 #   update --yes [VER]  install VER (default: latest) without asking
+#   update --install-only  provision an empty npm prefix for the host installer
 #   update --from-request
 #                       run by proxyroute-update.service when the dashboard asks for an
 #                       update. Always installs the latest release and never a version
@@ -45,10 +46,15 @@ for arg in "$@"; do
     --check) mode=check ;;
     --yes|-y) mode=yes ;;
     --from-request) mode=request ;;
+    --install-only) mode=install ;;
     -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) target="$arg"; explicit=1 ;;
   esac
 done
+if [[ "$mode" == install && $# != 1 ]]; then
+  echo '--install-only accepts no other arguments' >&2
+  exit 2
+fi
 
 log() { printf '[update] %s\n' "$*" >&2; }
 
@@ -125,13 +131,16 @@ fi
 
 GLOBAL_ROOT="$(npm root -g)" || fail "npm not found"
 current="$(node -p 'require(process.argv[1]).version' "$GLOBAL_ROOT/proxyroute/package.json" 2>/dev/null || true)"
+if [[ "$mode" == install && ( -e "$GLOBAL_ROOT/proxyroute" || -L "$GLOBAL_ROOT/proxyroute" ) ]]; then
+  fail "Package already exists; use update instead"
+fi
 
 if [[ -z "$target" ]]; then
-  status checking "Checking for the latest release"
+  [[ "$mode" == check ]] || status checking "Checking for the latest release"
   target="$(curl -fsS --proto '=https' --max-time 20 -H 'Accept: application/vnd.github+json' \
       "https://api.github.com/repos/$REPO/releases/latest" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).tag_name||"").replace(/^v/,""))}catch{}})')"
-  [[ "$target" =~ $VERSION_RE ]] || fail "Could not read the latest release"
+  [[ "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Could not read the latest stable release"
 fi
 
 echo "Installed: ${current:-none}"
@@ -165,7 +174,7 @@ for file in "$name" "$name.sha256" "$name.sha256.sig"; do
   curl -fsSL --proto '=https' --max-time 300 --max-filesize 200000000 -o "$CACHE/$file.part" "$base/$file" \
     || { [[ "$file" == *.sig ]] && fail "Release v$target is not signed; nothing was installed" "$target"; \
          fail "Download failed: $file" "$target"; }
-  mv -f "$CACHE/$file.part" "$CACHE/$file"
+  mv -f "$CACHE/$file.part" "$CACHE/$file" || fail "Could not store download: $file" "$target"
 done
 if ! ssh-keygen -Y verify -f "$SIGNERS" -I "$SIG_IDENTITY" -n "$SIG_NAMESPACE" \
     -s "$CACHE/$name.sha256.sig" < "$CACHE/$name.sha256" >/dev/null 2>&1; then
@@ -173,8 +182,10 @@ if ! ssh-keygen -Y verify -f "$SIGNERS" -I "$SIG_IDENTITY" -n "$SIG_NAMESPACE" \
   fail "Release signature is missing or invalid; nothing was installed" "$target"
 fi
 # The signed file names the tarball, so a signed checksum cannot be reused for another version.
-grep -qxE "[0-9a-f]{64}  ${name//./\\.}" "$CACHE/$name.sha256" || fail "Malformed checksum file" "$target"
-(cd "$CACHE" && sha256sum --quiet -c "$name.sha256") || { rm -f "$CACHE/$name"; fail "Checksum mismatch" "$target"; }
+checksum="$(cat "$CACHE/$name.sha256")" || fail "Unreadable checksum file" "$target"
+[[ "$checksum" =~ ^[0-9a-f]{64}"  $name"$ ]] || fail "Malformed checksum file" "$target"
+actual="$(sha256sum "$CACHE/$name")" || fail "Could not hash download" "$target"
+[[ "${actual%% *}" == "${checksum%% *}" ]] || { rm -f "$CACHE/$name"; fail "Checksum mismatch" "$target"; }
 
 # A fresh cache and prefix prove that this archive can install without using
 # the registry, packages installed on this host, or cached dependency code.
@@ -191,13 +202,20 @@ if ! install_offline --prefix "$install_work/stage" "$CACHE/$name" >&2 ||
   fail "Release cannot install offline with bundled dependencies; nothing was installed" "$target"
 fi
 
+if [[ "$mode" == install ]]; then
+  install_offline "$CACHE/$name" >&2 || fail "Initial installation failed" "$target"
+  exit 0
+fi
+
 if [[ "$BACKUP" == 1 ]]; then
   status backing_up "Backing up the database" "$target"
   if [[ -f "$LIB/backup.py" ]]; then
     # Updater snapshots live in their own directory so pruning never touches
     # backups an operator took by hand under /var/backups/proxyroute-*.
     install -d -m 700 "$UPDATE_BACKUPS" || fail "Could not create backup directory; nothing was changed" "$target"
-    python3 -I "$LIB/backup.py" --data "$DATA" --parent "$UPDATE_BACKUPS" --no-secrets >/dev/null || fail "Backup failed; nothing was changed" "$target"
+    python3 -I "$LIB/backup.py" --data "$DATA" --parent "$UPDATE_BACKUPS" \
+      --package "$GLOBAL_ROOT/proxyroute/package.json" --unit "/etc/systemd/system/$UNIT" \
+      --no-secrets >/dev/null || fail "Backup failed; nothing was changed" "$target"
   else
     log "backup.py not installed; skipping backup"
   fi

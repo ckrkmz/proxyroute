@@ -1,3 +1,4 @@
+import { checkCompatibility } from "./concerns/compatibility.js";
 import { FORMATS } from "./formats.js";
 import { ensureToolCallIds, fixMissingToolResponses } from "./concerns/toolCall.js";
 import { prepareClaudeRequest, ensureTrailingUserTurn } from "./formats/claude.js";
@@ -34,23 +35,6 @@ export function register(from, to, requestFn, responseFn) {
 // No-op: translators self-register via the static imports at the bottom of this file.
 function ensureInitialized() {}
 
-// Strip specific content types from messages (explicit opt-in via strip[] in PROVIDER_MODELS)
-function stripContentTypes(body, stripList = []) {
-  if (!stripList.length || !body.messages || !Array.isArray(body.messages)) return;
-  const imageTypes = new Set(["image_url", "image"]);
-  const audioTypes = new Set(["audio_url", "input_audio"]);
-  const shouldStrip = (type) => {
-    if (imageTypes.has(type)) return stripList.includes("image");
-    if (audioTypes.has(type)) return stripList.includes("audio");
-    return false;
-  };
-  for (const msg of body.messages) {
-    if (!Array.isArray(msg.content)) continue;
-    msg.content = msg.content.filter(part => !shouldStrip(part.type));
-    if (msg.content.length === 0) msg.content = "";
-  }
-}
-
 // Role the client's conversation actually ended on, in the source format's own
 // shape — not every source uses messages[] (Gemini/Antigravity: contents[],
 // Responses/Codex: input[]). Only an explicit trailing model/assistant turn is
@@ -68,12 +52,10 @@ function detectClientLastRole(body) {
 // Translate request: source -> openai -> target
 export function translateRequest(sourceFormat, targetFormat, model, body, stream = true, credentials = null, provider = null, reqLogger = null, stripList = [], connectionId = null, clientTool = null) {
   ensureInitialized();
-  let result = body;
+  checkCompatibility(body, targetFormat, stripList);
+  let result = structuredClone(body);
   // Role the client actually ended on, before any translator drops an emptied turn.
   const clientLastRole = detectClientLastRole(body);
-
-  // Strip explicit content types (opt-in via strip[] in PROVIDER_MODELS entry)
-  stripContentTypes(result, stripList);
 
   // Normalize thinking config while preserving user and tool-result turns.
   normalizeThinkingConfig(result);
@@ -99,6 +81,7 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   if (credentials) credentials._clientSessionId = clientSessionId;
 
   const translationOptions = {
+    provider,
     preserveCacheControl: targetFormat === FORMATS.OPENAI && !!PROVIDERS[provider]?.quirks?.preserveCacheControl,
   };
 
@@ -125,7 +108,7 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
       if (targetFormat !== FORMATS.OPENAI) {
         const fromOpenAI = requestRegistry.get(`${FORMATS.OPENAI}:${targetFormat}`);
         if (fromOpenAI) {
-          result = fromOpenAI(model, result, stream, credentials);
+          result = fromOpenAI(model, result, stream, credentials, translationOptions);
         }
       }
     }

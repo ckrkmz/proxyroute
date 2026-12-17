@@ -487,7 +487,6 @@
     },
     "format": "openai",
     "clientId": "10009311001",
-    "clientSecret": "4Z3YjXycVsQvyGF1etiNlIBB4RsqSDtW",
     "tokenUrl": "https://iflow.cn/oauth/token"
   },
   "kilocode": {

@@ -35,6 +35,12 @@ describe("coverage: every model translates without throwing", () => {
     for (const m of models) {
       const target = resolveTargetFormat(alias, m.id);
       const body = baseBody(m.id);
+      if (target === FORMATS.CURSOR) {
+        expect(() => translateRequest(FORMATS.OPENAI, target, m.id, body, true, null, alias))
+          .toThrow(expect.objectContaining({ code: "unsupported_feature", param: "max_tokens" }));
+        delete body.max_tokens;
+        body.messages[1].content.pop();
+      }
       // source = openai (lingua franca); exercise openai → target path
       const out = translateRequest(FORMATS.OPENAI, target, m.id, body, true, null, alias);
       expect(out, `${alias}/${m.id} → ${target} returned falsy`).toBeTruthy();
@@ -43,11 +49,11 @@ describe("coverage: every model translates without throwing", () => {
 });
 
 const stripModels = buildModelMatrix().filter((r) => r.strip.includes("image"));
-describe.skipIf(stripModels.length === 0)("coverage: image-strip models drop image content", () => {
-  it.each(stripModels)("$alias/$modelId strips image when strip=[image]", (row) => {
+describe.skipIf(stripModels.length === 0)("coverage: image-strip models reject images", () => {
+  it.each(stripModels)("$alias/$modelId rejects image when strip=[image]", (row) => {
     const body = baseBody(row.modelId);
-    const out = translateRequest(FORMATS.OPENAI, row.targetFormat, row.modelId, body, true, null, row.alias, null, row.strip);
-    const json = JSON.stringify(out);
-    expect(json).not.toContain("data:image/png");
+    delete body.max_tokens;
+    expect(() => translateRequest(FORMATS.OPENAI, row.targetFormat, row.modelId, body, true, null, row.alias, null, row.strip))
+      .toThrow(expect.objectContaining({ code: "unsupported_feature", param: "messages[1].content[1]" }));
   });
 });

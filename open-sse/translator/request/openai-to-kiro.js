@@ -1,3 +1,4 @@
+import { UnsupportedFeature } from "../concerns/compatibility.js";
 /**
  * OpenAI to Kiro Request Translator
  * Converts OpenAI Chat Completions format to Kiro/AWS CodeWhisperer format
@@ -117,14 +118,13 @@ function convertMessages(messages, model) {
             textParts.push(c.text || "");
           } else if (c.type === OPENAI_BLOCK.IMAGE_URL) {
             // OpenAI format: image_url.url with data URI
-            const url = c.image_url?.url || "";
+            const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url || "";
             const parsed = parseDataUri(url);
             if (parsed) {
               const format = parsed.mimeType.split("/")[1] || parsed.mimeType;
               pendingImages.push({ format, source: { bytes: parsed.base64 } });
-            } else if (url.startsWith("http://") || url.startsWith("https://")) {
-              // Kiro only supports base64 — fallback to URL text
-              textParts.push(`[Image: ${url}]`);
+            } else {
+              throw new UnsupportedFeature("image_url", "Kiro requires an inline base64 image");
             }
           } else if (c.type === CLAUDE_BLOCK.IMAGE) {
             // Claude format: source.type = "base64", source.media_type, source.data
@@ -308,7 +308,7 @@ function convertMessages(messages, model) {
 export function openaiToKiroRequest(model, body, stream, credentials) {
   const messages = body.messages || [];
   const tools = body.tools || [];
-  const maxTokens = 32000;
+  const maxTokens = body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens ?? 32000;
   const temperature = body.temperature;
   const topP = body.top_p;
 

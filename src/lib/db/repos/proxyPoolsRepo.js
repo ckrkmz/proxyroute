@@ -1,10 +1,10 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
-import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { decodeConfig, encodeConfig } from "../helpers/providerEncryption.js";
 
-function rowToPool(row) {
+function rowToPool(db, row) {
   if (!row) return null;
-  const extra = parseJson(row.data, {});
+  const extra = decodeConfig(db, "proxyPools", row);
   return {
     ...extra,
     id: row.id,
@@ -15,20 +15,20 @@ function rowToPool(row) {
   };
 }
 
-function poolToRow(p) {
+function poolToRow(db, p) {
   const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
   return {
     id,
     isActive: isActive === false ? 0 : 1,
     testStatus: testStatus ?? null,
-    data: stringifyJson(rest),
+    data: encodeConfig(db, "proxyPools", id, rest),
     createdAt,
     updatedAt,
   };
 }
 
 function upsert(db, p) {
-  const r = poolToRow(p);
+  const r = poolToRow(db, p);
   db.run(
     `INSERT INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt)
      VALUES(?, ?, ?, ?, ?, ?)
@@ -46,14 +46,14 @@ export async function getProxyPools(filter = {}) {
   if (filter.isActive !== undefined) { where.push("isActive = ?"); params.push(filter.isActive ? 1 : 0); }
   if (filter.testStatus) { where.push("testStatus = ?"); params.push(filter.testStatus); }
   const sql = `SELECT * FROM proxyPools${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
-  const list = db.all(sql, params).map(rowToPool);
+  const list = db.all(sql, params).map(row => rowToPool(db, row));
   list.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
   return list;
 }
 
 export async function getProxyPoolById(id) {
   const db = await getAdapter();
-  return rowToPool(db.get(`SELECT * FROM proxyPools WHERE id = ?`, [id]));
+  return rowToPool(db, db.get(`SELECT * FROM proxyPools WHERE id = ?`, [id]));
 }
 
 export async function createProxyPool(data) {
@@ -84,7 +84,7 @@ export async function updateProxyPool(id, data) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM proxyPools WHERE id = ?`, [id]);
     if (!row) return;
-    const merged = { ...rowToPool(row), ...data, updatedAt: new Date().toISOString() };
+    const merged = { ...rowToPool(db, row), ...data, updatedAt: new Date().toISOString() };
     upsert(db, merged);
     result = merged;
   });
@@ -97,7 +97,7 @@ export async function deleteProxyPool(id) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM proxyPools WHERE id = ?`, [id]);
     if (!row) return;
-    removed = rowToPool(row);
+    removed = rowToPool(db, row);
     db.run(`DELETE FROM proxyPools WHERE id = ?`, [id]);
   });
   return removed;

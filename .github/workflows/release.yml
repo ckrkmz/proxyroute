@@ -17,42 +17,60 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  release:
+  build:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
+      checks: ${{ steps.gate.outputs.checks }}
+      archive: ${{ steps.hashes.outputs.archive }}
+      installer: ${{ steps.hashes.outputs.installer }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     env:
-      GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.SHA }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - name: Require successful main checks for this exact commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          checks="$(bash scripts/ops/require-checks.sh "$GITHUB_REPOSITORY" "$SHA")"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "24"
+          node-version: "24.22.1"
+          package-manager-cache: false
       - name: Resolve version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node -p 'require("./package.json").version')"
           cli_version="$(node -p 'require("./cli/package.json").version')"
           [[ "$version" == "$cli_version" ]] || { echo "package.json ($version) and cli/package.json ($cli_version) differ" >&2; exit 1; }
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release version: $version" >&2; exit 1; }
-          # The listing includes drafts, which `gh release view <tag>` may not find.
-          if gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name' | grep -qxF "v$version"; then
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name')"
+          if grep -qxF "v$version" <<< "$tags"; then
             echo "Release v$version already exists; nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.skip != 'true'
         run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          npm --prefix cli install --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix cli ci --ignore-scripts --no-audit --no-fund
       - if: steps.version.outputs.skip != 'true'
         name: Build tarball
         env:
@@ -70,13 +88,71 @@ jobs:
             echo "Tarball contains files that must not ship" >&2; exit 1
           fi
           bash scripts/ops/test-update.sh "$tgz"
+          python3 -I scripts/ops/test-upgrade.py "$tgz"
+          python3 -I scripts/ops/test-upgrade.py --latest "$tgz"
       - if: steps.version.outputs.skip != 'true'
-        name: Publish release
+        name: Package verified first-install helpers
+        run: python3 -I scripts/ops/build-installer.py dist/proxyroute-install.pyz --check
+      - if: steps.version.outputs.skip != 'true'
+        name: Record the tested release hashes outside the artifact
+        id: hashes
         run: |
+          archive="$(sha256sum dist/proxyroute-*.tgz)"
+          installer="$(sha256sum dist/proxyroute-install.pyz)"
+          echo "archive=${archive%% *}" >> "$GITHUB_OUTPUT"
+          echo "installer=${installer%% *}" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.skip != 'true'
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checked-release-${{ github.run_attempt }}
+          path: |
+            dist/proxyroute-*.tgz
+            dist/proxyroute-install.pyz
+          if-no-files-found: error
+          retention-days: 2
+
+  draft:
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Require exact artifact ID
+        env:
+          ID: ${{ needs.build.outputs.artifact }}
+        run: '[[ "$ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Create draft without executing the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          CHECKS: ${{ needs.build.outputs.checks }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+          INSTALLER: ${{ needs.build.outputs.installer }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CHECKS" =~ ^[1-9][0-9]*:[1-9][0-9]*$ && "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$ARCHIVE" =~ ^[a-f0-9]{64}$ && "$INSTALLER" =~ ^[a-f0-9]{64}$ ]]
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name')"
+          if grep -qxF "v$VERSION" <<< "$tags"; then exit 0; fi
           cd dist
-          name="proxyroute-${{ steps.version.outputs.version }}.tgz"
-          sha256sum "$name" > "$name.sha256"
-          gh release create "v${{ steps.version.outputs.version }}" "$name" "$name.sha256" \
+          name="proxyroute-$VERSION.tgz"
+          printf '%s  %s\n' "$ARCHIVE" "$name" > "$name.sha256"
+          sha256sum --check --strict "$name.sha256"
+          printf '%s  proxyroute-install.pyz\n' "$INSTALLER" | sha256sum --check --strict
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?event=push&branch=main&head_sha=$SHA&per_page=1" |
+            jq -e --arg checks "$CHECKS" '.workflow_runs[0] | .status == "completed" and
+              .conclusion == "success" and ([.id,.run_attempt] | join(":")) == $checks' >/dev/null
+          gh release create "v$VERSION" "$name" "$name.sha256" proxyroute-install.pyz \
             --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft \
-            --title "v${{ steps.version.outputs.version }}" \
+            --title "v$VERSION" \
             --notes "Build of commit $SHA. Draft until signed with scripts/ops/sign-release.sh. Install with \`update\` on the host or from the dashboard."

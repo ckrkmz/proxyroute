@@ -9,7 +9,10 @@ function parseMetadataUrl(value) {
 }
 
 export function maskUrlUserinfo(value) {
-  if (typeof value !== "string" || !value.includes("@")) return value;
+  if (typeof value !== "string") return value;
+  // Arbitrary query parameters and fragments can carry opaque credentials.
+  if (/[?#]/.test(value)) return MASK;
+  if (!value.includes("@")) return value;
   try {
     const { hasScheme, url } = parseMetadataUrl(value);
     if (!url.username && !url.password) return value;
@@ -41,6 +44,17 @@ export function restoreUrlUserinfo(value, stored) {
 }
 
 export class MaskedSecretError extends Error {}
+
+export function publicScalars(source, names) {
+  return Object.fromEntries(names.filter(name => Object.hasOwn(source, name) &&
+    (source[name] === null || ["boolean", "number", "string"].includes(typeof source[name])))
+    .map(name => [name, source[name]]));
+}
+
+export function publicProviderNode(node) {
+  const safe = publicScalars(node, ["id", "type", "name", "prefix", "apiType", "baseUrl", "createdAt", "updatedAt"]);
+  return { ...safe, baseUrl: maskUrlUserinfo(safe.baseUrl) };
+}
 
 const isRecord = (value) => value && typeof value === "object" && !Array.isArray(value);
 

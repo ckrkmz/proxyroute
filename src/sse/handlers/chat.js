@@ -1,5 +1,5 @@
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
-import { jsonBodyLimit } from "@/sse/config/jsonBodyLimits.js";
+import { chatBodyLimit, publicOutputPolicy } from "@/sse/config/publicRequests.js";
 import { bindInference, currentInference, noteAttempt } from "@/lib/observability/requestContext.js";
 import { endLiveRoute, updateLiveRoute } from "@/lib/observability/liveRoutes.js";
 import { observeConnection } from "@/lib/observability/providerHealth.js";
@@ -78,13 +78,16 @@ export const handleChat = inferenceRoute(dispatchChat);
 async function dispatchChat(request, clientRawRequest = null, { compact = false, onModel } = {}) {
   let body;
   try {
-    body = await readBoundedJson(request, jsonBodyLimit("chat"));
+    body = await readBoundedJson(request, chatBodyLimit(request));
   } catch (error) {
     const oversized = oversizedBodyResponse(error);
     if (oversized) return oversized;
     log.warn("CHAT", "Invalid JSON body");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
   }
+  const output = publicOutputPolicy(request, body);
+  if (output.error) return errorResponse(HTTP_STATUS.BAD_REQUEST, output.error);
+  if (output.limit) currentInference().publicOutputLimit = output.limit;
   if (body) {
     delete body.access_programs;
     if (compact) body._compact = true;
@@ -162,6 +165,9 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
     const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
+    if (output.limit && ["smart", "fusion"].includes(comboStrategy)) {
+      return errorResponse(400, "Public API requests cannot run auxiliary models");
+    }
     const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 
@@ -257,6 +263,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const comboStrategies = chatSettings.comboStrategies || {};
       const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
       const comboStrategy = comboSpecificStrategy || chatSettings.comboStrategy || "fallback";
+      if (trace?.publicOutputLimit && ["smart", "fusion"].includes(comboStrategy)) {
+        return errorResponse(400, "Public API requests cannot run auxiliary models");
+      }
       const requiredCapabilities = detectRequiredCapabilities(body);
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
@@ -326,6 +335,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
 
   while (true) {
+    if (trace?.publicOutputLimit && request.signal.aborted) return errorResponse(499, "Client disconnected");
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, reserveSelection: true });
 
     if (credentials?.blockedProvider) {
@@ -378,6 +388,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const chatSettings = await getSettings();
       const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
       result = await handleChatCore({
+        publicOutputLimit: trace?.publicOutputLimit,
+        clientSignal: trace?.publicOutputLimit ? request.signal : undefined,
         accessProgram: keyAccess?.accessProgram,
         onAttempt: () => {
           credentials.releaseSelection?.();
@@ -443,6 +455,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       credentials.releaseSelection?.();
     }
 
+    if (result.requestScoped) return result.response;
     if (result.success) {
       await observeConnection(credentials.connectionId);
       return result.response;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
-  getSettings: vi.fn(), updateSettings: vi.fn(), getProviderConnections: vi.fn(),
+  getSettings: vi.fn(), updateSettings: vi.fn(), getProviderConnections: vi.fn(), getProviderNodes: vi.fn(),
   getProxyPoolById: vi.fn(), getProxyPools: vi.fn(), updateProxyPool: vi.fn(), testProxyUrl: vi.fn(),
 }));
 vi.mock("@/lib/localDb", () => fake);
@@ -14,6 +14,7 @@ vi.mock("@/lib/network/proxyTest", () => ({ testProxyUrl: fake.testProxyUrl }));
 import * as settingsApi from "@/app/api/settings/route.js";
 import * as overridesApi from "@/app/api/providers/[id]/overrides/route.js";
 import { GET as client } from "@/app/api/providers/client/route.js";
+import { GET as nodes } from "@/app/api/provider-nodes/route.js";
 import { GET as pools, POST as createPool } from "@/app/api/proxy-pools/route.js";
 import * as poolApi from "@/app/api/proxy-pools/[id]/route.js";
 import { POST as proxyTest } from "@/app/api/settings/proxy-test/route.js";
@@ -66,6 +67,40 @@ it("masks settings responses and preserves URL and header credentials on edit", 
   expect(settings.providerOverrides.openai.headers["X-Api-Key"]).toBe(customHeader);
 });
 
+it("only exposes dashboard fields, including nested settings, on reads and writes", async () => {
+  Object.assign(settings, {
+    futureOption: customHeader, samlIssuer: "https://example.test/?opaque=" + customHeader,
+    providerStrategies: { openai: { fallbackStrategy: "round-robin", extra: customHeader } },
+    comboStrategies: { team: { judgeModel: "fixture", extra: { value: customHeader } } },
+    providerThinking: { openai: { mode: "auto", extra: customHeader } },
+    customPrompt: { nested: customHeader },
+  });
+  settings.providerOverrides.openai.extra = customHeader;
+  for (const response of [await settingsApi.GET(), await settingsApi.PATCH(request("PATCH", { rtkEnabled: true }))]) {
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const result = await data(response);
+    expect(result).not.toHaveProperty("futureOption");
+    expect(result.samlIssuer).toBe("***");
+    expect(result.providerStrategies.openai).toEqual({ fallbackStrategy: "round-robin" });
+    expect(result.comboStrategies.team).toEqual({ judgeModel: "fixture" });
+    expect(result.providerThinking.openai).toEqual({ mode: "auto" });
+  }
+  const issuer = settings.samlIssuer;
+  await data(await settingsApi.PATCH(request("PATCH", { samlIssuer: "***", currentPassword: password })));
+  expect(settings.samlIssuer).toBe(issuer);
+  expect(settings).not.toHaveProperty("currentPassword");
+  expect((await settingsApi.PATCH(request("PATCH", { oidcClientSecret: "***" }))).status).toBe(400);
+});
+
+it("requires explicit header removal and does not clear saved headers on an incomplete form", async () => {
+  const ctx = context("openai");
+  expect((await overridesApi.PUT(request("PUT", {}), ctx)).status).toBe(400);
+  await data(await settingsApi.PATCH(request("PATCH", { providerOverrides: {} })));
+  expect(settings.providerOverrides.openai.headers["X-Api-Key"]).toBe(customHeader);
+  await data(await overridesApi.PUT(request("PUT", { headers: {} }), ctx));
+  expect(settings.providerOverrides).toEqual({});
+});
+
 it("preserves a masked header through the provider override form and rejects moving its placeholder", async () => {
   const ctx = context("openai");
   const { headers } = await data(await overridesApi.GET(request(), ctx));
@@ -77,6 +112,15 @@ it("preserves a masked header through the provider override form and rejects mov
 });
 
 it("masks list and detail metadata and round trips an unchanged proxy pool URL", async () => {
+  pool.extra = customHeader;
+  fake.getProviderNodes.mockResolvedValue([
+    { id: "test", baseUrl: headroom, extra: customHeader },
+    { id: "query", baseUrl: "https://example.test/?access=" + customHeader },
+  ]);
+  expect((await data(await nodes())).nodes).toEqual([
+    { id: "test", baseUrl: "https://***:***@headroom.example.test/" },
+    { id: "query", baseUrl: "***" },
+  ]);
   fake.getProviderConnections.mockResolvedValue([
     { id: "c", provider: "codex", authType: "oauth", providerSpecificData: { connectionProxyUrl: proxy } },
   ]);

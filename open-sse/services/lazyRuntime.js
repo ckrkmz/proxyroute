@@ -5,7 +5,7 @@
 // cli/hooks/sqliteRuntime.js) and imported from there. Resolution order:
 // app node_modules (dev / traced standalone) → runtime dir → npm install.
 //
-// Signed builds load only from their bundled node_modules.
+// Signed and production builds load only from their bundled node_modules.
 // Failures surface from loadRuntimeDep(), never on import of this module.
 
 import { spawn } from "node:child_process";
@@ -95,7 +95,7 @@ function unwrapCjsNamespace(mod) {
 }
 
 async function load(pkg) {
-  if (process.env.PROXYROUTE_BUNDLED_RUNTIME === "1") {
+  if (process.env.NODE_ENV === "production" || process.env.PROXYROUTE_BUNDLED_RUNTIME === "1") {
     // Next's standalone entry sets the working directory to the app root.
     // Do not resolve from DATA_DIR, NODE_PATH, or ancestor directories.
     const createRequire = await getCreateRequire();
@@ -103,7 +103,7 @@ async function load(pkg) {
     const bundled = fs.realpathSync(path.join(process.cwd(), "node_modules"));
     const entry = fs.realpathSync(resolveRuntimeEntry(resolveFromApp, pkg));
     if (!entry.startsWith(bundled + path.sep)) {
-      throw new Error(`${pkg} is not in the signed app bundle`);
+      throw new Error(`${pkg} is not in the app bundle. Rebuild with locked dependencies.`);
     }
     return unwrapCjsNamespace(await import(/* webpackIgnore: true */ /* @vite-ignore */ pathToFileURL(entry).href));
   }

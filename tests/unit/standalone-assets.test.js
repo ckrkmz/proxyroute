@@ -43,6 +43,7 @@ describe("standalone build assets", () => {
     writeFileSync(join(projectRoot, "custom-server.js"), "wrapper");
     writeFileSync(join(projectRoot, "trusted-proxies.cjs"), "proxy resolver");
     writeFileSync(join(projectRoot, "startup-config.cjs"), "startup check");
+    writeFileSync(join(projectRoot, "public-ingress.cjs"), "public routes");
 
     copyStandaloneAssets({ projectRoot, distDir: ".next" });
 
@@ -50,6 +51,7 @@ describe("standalone build assets", () => {
       .toBe("wrapper");
     expect(readFileSync(join(projectRoot, ".next", "standalone", "trusted-proxies.cjs"), "utf8")).toBe("proxy resolver");
     expect(readFileSync(join(projectRoot, ".next", "standalone", "startup-config.cjs"), "utf8")).toBe("startup check");
+    expect(readFileSync(join(projectRoot, ".next", "standalone", "public-ingress.cjs"), "utf8")).toBe("public routes");
   });
 
   it("does not modify workspace-traced CLI builds", () => {

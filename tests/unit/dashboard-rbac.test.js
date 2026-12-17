@@ -245,6 +245,11 @@ describe("dashboard policy", () => {
     expect((await gate("/api/mcp/config", "GET", admin)).status).toBe(403);
     const { getConsistentMachineId } = await import("@/shared/utils/machineId");
     const headers = { "x-pr-cli-token": await getConsistentMachineId("pr-cli-auth") };
+    expect((await gate("/api/settings/database", "POST", null, headers)).status).toBe(200);
+    const settingsApi = await import("@/app/api/settings/route");
+    const cliSettings = await (await settingsApi.GET(req("/api/settings", "GET", null, headers))).json();
+    expect(cliSettings.oidcConfigured).toBe(true);
+    expect(cliSettings).not.toHaveProperty("oidcClientSecret");
     expect((await gate("/api/mcp/config", "POST", null, headers)).status).toBe(200);
     const { GET } = await import("@/app/api/auth/status/route");
     expect((await (await GET(req("/api/auth/status", "GET", null, headers))).json()).role).toBe("admin");

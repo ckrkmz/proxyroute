@@ -1,9 +1,10 @@
-import { IFLOW_CONFIG } from "../constants/oauth.js";
+import { iflowClient, IFLOW_CONFIG } from "../constants/oauth.js";
 
 const iflow = {
   config: IFLOW_CONFIG,
   flowType: "authorization_code",
-  buildAuthUrl: (config, redirectUri, state) => {
+  buildAuthUrl: (settings, redirectUri, state) => {
+    const config = iflowClient(settings);
     const params = new URLSearchParams({
       loginMethod: config.extraParams.loginMethod,
       type: config.extraParams.type,
@@ -13,8 +14,8 @@ const iflow = {
     });
     return `${config.authorizeUrl}?${params.toString()}`;
   },
-  exchangeToken: async (config, code, redirectUri) => {
-    // Create Basic Auth header
+  exchangeToken: async (settings, code, redirectUri) => {
+    const config = iflowClient(settings);
     const basicAuth = Buffer.from(
       `${config.clientId}:${config.clientSecret}`
     ).toString("base64");
@@ -36,8 +37,7 @@ const iflow = {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`Token exchange failed: ${error}`);
+      throw new Error(`Token exchange failed: ${response.status}`);
     }
 
     return await response.json();

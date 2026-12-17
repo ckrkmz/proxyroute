@@ -5,10 +5,12 @@ import { BACKUPS_DIR, DATA_DIR, LEGACY_FILES } from "./paths.js";
 import { getMetaSync, setMetaSync } from "./helpers/metaStore.js";
 import { redactLegacyUsage } from "./migrations/006-encrypted-gateway-keys.js";
 import { redactDailyKeys, usageIdentity } from "./helpers/usageFingerprint.js";
-import { isSafeBackupDirectory } from "./backup.js";
+import { isSafeBackupDirectory, protectSnapshot } from "./backup.js";
+import { readProviderKey } from "./helpers/providerEncryption.js";
 import { loadSqlJs } from "./helpers/sqlJs.js";
+import { hasPrivateConfig } from "./helpers/privateConfig.js";
 
-const META_KEY = "scrubbedGatewayKeyBackups";
+const META_KEY = "scrubbedCredentialBackupsV3";
 const backupName = /^(?:schema-\d+-to-\d+|migrate-from-json)-/;
 const legacyNames = Object.values(LEGACY_FILES).map(file => path.basename(file));
 const quote = name => '"' + name.replaceAll('"', '""') + '"';
@@ -44,6 +46,7 @@ function readRegular(file, expected) {
 
 function scrubJson(bytes, name) {
   const data = JSON.parse(bytes.toString("utf8"));
+  if (name === "db.json" && (data?.providerConnections?.length || hasPrivateConfig(data))) return "encrypt";
   let changed = false;
   if (name === path.basename(LEGACY_FILES.usage)) {
     for (const entry of data?.history ?? []) {
@@ -73,6 +76,13 @@ async function scrubSqlite(bytes) {
   const { Database } = await loadSqlJs();
   const copy = new Database(bytes);
   try {
+    for (const table of ["providerConnections", "proxyPools", "providerNodes", "settings"]) {
+      if (!copy.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='" + table + "'").length) continue;
+      if (table === "settings") {
+        const raw = copy.exec("SELECT data FROM settings LIMIT 1")[0]?.values[0][0];
+        if (raw?.trimStart().startsWith("{") && hasPrivateConfig({ settings: JSON.parse(raw) })) return "encrypt";
+      } else if (copy.exec("SELECT 1 FROM " + table + " LIMIT 1").length) return "encrypt";
+    }
     const columns = copy.exec("PRAGMA table_info(apiKeys)")[0]?.values ?? [];
     const key = columns.find(row => row[1] === "key");
     if (!key) return null;
@@ -127,6 +137,13 @@ export async function scrubKeyBackups(adapter) {
             if (cleaned !== null) {
               if (!isSafeBackupDirectory(dir) || fingerprint(fs.lstatSync(file)) !== fingerprint(info)) {
                 throw new Error("Backup file changed during cleanup");
+              }
+              if (cleaned === "encrypt") {
+                if (name === "data.sqlite" && ["-wal", "-shm", "-journal"].some(ext => fs.existsSync(file + ext))) {
+                  throw new Error("Snapshot has SQLite sidecars");
+                }
+                protectSnapshot(file, readProviderKey(adapter), bytes);
+                continue;
               }
               privateReplace(file, cleaned);
             }

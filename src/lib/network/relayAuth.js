@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 
-import { maskUrlUserinfo } from "../secretMasking.js";
+import { maskUrlUserinfo, publicScalars } from "../secretMasking.js";
 
 export const RELAY_POOL_TYPES = new Set(["vercel", "cloudflare", "deno", "netlify"]);
 
@@ -13,11 +13,12 @@ export function createRelaySecret() {
 
 export function toProxyPoolResponse(pool) {
   if (!pool) return pool;
-  const { relaySecret, proxyUrl, ...result } = pool;
+  const result = publicScalars(pool, ["id", "name", "proxyUrl", "type", "isActive", "noProxy",
+    "strictProxy", "testStatus", "lastTestedAt", "createdAt", "updatedAt", "boundConnectionCount"]);
   return {
     ...result,
-    proxyUrl: maskUrlUserinfo(proxyUrl),
-    needsRedeploy: RELAY_POOL_TYPES.has(pool.type) && !relaySecret,
+    proxyUrl: maskUrlUserinfo(result.proxyUrl),
+    needsRedeploy: RELAY_POOL_TYPES.has(pool.type) && !pool.relaySecret,
   };
 }
 

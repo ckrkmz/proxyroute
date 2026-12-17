@@ -1,3 +1,4 @@
+import { UnsupportedFeature } from "open-sse/translator/concerns/compatibility.js";
 import { NextResponse } from "next/server";
 import { detectFormat, getTargetFormat } from "open-sse/services/provider.js";
 import { translateRequest } from "open-sse/translator/index.js";
@@ -84,6 +85,7 @@ export async function POST(request) {
         return NextResponse.json({ success: false, error: "Invalid step (1-3)" }, { status: 400 });
     }
   } catch (error) {
+    if (error instanceof UnsupportedFeature) return error.response();
     console.error("Error in translator:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

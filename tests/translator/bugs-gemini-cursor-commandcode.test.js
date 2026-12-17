@@ -10,8 +10,7 @@ const O2CC = (body) => translateRequest(FORMATS.OPENAI, FORMATS.COMMANDCODE, "m"
 
 describe("OpenAI → Gemini", () => {
   // openai-to-gemini.js:92-96 — each system message overwrites systemInstruction → only last kept
-  // KNOWN BUG
-  it.fails("multiple system messages are all kept", () => {
+  it("multiple system messages are all kept", () => {
     const out = O2G({
       messages: [
         { role: "system", content: "RULE_ONE" },
@@ -19,28 +18,25 @@ describe("OpenAI → Gemini", () => {
         { role: "user", content: "hi" },
       ],
     });
-    expect(JSON.stringify(out.systemInstruction), "earlier system lost").toContain("RULE_ONE");
+    expect(out.systemInstruction.parts).toEqual([{ text: "RULE_ONE" }, { text: "RULE_TWO" }]);
   });
 });
 
 describe("OpenAI → Cursor", () => {
   // openai-to-cursor.js:12-24 — image content fully dropped (text only)
-  // KNOWN BUG
-  it.fails("image content is preserved", () => {
-    const out = O2C({
+  it("rejects images for the text-only Cursor transport", () => {
+    expect(() => O2C({
       messages: [{ role: "user", content: [
         { type: "text", text: "look" },
         { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
       ] }],
-    });
-    expect(JSON.stringify(out), "image dropped").toContain("AAAA");
+    })).toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param: "messages[0].content[1]" }));
   });
 
   // openai-to-cursor.js:179 — max_tokens hardcoded to 32000
-  // KNOWN BUG
-  it.fails("respects client max_tokens", () => {
-    const out = O2C({ max_tokens: 200, messages: [{ role: "user", content: "hi" }] });
-    expect(out.max_tokens).toBe(200);
+  it.each(["max_tokens", "max_completion_tokens", "max_output_tokens"])("rejects unenforceable %s", (param) => {
+    expect(() => O2C({ [param]: 200, messages: [{ role: "user", content: "hi" }] }))
+      .toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param }));
   });
 });
 

@@ -1,3 +1,4 @@
+import { MaskedSecretError, publicProviderNode, restoreUrlUserinfo } from "@/lib/secretMasking.js";
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { NextResponse } from "next/server";
 import { deleteProviderConnectionsByProvider, deleteProviderNode, getProviderConnections, getProviderNodeById, updateProviderConnection, updateProviderNode } from "@/models";
@@ -32,7 +33,7 @@ async function putHandler(request, { params }) {
       return NextResponse.json({ error: "Base URL is required" }, { status: 400 });
     }
 
-    let sanitizedBaseUrl = baseUrl.trim();
+    let sanitizedBaseUrl = restoreUrlUserinfo(baseUrl.trim(), node.baseUrl);
     
     // Sanitize Base URL for Anthropic Compatible
     if (node.type === "anthropic-compatible") {
@@ -76,8 +77,9 @@ async function putHandler(request, { params }) {
       })
     )));
 
-    return NextResponse.json({ node: updated });
+    return NextResponse.json({ node: publicProviderNode(updated) });
   } catch (error) {
+    if (error instanceof MaskedSecretError) return NextResponse.json({ error: error.message }, { status: 400 });
     const blocked = providerUrlPolicyError(error);
     if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
     console.log("Error updating provider node:", error);

@@ -35,7 +35,11 @@ JS
   exit 0
 fi
 mkdir -p "$T"/{bin,rel,groot/proxyroute,data,cache,lib}
-sed "s#/run/proxyroute-update.lock#$T/lock#" "$here/update.sh" > "$T/update.sh"
+use_updater() {
+  sed -e "s#/run/proxyroute-update.lock#$T/lock#" \
+      -e "s#/etc/default/proxyroute-update#$T/default#" "$1" > "$T/update.sh"
+}
+use_updater "$here/update.sh"
 
 printf '#!/bin/sh\necho 0\n' > "$T/bin/id"
 printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s"\n' "$T/systemctl.calls" > "$T/bin/systemctl"
@@ -62,9 +66,10 @@ cat > "$T/bin/curl" <<E
 out=""; url=""
 while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift ;; --proto|--max-time|--max-filesize|-H) shift ;; http*) url="\$1" ;; esac; shift; done
 case "\$url" in
-  *releases/latest) echo "{\"tag_name\":\"v\$(cat "$T/latest")\"}" ;;
-  *api/health) exit 0 ;;
-  *releases/download/*) f="$T/rel/\$(basename "\$url")"; [ -f "\$f" ] || exit 22; cp "\$f" "\$out" ;;
+  https://api.github.com/repos/ckrkmz/proxyroute/releases/latest) echo "{\"tag_name\":\"v\$(cat "$T/latest")\"}" ;;
+  http://127.0.0.1:20128/api/health) exit 0 ;;
+  https://github.com/ckrkmz/proxyroute/releases/download/v*) f="$T/rel/\$(basename "\$url")"; [ -f "\$f" ] || exit 22; cp "\$f" "\$out" ;;
+  *) exit 22 ;;
 esac
 E
 chmod +x "$T"/bin/*
@@ -109,6 +114,10 @@ cp "$T/rel/proxyroute-1.0.22.tgz.sha256" "$T/rel/proxyroute-1.0.26.tgz.sha256"
 cp "$T/rel/proxyroute-1.0.22.tgz.sha256.sig" "$T/rel/proxyroute-1.0.26.tgz.sha256.sig"
 mk 1.0.27 missing; sign 1.0.27 "$T/good"
 
+export PROXYROUTE_UPDATE_REPO=ckrkmz/proxyroute PROXYROUTE_PORT=20128
+expect "refuse bootstrap over an existing package" 1 "already exists" 1.0.21 1.0.22 --install-only
+expect "latest must be stable" 1 "latest stable" 1.0.21 1.0.22-rc.1 --from-request
+[[ ! -e "$T/systemctl.calls" ]]
 expect "signed release installs"        0 "Updated to v1.0.22" 1.0.21 1.0.22 --yes
 expect "unsigned release refused"       1 "is not signed"                   1.0.21 1.0.23 --yes
 expect "foreign key refused"            1 "signature is missing or invalid" 1.0.21 1.0.24 --yes
@@ -129,4 +138,19 @@ expect "status and request symlinks are replaced or removed" 0 "Already up to da
 [[ "$(cat "$T/other-file")" == untouched && "$(stat -c %a -- "$T/data/update-status.json")" == 644 ]]
 mv "$T/signers" "$T/signers.off"
 expect "missing signers file refused"   1 "No release signing key"          1.0.21 1.0.22 --yes
+
+# The host updater is NOT part of the npm upgrade. Exercise the unchanged
+# v1.0.0 / 1.1.0 helper against today's three-file release layout.
+legacy="$here/../../tests/fixtures/update-1.0.0.sh"
+[[ "$(sha256sum "$legacy" | cut -d' ' -f1)" == 783ef5249ce69e4ef3633c5909ca73a8ed88575d88e24713528c81c562fc9411 ]]
+use_updater "$legacy"
+mv "$T/signers.off" "$T/signers"
+mk 1.2.0; sign 1.2.0 "$T/good"
+mk 1.3.0; sign 1.3.0 "$T/good"
+printf '1.0.0\n' > "$T/data/update-request"
+expect "legacy dashboard skips releases" 0 "Updated to v1.2.0" 1.0.0 1.2.0 --from-request
+[[ ! -e "$T/data/update-request" ]]
+grep -qF '"version":"1.2.0"' "$T/groot/proxyroute/package.json"
+expect "same legacy helper updates again" 0 "Updated to v1.3.0" 1.2.0 1.3.0 --yes
+grep -qF '"version":"1.3.0"' "$T/groot/proxyroute/package.json"
 (( fails == 0 )) || { echo "$fails update.sh check(s) failed" >&2; exit 1; }

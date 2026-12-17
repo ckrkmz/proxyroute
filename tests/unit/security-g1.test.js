@@ -14,7 +14,7 @@ describe.skipIf(process.platform !== "linux")("credential and permission handlin
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), "fixture-")); });
   afterEach(() => { rmSync(root, { force: true, recursive: true }); });
 
-  it("scrubs settings credentials and omits the MITM key from a no-secrets backup", () => {
+  it("omits settings and the MITM key from a diagnostic backup", () => {
     const data = join(root, "data");
     const db = join(data, "db", "data.sqlite");
     const service = join(root, "fixture.service");
@@ -45,14 +45,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       "--data", data, "--unit", service, "--package", pkg, "--parent", root], { encoding: "utf8" }).trim();
     const copy = join(backup, "data.sqlite");
     const restored = JSON.parse(python(`
-import sqlite3, sys
+import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
-    print(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0])
+    print(json.dumps([r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]))
 `, copy));
-    expect(restored).toEqual({
-      authMode: "both", oidcIssuerUrl: settings.oidcIssuerUrl, oidcClientId: settings.oidcClientId,
-      outboundProxyEnabled: false, headroomEnabled: false,
-    });
+    expect(restored).toEqual(["diagnostics"]);
     expect(existsSync(join(backup, "mitm-sudo-key"))).toBe(false);
     const bytes = readFileSync(copy);
     for (const token of tokens) expect(bytes.includes(token)).toBe(false);

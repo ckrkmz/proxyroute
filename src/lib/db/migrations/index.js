@@ -26,8 +26,11 @@ import m013 from "./013-request-body-expiry-index.js";
 import m014 from "./014-key-access-program.js";
 import m015 from "./015-video-jobs.js";
 import m016 from "./016-revoked-sessions.js";
+import m017 from "./017-encrypted-providers.js";
 
-export const MIGRATIONS = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016].sort((a, b) => a.version - b.version);
+import m018 from "./018-encrypted-config.js";
+
+export const MIGRATIONS = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017, m018].sort((a, b) => a.version - b.version);
 
 export function latestVersion() {
   return MIGRATIONS.length ? MIGRATIONS[MIGRATIONS.length - 1].version : 0;

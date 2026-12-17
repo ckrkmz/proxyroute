@@ -12,6 +12,10 @@ import {
 } from "./lib/mimoLoginSession";
 
 export default async function proxy(request) {
+  if (globalThis.__proxyRouteHandoff &&
+      (request.method !== "GET" || request.nextUrl.pathname !== "/api/health")) {
+    return Response.json({ error: "Update in progress" }, { status: 503, headers: { "Retry-After": "2" } });
+  }
   // Xiaomi account session-login proxy (src/lib/mimoLoginSession.js).
   // Session state (region + accumulated cookie jar) travels in the httpOnly
   // pr_mimo_login cookie — route handlers and this proxy run in separate
@@ -35,7 +39,7 @@ export default async function proxy(request) {
     // Anomaly: a login-flow XHR arrived without the session — the classic
     // cause of silent SPA "Something went wrong" 404s. Narrow to login paths
     // so unrelated unknown routes don't spam this.
-    console.log(`${new Date().toISOString().slice(11,23)} [mimo-login] no-session ${pathname} (cookie header: ${cookies ? cookies.slice(0, 80) : "<none>"})`);
+    console.log("[mimo-login] missing session");
   }
   if (hasSessionCookie) {
     const sess = sessionFromRequest(request);

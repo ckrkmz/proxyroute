@@ -56,8 +56,10 @@ export function fetchLatestReleaseVersion() {
         res.on("data", (chunk) => { if (data.length < 1_000_000) data += chunk; });
         res.on("end", () => {
           try {
-            const version = String(JSON.parse(data).tag_name || "").replace(/^v/, "");
-            resolve(res.statusCode === 200 && VERSION_RE.test(version) ? version : null);
+            const release = JSON.parse(data);
+            const version = String(release.tag_name || "").replace(/^v/, "");
+            resolve(res.statusCode === 200 && !release.draft && !release.prerelease &&
+              /^\d+\.\d+\.\d+$/.test(version) ? version : null);
           } catch {
             resolve(null);
           }

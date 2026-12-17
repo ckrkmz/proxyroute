@@ -441,9 +441,10 @@ function AdminSidebar({ onClose }) {
                   Update now
                 </button>
               ) : (
-                <span className="text-[10px] text-pretty text-brand-300/80">
-                  Run <code className="font-mono">update</code> on the host.
-                </span>
+                <a className="text-[11px] text-brand-300 underline" target="_blank" rel="noopener noreferrer"
+                  href="https://github.com/ckrkmz/proxyroute/blob/main/docs/INSTALL.md#updating-an-existing-installation">
+                  Update instructions
+                </a>
               )}
             </div>
           ) : updateInfo?.hasUpdate ? (
@@ -797,12 +798,12 @@ async function runReleaseUpdate(target, setState) {
     fetch("/api/version/update/status", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
       .then(({ currentVersion, status }) => {
-        if (currentVersion === target) {
-          setState({ phase: "done", target, message: `Updated to v${target}. Reloading…` });
+        const recent = status?.at && Date.parse(status.at) >= startedAt - 5000;
+        if (currentVersion === target || (recent && status.state === "done" && status.version === currentVersion)) {
+          setState({ phase: "done", target: currentVersion, message: `Updated to v${currentVersion}. Reloading…` });
           setTimeout(() => globalThis.location.reload(), 1500);
           return;
         }
-        const recent = status?.at && Date.parse(status.at) >= startedAt - 5000;
         if (recent && (status.state === "failed" || status.state === "rolled_back" || status.state === "up_to_date")) {
           setState({ phase: "failed", target, message: status.message });
           return;

@@ -1,3 +1,4 @@
+import { assertOutputLimit } from "../translator/concerns/compatibility.js";
 import { logUrl } from "../utils/logUrl.js";
 import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
@@ -100,7 +101,7 @@ export class BaseExecutor {
     return { status: response.status, message: bodyText || `HTTP ${response.status}` };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, onRetryAttempt, accessProgram, proxyOptions = null, providerOverrides = null, directFetch = null, requestContext }) {
+  async execute({ model, body, stream, credentials, signal, log, onRetryAttempt, publicOutputLimit, publicFormat, accessProgram, proxyOptions = null, providerOverrides = null, directFetch = null, requestContext }) {
     const fallbackCount = this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
@@ -138,6 +139,10 @@ export class BaseExecutor {
         return { response: errorResponse(error.status, error.message) };
       }
       const transformedBody = this.transformRequest(model, body, stream, credentials, { accessProgram, requestContext });
+      if (publicOutputLimit) {
+        signal?.throwIfAborted();
+        assertOutputLimit(transformedBody, publicFormat, publicOutputLimit);
+      }
       const headers = this.buildHeaders(credentials, stream, url, model, transformedBody, requestContext);
       // User per-provider override wins over registry headers (blocked names filtered at the API)
       if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);

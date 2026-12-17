@@ -21,7 +21,7 @@ let dataDir;
 // vitest rewrites every import in transformed modules with its own CJS interop,
 // which synthesizes named exports and masks exactly the bug under test. Run the
 // loader in a plain child Node process — the same way production loads it.
-function loadFixtureInChildProcess({ bundled = false, cwd } = {}) {
+function loadFixtureInChildProcess({ bundled = false, production = false, cwd } = {}) {
   const sourceUrl = pathToFileURL(path.resolve(__dirname, "../../open-sse/services/lazyRuntime.js")).href;
   const script = [
     `import(${JSON.stringify(sourceUrl)}).then(async ({ loadRuntimeDep }) => {`,
@@ -30,7 +30,8 @@ function loadFixtureInChildProcess({ bundled = false, cwd } = {}) {
     `}).catch((error) => { console.error(String(error?.stack || error)); process.exit(1); });`,
   ].join("\n");
   return spawnSync(process.execPath, ["-e", script], {
-    env: { ...process.env, DATA_DIR: dataDir, PROXYROUTE_BUNDLED_RUNTIME: bundled ? "1" : "0" },
+    env: { ...process.env, NODE_ENV: production ? "production" : "test",
+      DATA_DIR: dataDir, PROXYROUTE_BUNDLED_RUNTIME: bundled ? "1" : "0" },
     cwd,
     encoding: "utf8",
     timeout: 60000,
@@ -78,18 +79,18 @@ describe("lazyRuntime runtime-dir fallback keeps named exports", () => {
     expect(defaultChromium).toEqual({ kind: "chromium" });
   });
 
-  it("uses the signed app tree and rejects a package present only in the runtime cache", () => {
-    const app = path.join(dataDir, "app");
+  it.each([{ bundled: true }, { production: true }])("rejects the writable runtime cache: %o", (policy) => {
+    const app = path.join(dataDir, policy.bundled ? "bundle" : "production");
     const modules = path.join(app, "node_modules");
     mkdirSync(modules, { recursive: true });
-    const missing = loadFixtureInChildProcess({ bundled: true, cwd: app });
+    const missing = loadFixtureInChildProcess({ ...policy, cwd: app });
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain(`Cannot find module '${PKG}'`);
 
     const bundled = path.join(modules, PKG);
     mkdirSync(bundled);
     writeFileSync(path.join(bundled, "index.js"), "exports.chromium = { kind: 'signed' };\n");
-    const found = loadFixtureInChildProcess({ bundled: true, cwd: app });
+    const found = loadFixtureInChildProcess({ ...policy, cwd: app });
     expect(found.status).toBe(0);
     expect(JSON.parse(found.stdout).chromium).toEqual({ kind: "signed" });
   });

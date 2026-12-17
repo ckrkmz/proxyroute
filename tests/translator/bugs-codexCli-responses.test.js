@@ -9,15 +9,19 @@ const O2R = (body) => translateRequest(FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES,
 
 describe("Codex CLI Responses → OpenAI", () => {
   // openai-responses.js:103 — function_call with empty name skipped, can leave tool_calls: []
-  // KNOWN BUG: empty tool_calls array is rejected by OpenAI/Codex
-  it.fails("assistant has no empty tool_calls array when all names are empty", () => {
+  it("assistant has no empty tool_calls array when all names are empty", () => {
     const out = R2O({
       input: [
         { type: "function_call", call_id: "c1", name: "", arguments: "{}" },
       ],
     });
     const asst = out.messages.find((m) => m.role === "assistant" && m.tool_calls);
-    expect(asst?.tool_calls?.length ?? 0, "empty tool_calls[] produced").toBeGreaterThan(0);
+    expect(asst).toBeUndefined();
+    const mixed = R2O({ input: [
+      { type: "function_call", call_id: "bad", name: " " },
+      { type: "function_call", call_id: "good", name: "read" },
+    ] });
+    expect(mixed.messages.find(m => m.tool_calls).tool_calls.map(c => c.id)).toEqual(["good"]);
   });
 
   it("function_call arguments end up as a string", () => {
@@ -29,17 +33,12 @@ describe("Codex CLI Responses → OpenAI", () => {
   });
 
   // openai-responses.js:75-77 — input_image uses file_id as raw url
-  // KNOWN BUG
-  it.fails("input_image with file_id is not used as a raw url", () => {
-    const out = R2O({
+  it("rejects unresolved file IDs", () => {
+    expect(() => R2O({
       input: [{ type: "message", role: "user", content: [
         { type: "input_image", file_id: "file-abc" },
       ] }],
-    });
-    const userMsg = out.messages.find((m) => m.role === "user");
-    const img = Array.isArray(userMsg?.content) ? userMsg.content.find((c) => c.type === "image_url") : null;
-    // A bare file_id is not a valid image URL
-    expect(img?.image_url?.url === "file-abc").toBe(false);
+    })).toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param: "input[0].content[0].file_id" }));
   });
 });
 

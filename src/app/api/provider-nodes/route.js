@@ -1,3 +1,4 @@
+import { publicProviderNode, isMaskedUrl } from "@/lib/secretMasking.js";
 import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
@@ -22,7 +23,7 @@ const CUSTOM_EMBEDDING_DEFAULTS = {
 export async function GET() {
   try {
     const nodes = await getProviderNodes();
-    return NextResponse.json({ nodes });
+    return NextResponse.json({ nodes: nodes.map(publicProviderNode) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.log("Error fetching provider nodes:", error);
     return NextResponse.json({ error: "Failed to fetch provider nodes" }, { status: 500 });
@@ -41,6 +42,10 @@ export async function POST(request) {
 
     if (!prefix?.trim()) {
       return NextResponse.json({ error: "Prefix is required" }, { status: 400 });
+    }
+
+    if (isMaskedUrl(baseUrl)) {
+      return NextResponse.json({ error: "Enter a provider URL" }, { status: 400 });
     }
 
     // Determine type
@@ -64,7 +69,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
-      return NextResponse.json({ node }, { status: 201 });
+      return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
     if (nodeType === "custom-embedding") {
@@ -82,7 +87,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
-      return NextResponse.json({ node }, { status: 201 });
+      return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
     if (nodeType === "anthropic-compatible") {
@@ -101,7 +106,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
-      return NextResponse.json({ node }, { status: 201 });
+      return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
     return NextResponse.json({ error: "Invalid provider node type" }, { status: 400 });

@@ -30,6 +30,8 @@ const connection = {
     clientId: "example-client",
     clientSecret: "saved-client-secret",
     sessionToken: "saved-session-token",
+    authorization: fixtureSecret,
+    headers: { "X-Provider": fixtureSecret },
     storageState: JSON.stringify({ cookies: [{ name: "session", value: fixtureSecret }] }),
     cookieHeader: fixtureSecret,
     connectionProxyUrl: credentialed(proxyUrl),
@@ -61,6 +63,7 @@ describe("provider connection response secrets", () => {
       authType: "oauth",
       providerSpecificData: {
         clientId: "example-client",
+        headers: { "X-Provider": "***" },
         connectionProxyUrl: mask(proxyUrl),
         authMethod: "idc",
         region: "us-east-1",

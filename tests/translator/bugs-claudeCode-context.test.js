@@ -1,6 +1,6 @@
 // Real Claude Code CLI requests (Claude format) → non-Claude provider via OpenAI bridge.
 // Focuses on context components a real CLI sends: system arrays w/ cache_control, thinking
-// signatures, tool_result with images, audio. KNOWN BUG = it.fails (source file:line in comments).
+// signatures, tool_result with images, audio.
 import { describe, it, expect } from "vitest";
 import "./registerAll.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
@@ -40,9 +40,8 @@ describe("Claude Code CLI context → OpenAI", () => {
   });
 
   // claude-to-openai.js:128 — redacted_thinking also dropped
-  // KNOWN BUG
-  it.fails("redacted_thinking block is not silently dropped", () => {
-    const out = T(FORMATS.CLAUDE, FORMATS.OPENAI, {
+  it("rejects opaque Claude blocks outside Claude", () => {
+    expect(() => T(FORMATS.CLAUDE, FORMATS.OPENAI, {
       messages: [
         { role: "assistant", content: [
           { type: "redacted_thinking", data: "ENCRYPTED_BLOB" },
@@ -50,12 +49,10 @@ describe("Claude Code CLI context → OpenAI", () => {
         ] },
         { role: "user", content: "go" },
       ],
-    });
-    expect(JSON.stringify(out)).toContain("ENCRYPTED_BLOB");
+    })).toThrow(expect.objectContaining({ status: 400, code: "unsupported_feature", param: "messages[0].content[0]" }));
   });
 
   // claude-to-openai.js:155-173 — tool_result image block stringified into raw JSON
-  // KNOWN BUG
   // Fixed in f4f06f29 ("keep tool-result images"): now a regression test.
   it("tool_result image block is preserved", () => {
     const out = T(FORMATS.CLAUDE, FORMATS.OPENAI, {

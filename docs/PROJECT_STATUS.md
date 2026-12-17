@@ -1,6 +1,6 @@
 # Project status
 
-The package identifies this project as `1.0.1` in `package.json`. It includes SQLite persistence, dashboard authentication and roles, gateway key controls, usage reporting and operations tooling. The implementation and release history are the authoritative sources for behavior; see [architecture](ARCHITECTURE.md), [configuration](CONFIGURATION.md), and [operations](OPERATIONS.md).
+Read the checkout version directly from [package.json](../package.json) with `npm pkg get version`. The [latest published release](https://github.com/ckrkmz/proxyroute/releases/latest) and the running installation can differ. See [architecture](ARCHITECTURE.md), [configuration](CONFIGURATION.md), [operations](OPERATIONS.md) and the [security roadmap](architecture/security-roadmap.md).
 
 This document does not assert that any particular deployment has been upgraded, backed up, or tested. Check the running installation and perform a restore drill appropriate to the deployment. Historical test counts and host inventories are not current release guarantees.
 

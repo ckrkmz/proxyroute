@@ -1,0 +1,118 @@
+"""Rootless first-install rehearsal. Only test files under a disposable root."""
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipimport
+
+OPS = Path(__file__).resolve().parent
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        bundle = self.root / "installer.pyz"
+        subprocess.run([sys.executable, "-I", OPS / "build-installer.py", bundle], check=True,
+                       stdout=subprocess.DEVNULL)
+        loader = zipimport.zipimporter(str(bundle))
+        spec = importlib.util.spec_from_loader("__main__", loader)
+        app = self.app = importlib.util.module_from_spec(spec)
+        app.__name__ = "fixture"
+        exec(loader.get_code("__main__"), app.__dict__)
+        for name, val in vars(app).items():
+            if isinstance(val, Path):
+                setattr(app, name, self.root / val.relative_to("/"))
+        app.FILES = {name: self.root / path.relative_to("/") for name, path in app.FILES.items()}
+        app.APP.parent.mkdir()
+        app.CACHE.parent.mkdir(parents=True)
+        app.SYSTEM_PATH = os.environ["PATH"]
+        self.commands = []
+        self.output = io.StringIO()
+
+        def command(args, **kwargs):
+            self.commands.append([str(arg) for arg in args])
+            if args[0] == "systemctl" and args[1] == "show":
+                return subprocess.CompletedProcess(args, 0, stdout="not-found\n")
+            if args[0] == app.APP / "bin/node":
+                self.assertEqual((kwargs["user"], kwargs["group"], kwargs["extra_groups"]),
+                                 ("proxyroute", "proxyroute", []))
+            if args[0] == "bash":
+                self.assertEqual(args[-1], "--install-only")
+                self.assertEqual(kwargs["env"]["npm_config_prefix"], str(app.APP))
+                self.assertEqual(args[1].read_bytes(), (OPS / "update.sh").read_bytes())
+                (app.PACKAGE / "app").mkdir(parents=True)
+                (app.PACKAGE / "app/custom-server.js").touch()
+                (app.PACKAGE / "package.json").write_text('{"version":"1.1.0"}')
+            return subprocess.CompletedProcess(args, 0)
+
+        def missing(_):
+            raise KeyError
+
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(app, "fetch_node"))
+        stack.enter_context(patch.object(app, "wait_ready"))
+        stack.enter_context(patch.object(shutil, "chown"))
+        stack.enter_context(patch.object(app.pwd, "getpwnam", missing))
+        stack.enter_context(patch.object(app.grp, "getgrnam", missing))
+        stack.enter_context(patch.object(app.socket, "socket"))
+        stack.enter_context(patch.object(subprocess, "run", command))
+        stack.enter_context(contextlib.redirect_stdout(self.output))
+
+    def test_fresh_install_and_rerun(self):
+        a = self.app
+        a.install()
+        self.assertIn(["systemctl", "enable", "--now", a.WATCH.name], self.commands)
+        self.assertEqual(a.ENV.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(a.DATA.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(a.TRUST.read_bytes(), (OPS / "release-signers").read_bytes())
+        config = dict(line.split("=", 1) for line in a.ENV.read_text().splitlines())
+        self.assertEqual(config["HOSTNAME"], "127.0.0.1")
+        values = {config[k] for k in ("JWT_SECRET", "API_KEY_SECRET", "MACHINE_ID_SALT")}
+        self.assertEqual(len(values), 3)
+        self.assertTrue(all(len(v) == 64 and v not in self.output.getvalue() for v in values))
+        before = a.ENV.read_bytes()
+        self.commands.clear()
+        a.install()
+        self.assertFalse(self.commands)
+        self.assertEqual(before, a.ENV.read_bytes())
+
+    def test_unrelated_update_command(self):
+        a = self.app
+        a.UPDATE.parent.mkdir(parents=True)
+        a.UPDATE.write_text("owned by another application")
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            a.install()
+        self.assertFalse(self.commands)
+        self.assertEqual(a.UPDATE.read_text(), "owned by another application")
+
+    def test_failed_service(self):
+        a = self.app
+        a.wait_ready.side_effect = RuntimeError("start failed")
+        with self.assertRaisesRegex(RuntimeError, "start failed"):
+            a.install()
+        self.assertIn(["systemctl", "disable", "--now", a.WATCH.name, a.UNIT.name], self.commands)
+        for path in [a.APP, a.CACHE, a.DATA, a.ENV, a.DEFAULTS, *a.FILES.values()]:
+            self.assertFalse(path.exists(), path)
+
+    def test_failed_download(self):
+        a = self.app
+        a.fetch_node.side_effect = RuntimeError("bad checksum")
+        with self.assertRaisesRegex(RuntimeError, "bad checksum"):
+            a.install()
+        self.assertFalse(a.APP.exists())
+        self.assertFalse(a.ENV.exists())
+        self.assertFalse(a.DATA.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

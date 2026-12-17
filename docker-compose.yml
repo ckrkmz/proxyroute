@@ -1,10 +1,10 @@
 services:
   proxyroute:
-    image: ckrkmz/proxyroute:latest
+    image: ghcr.io/ckrkmz/proxyroute:1.1.0@sha256:df994aa392c50dd5e59cfcede0f78188813916dfb921542ae5b4809d052d0163
     container_name: proxyroute
     restart: always
     ports:
-      - "20128:20128"
+      - "127.0.0.1:20128:20128"
     volumes:
       - proxyroute-data:/app/data
     env_file:
@@ -19,7 +19,7 @@ services:
       - headroom
 
   headroom:
-    image: ghcr.io/chopratejas/headroom:latest
+    image: ghcr.io/chopratejas/headroom:0.6.7@sha256:87c39c929f31f9e24612ec3dedc7bbb280662ea297789451c51d8cb99b4304d6
     container_name: headroom
     restart: always
     ports:

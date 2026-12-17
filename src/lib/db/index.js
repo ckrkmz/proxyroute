@@ -1,8 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { writeKeyConnections } from "./repos/keyConnectionsRepo.js";
 import { publicKeyOwnership } from "../../shared/utils/keyOwnership.js";
 import { endCaptureWindow } from "./logRetention.js";
-import { nextSessionEpoch } from "../auth/dashboardRoles.js";
+import { restoredSettings } from "./repos/settingsRepo.js";
 import { decryptKey, encryptKey } from "./helpers/keyEncryption.js";
+import { decodeConfig, encodeConfig, encodeConnection, decodeConnection } from "./helpers/providerEncryption.js";
+import { encryptConfiguration, validBackupPassword } from "./helpers/configurationBackup.js";
 import { keyVerifier } from "./helpers/keyVerifier.js";
 // Public API barrel — all DB functions
 import { requestLimits, REQUEST_WINDOWS } from "@/shared/utils/requestWindows.js";
@@ -10,7 +13,6 @@ import { validateKeyPolicy } from "@/shared/utils/keyPolicy.js";
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
-import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 
 // Settings
 export {
@@ -86,15 +88,16 @@ export { getOwnedVideoJob, recordVideoJob } from "./repos/videoJobsRepo.js";
 export { getUsageReports } from "./repos/usageAnalyticsRepo.js";
 
 // Export/import full DB
-export async function exportDb() {
+export async function exportDb(backupPassword) {
+  if (!validBackupPassword(backupPassword)) throw new Error("A separate backup password is required");
   const db = await getAdapter();
   const { exportSettings } = await import("./repos/settingsRepo.js");
 
   const out = {
     settings: await exportSettings(),
-    providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...decodeConnection(db, r), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...decodeConfig(db, "providerNodes", r), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...decodeConfig(db, "proxyPools", r), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     apiKeys: db.all(`SELECT * FROM apiKeys`).map(row => ({
       id: row.id,
       ...publicKeyOwnership(row),
@@ -128,11 +131,64 @@ export async function exportDb() {
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'mitmAlias'`)) out.mitmAlias[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'pricing'`)) out.pricing[r.key] = parseJson(r.value);
 
-  return out;
+  if (out.apiKeys.some(row => !row.key)) throw new Error("Unable to export all gateway keys");
+  return encryptConfiguration(backupPassword, out);
+}
+
+// A portable configuration cannot prove that an absent key was never revoked.
+// Only restore matching identities. Stage policies and usage before any deletes.
+function stageGatewayKeys(db, incoming) {
+  const columns = REQUEST_WINDOWS.flatMap(w => [w.bucket, w.used, w.limit]).join(", ");
+  const rows = db.all(`SELECT id, key_verifier, isActive, expiresAt, accessRestricted, accessAllow,
+    accessProgram, allowedConnections, connectionProviders, blockedProviders, ${columns} FROM apiKeys`);
+  const current = new Map(rows.map(row => [row.id, row]));
+  const mismatch = () => new Error("Changed gateway keys require a full SQLite backup/restore");
+  const keys = incoming.map(k => {
+    const local = current.get(k.id);
+    const verifier = keyVerifier(k.key);
+    if (!local || local.key_verifier !== verifier) throw mismatch();
+    const access = keyAccessFromColumns(local.accessRestricted, local.accessAllow);
+    if (k.access !== undefined) {
+      const checked = validateKeyAccessInput(k.access);
+      if (!checked.ok) throw new Error(`apiKeys ${k.id}: ${checked.error}`);
+      if (!isDeepStrictEqual(access, checked.value)) throw mismatch();
+    }
+    const policy = validateKeyPolicy(k);
+    if (policy.error) throw new Error(policy.error);
+    const cols = keyAccessToColumns(access);
+    if ((k.accessProgram !== undefined && k.accessProgram !== local.accessProgram) ||
+        !isDeepStrictEqual(k.allowedConnections ?? [], JSON.parse(local.allowedConnections ?? "[]")) ||
+        !isDeepStrictEqual(k.connectionProviders ?? {}, JSON.parse(local.connectionProviders ?? "{}")) ||
+        !isDeepStrictEqual(k.blockedProviders ?? [], JSON.parse(local.blockedProviders ?? "[]"))) throw mismatch();
+    policy.value.accessProgram = local.accessProgram;
+    current.delete(k.id);
+    const active = local.isActive === 1 && k.isActive !== false ? 1 : 0;
+    if (local.expiresAt && (!policy.value.expiresAt || local.expiresAt < policy.value.expiresAt)) {
+      policy.value.expiresAt = local.expiresAt;
+    }
+    const counters = REQUEST_WINDOWS.map(w => {
+      if (local[w.limit] != null) {
+        policy.value[w.limit] = Math.min(local[w.limit], policy.value[w.limit] ?? local[w.limit]);
+      }
+      const saved = { w, bucket: local[w.bucket], used: local[w.used] };
+      if (k.requestCounters === undefined) return saved;
+      const counter = k.requestCounters?.[w.name];
+      if (!counter || !Number.isSafeInteger(counter.bucket) || counter.bucket < -1 ||
+          counter.bucket > w.at(253402300799999) || !Number.isSafeInteger(counter.used) || counter.used < 0 ||
+          (counter.bucket === -1 && counter.used !== 0)) throw new Error("Invalid request counter: " + w.name);
+      if (counter.bucket < saved.bucket) return saved;
+      return { w, bucket: counter.bucket, used: counter.bucket === saved.bucket
+        ? Math.max(counter.used, saved.used) : counter.used };
+    });
+    return { k, cols, policy, active, verifier, counters };
+  });
+  if (current.size) throw mismatch();
+  return keys;
 }
 
 export async function importDb(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      payload.configurationOnly || payload.format === "proxyroute-configuration-summary-v1") {
     throw new Error("Invalid database payload");
   }
   const db = await getAdapter();
@@ -148,7 +204,8 @@ export async function importDb(payload) {
     if (db.get("SELECT 1 FROM retiredKeyFingerprints LIMIT 1")) {
       throw new Error("Rotated keys require a full SQLite backup/restore");
     }
-    const epoch = nextSessionEpoch(parseJson(db.get("SELECT data FROM settings WHERE id = 1")?.data, {}));
+    const keys = stageGatewayKeys(db, payload.apiKeys ?? []);
+    const settings = restoredSettings(db, payload.settings);
     endCaptureWindow(db);
     // Replace configuration, preserving local history.
     db.run(`DELETE FROM settings`);
@@ -160,56 +217,40 @@ export async function importDb(payload) {
     db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`);
 
     // Settings
-    db.run(`INSERT INTO settings(id, data) VALUES(1, ?)`, [stringifyJson({ ...payload.settings, debugBodyLoggingUntil: null, sessionEpoch: epoch })]);
+    db.run(`INSERT INTO settings(id, data) VALUES(1, ?)`, [encodeConfig(db, "settings", 1, settings)]);
 
     for (const c of payload.providerConnections || []) {
       const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
       db.run(
         `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1,
+          encodeConnection(db, { id, provider, authType: authType || "oauth" }, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
     for (const n of payload.providerNodes || []) {
       const { id, type, name, createdAt, updatedAt, ...rest } = n;
       db.run(
         `INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [id, type || null, name || null, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, type || null, name || null, encodeConfig(db, "providerNodes", id, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
     for (const p of payload.proxyPools || []) {
       const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
       db.run(
         `INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, isActive === false ? 0 : 1, testStatus || "unknown", encodeConfig(db, "proxyPools", id, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
-    for (const k of payload.apiKeys || []) {
-      // Per-key access: a backup without `access` (older version) restores
-      // unrestricted, exactly as before; a malformed `access` is refused.
-      let access = KEY_ACCESS_UNRESTRICTED;
-      if (k.access !== undefined) {
-        const checked = validateKeyAccessInput(k.access);
-        if (!checked.ok) throw new Error(`apiKeys ${k.id}: ${checked.error}`);
-        access = checked.value;
-      }
-      const policy = validateKeyPolicy(k);
-      if (policy.error) throw new Error(policy.error);
-      const cols = keyAccessToColumns(access);
+    for (const { k, cols, policy, active, verifier, counters } of keys) {
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key_ciphertext, key_verifier, name, machineId, isActive, createdAt, accessRestricted, accessAllow, accessProgram, rpmLimit, hourlyRequestLimit, dailyRequestLimit, monthlyRequestLimit, expiresAt, description, owner, project) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, encryptKey(db, k.id, 1, k.key), keyVerifier(k.key), k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, policy.value.accessProgram ?? null, policy.value.rpmLimit ?? null, policy.value.hourlyRequestLimit ?? null, policy.value.dailyRequestLimit ?? null, policy.value.monthlyRequestLimit ?? null, policy.value.expiresAt ?? null, policy.value.description ?? null, policy.value.owner ?? null, policy.value.project ?? null]
+        `INSERT INTO apiKeys(id, key_ciphertext, key_verifier, name, machineId, isActive, createdAt, accessRestricted, accessAllow, accessProgram, rpmLimit, hourlyRequestLimit, dailyRequestLimit, monthlyRequestLimit, expiresAt, description, owner, project) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [k.id, encryptKey(db, k.id, 1, k.key), verifier, k.name || null, k.machineId || null, active, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, policy.value.accessProgram ?? null, policy.value.rpmLimit ?? null, policy.value.hourlyRequestLimit ?? null, policy.value.dailyRequestLimit ?? null, policy.value.monthlyRequestLimit ?? null, policy.value.expiresAt ?? null, policy.value.description ?? null, policy.value.owner ?? null, policy.value.project ?? null]
       );
       if (k.allowedConnections !== undefined || k.blockedProviders !== undefined) {
         writeKeyConnections(db, k.id, k.allowedConnections ?? [], k.connectionProviders, k.blockedProviders ?? []);
       }
-      if (k.requestCounters !== undefined) {
-        for (const w of REQUEST_WINDOWS) {
-          const counter = k.requestCounters?.[w.name];
-          if (!counter || !Number.isSafeInteger(counter.bucket) || counter.bucket < -1 ||
-              counter.bucket > w.at(253402300799999) || !Number.isSafeInteger(counter.used) || counter.used < 0 ||
-              (counter.bucket === -1 && counter.used !== 0)) throw new Error("Invalid request counter: " + w.name);
-          db.run(`UPDATE apiKeys SET ${w.bucket}=?, ${w.used}=? WHERE id=?`, [counter.bucket, counter.used, k.id]);
-        }
+      for (const { w, bucket, used } of counters) {
+        db.run(`UPDATE apiKeys SET ${w.bucket}=?, ${w.used}=? WHERE id=?`, [bucket, used, k.id]);
       }
     }
     for (const c of payload.combos || []) {
@@ -233,7 +274,7 @@ export async function importDb(payload) {
     }
   });
 
-  return await exportDb();
+  return { success: true };
 }
 
 // Eager init helper (optional)

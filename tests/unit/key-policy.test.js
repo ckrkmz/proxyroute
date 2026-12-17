@@ -1,3 +1,4 @@
+import { configurationFixture } from "../helpers/configurationFixture.js";
 import { beforeAll, afterAll, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -75,7 +76,7 @@ it("shares the API-created request limit across model discovery and inference", 
   expect(db.get("SELECT COUNT(*) AS n FROM usageHistory").n).toBe(0);
   expect((await guard(request(key, "GET", "/v1/models"))).status).toBe(401);
   expect(await repo.validateApiKey(key)).toBe(false);
-  const dump = await repo.exportDb();
+  const dump = await configurationFixture(repo);
   await repo.importDb(dump);
   expect(await repo.validateApiKey(key)).toBe(false);
   expect((await repo.getApiKeyById(id)).rpmLimit).toBe(3);
@@ -138,7 +139,7 @@ it("preserves counters on policy edits and backup round-trip; rejects malformed 
     expect((await update(body(patch),{params:{id}})).status).toBe(200);
   }
   expect(admitKey(db,key,now).status).toBe(200);
-  const dump = await repo.exportDb();
+  const dump = await configurationFixture(repo);
   await repo.importDb(dump);
   expect(admitKey(db,key,now).windows).toEqual(["month"]);
   const bad = structuredClone(dump);
@@ -149,6 +150,39 @@ it("preserves counters on policy edits and backup round-trip; rejects malformed 
   expect(admitKey(db,key,now).status).toBe(200);
   expect(db.get("SELECT monthlyRequests FROM apiKeys WHERE id=?", [id]).monthlyRequests).toBe(2);
 });
+it("does not roll back usage, stricter limits, expiry or a disabled key on restore", async () => {
+  const { key, id } = await repo.createApiKey("restore", "fixture", { rpmLimit: 5, dailyRequestLimit: 10 });
+  const paused = await repo.createApiKey("paused", "fixture");
+  expect(admitKey(db, key, now).status).toBe(200);
+  const backup = await configurationFixture(repo);
+  const next = now + 60_000;
+  const expiresAt = new Date(next + 60_000).toISOString();
+  await repo.updateApiKey(id, { rpmLimit: 1, dailyRequestLimit: 2, expiresAt });
+  await repo.updateApiKey(paused.id, { isActive: false });
+  expect(admitKey(db, key, next).status).toBe(200);
+  for (const legacy of [false, true]) {
+    if (legacy) delete backup.apiKeys.find(k => k.id === id).requestCounters;
+    await repo.importDb(backup);
+    expect(admitKey(db, key, next)).toMatchObject({ status: 429, windows: ["minute", "day"] });
+    expect(admitKey(db, key, Date.parse(expiresAt)).status).toBe(401);
+    expect(admitKey(db, paused.key, next).status).toBe(401);
+  }
+});
+
+it("refuses changed or removed gateway identities without changing the installation", async () => {
+  const { key, id } = await repo.createApiKey("identity", "fixture");
+  const backup = await configurationFixture(repo);
+  const changed = structuredClone(backup);
+  changed.apiKeys.find(k => k.id === id).key += "changed";
+  const epoch = (await repo.getSettings()).sessionEpoch;
+  await expect(repo.importDb(changed)).rejects.toThrow("Changed gateway keys");
+  expect(await repo.validateApiKey(key)).toBe(true);
+  await repo.deleteApiKey(id);
+  await expect(repo.importDb(backup)).rejects.toThrow("Changed gateway keys");
+  expect(await repo.validateApiKey(key)).toBe(false);
+  expect((await repo.getSettings()).sessionEpoch).toBe(epoch);
+});
+
 it("rejects invalid request limits at the management API", async () => {
   for (const patch of [{hourlyRequestLimit:0}, {dailyRequestLimit:1.1}, {monthlyRequestLimit:"8"}]) {
     expect((await create(body({name:"invalid", ...patch}))).status).toBe(400);
@@ -166,7 +200,7 @@ it("validates ownership on POST and PUT; summary and backup apply distinct proje
       expect((await update(body({ [field]: invalid }), { params: { id } })).status).toBe(400);
     }
   }
-  const backup = await repo.exportDb();
+  const backup = await configurationFixture(repo);
   expect(backup.apiKeys.find(k => k.id === id)).toMatchObject(metadata);
   await repo.importDb(backup);
   expect(await repo.getApiKeyById(id)).toMatchObject({ ...metadata, key });
@@ -175,7 +209,7 @@ it("validates ownership on POST and PUT; summary and backup apply distinct proje
   expect((await repo.getApiKeys()).find(k => k.id === id)).toMatchObject({ project: "Blue", owner: "ops@example.org", description: "uses sk-sensitive" });
   const summary = (await repo.getApiKeySummaries()).find(k => k.id === id);
   expect(summary).toEqual({ id, name: "details", owner: null, project: "Blue", isActive: true, expiresAt: null, createdAt: expect.any(String) });
-  expect((await repo.exportDb()).apiKeys.find(k => k.id === id)).toMatchObject({ owner: null, project: "Blue", description: null });
+  expect((await configurationFixture(repo)).apiKeys.find(k => k.id === id)).toMatchObject({ owner: null, project: "Blue", description: null });
   await update(body({ project: null }), { params: { id } });
   expect(await repo.getApiKeyById(id)).toMatchObject({ project: null, owner: "ops@example.org" });
 });

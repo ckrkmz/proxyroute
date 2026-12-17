@@ -1,3 +1,4 @@
+import { configurationFixture } from "../helpers/configurationFixture.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -235,7 +236,7 @@ describe("connection policy", () => {
     expect(await pick()).toMatchObject({ allRateLimited: true, retryAfter: until });
     await repo.deleteProviderConnection(allowed.id);
     expect(await pick()).toMatchObject({ allRateLimited: true });
-    const exported = await repo.exportDb();
+    const exported = await configurationFixture(repo);
     await repo.importDb(exported);
     expect((await repo.getApiKeyById(key.id)).allowedConnections).toEqual([allowed.id]);
     expect(await pick()).toMatchObject({ allRateLimited: true });

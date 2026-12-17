@@ -1,6 +1,8 @@
+import { beginUpgradeHandoff } from "./upgradeHandoff.js";
 import { detailMetadata } from "../observability/logPrivacy.js";
 import { redactDailyKeys, usageIdentity } from "./helpers/usageFingerprint.js";
 import { encryptKey, initializeEncryption } from "./helpers/keyEncryption.js";
+import { encodeConfig, encodeConnection, initializeProviderEncryption, prepareVaultKeys, readProviderKey } from "./helpers/providerEncryption.js";
 import { finishKeyCleanup } from "./migrations/006-encrypted-gateway-keys.js";
 import { keyVerifier, syncVerifierSecret } from "./helpers/keyVerifier.js";
 import fs from "node:fs";
@@ -10,7 +12,7 @@ import { LEGACY_FILES, DB_DIR } from "./paths.js";
 import { TABLES, buildCreateTableSql, SCHEMA_VERSION } from "./schema.js";
 import { MIGRATIONS, latestVersion } from "./migrations/index.js";
 import { getMetaSync, setMetaSync } from "./helpers/metaStore.js";
-import { makeBackupDir, backupFile, backupDbLite, pruneOldBackups } from "./backup.js";
+import { makeBackupDir, backupFile, backupDbLite, pruneOldBackups, protectSnapshot } from "./backup.js";
 import { scrubKeyBackups } from "./scrubKeyBackups.js";
 import { getAppVersion } from "./version.js";
 import { stringifyJson } from "./helpers/jsonCol.js";
@@ -131,14 +133,15 @@ function importLegacyMain(adapter, data) {
   if (data.settings) {
     const settings = { ...data.settings };
     delete settings.debugBodyLoggingUntil;
-    adapter.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(settings)]);
+    adapter.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [encodeConfig(adapter, "settings", 1, settings)]);
   }
 
   importWithAssertion(adapter, "providerConnections", data.providerConnections || [], (c) => {
     const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
     adapter.run(
       `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+      [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1,
+        encodeConnection(adapter, { id, provider, authType: authType || "oauth" }, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
     );
   }, (c) => ({ id: c.id ?? null, provider: c.provider ?? null, name: c.name ?? null }));
 
@@ -146,7 +149,7 @@ function importLegacyMain(adapter, data) {
     const { id, type, name, createdAt, updatedAt, ...rest } = n;
     adapter.run(
       `INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-      [id, type || null, name || null, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+      [id, type || null, name || null, encodeConfig(adapter, "providerNodes", id, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
     );
   }, (n) => ({ id: n.id ?? null, type: n.type ?? null, name: n.name ?? null }));
 
@@ -154,7 +157,7 @@ function importLegacyMain(adapter, data) {
     const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
     adapter.run(
       `INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-      [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+      [id, isActive === false ? 0 : 1, testStatus || "unknown", encodeConfig(adapter, "proxyPools", id, rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
     );
   }, (p) => ({ id: p.id ?? null }));
 
@@ -252,34 +255,42 @@ export async function runMigrationOnce(adapter) {
   const storedSchemaVer = supportedVersion(adapter, "backupSchemaVersion", SCHEMA_VERSION);
   const schemaChanging = !fresh && storedSchemaVer < SCHEMA_VERSION;
   const current = supportedVersion(adapter, "schemaVersion", latestVersion());
-  const required = MIGRATIONS.some(m => m.requiresBackup && m.version > current)
-    && adapter.all("PRAGMA table_info(apiKeys)").some(c => c.name === "key");
+  await prepareVaultKeys(adapter);
+  const privateRows = ["providerConnections", "providerNodes", "proxyPools", "settings"].some(table =>
+    adapter.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table]) &&
+    adapter.get("SELECT 1 FROM " + table + " LIMIT 1"));
+  const providerMigration = current < 18 && privateRows;
+  const required = providerMigration || (MIGRATIONS.some(m => m.requiresBackup && m.version > current)
+    && adapter.all("PRAGMA table_info(apiKeys)").some(c => c.name === "key"));
   if (schemaChanging || required) {
     let backupDir;
     try {
       backupDir = makeBackupDir(`schema-${storedSchemaVer}-to-${SCHEMA_VERSION}`);
-      backupDbLite(adapter, backupDir);
-      pruneOldBackups();
+      const file = backupDbLite(adapter, backupDir);
+      if (privateRows) protectSnapshot(file, readProviderKey(adapter, current < 17));
       console.log(`[DB][migrate] pre-schema backup ${storedSchemaVer} → ${SCHEMA_VERSION}: ${backupDir}`);
     } catch (e) {
       if (backupDir) {
         try { fs.rmSync(backupDir, { recursive: true, force: true }); }
         catch (cleanupError) { console.warn("[DB][migrate] partial backup cleanup failed:", cleanupError.message); }
       }
-      if (required) throw new FatalStartupError("Required pre-schema backup failed; gateway key migration stopped", { cause: e });
+      if (required) throw new FatalStartupError("Required pre-schema backup failed; key migration stopped", { cause: e });
       console.warn(`[DB][migrate] pre-schema backup failed (continuing): ${e.message}`);
     }
-  } else pruneOldBackups();
+  }
 
   // 1. Always run versioned migrations chain (skip-version safe)
+  const handoff = beginUpgradeHandoff(adapter, current);
   runVersionedMigrations(adapter, current);
-  finishKeyCleanup(adapter);
+  if (!handoff) finishKeyCleanup(adapter);
 
   // 2. Additive sync (auto add missing columns/indexes declared in TABLES)
   syncSchemaFromTables(adapter);
 
   adapter.transaction(() => initializeEncryption(adapter));
+  initializeProviderEncryption(adapter);
   syncVerifierSecret(adapter);
+  pruneOldBackups();
 
   // Stamp the schema version we just reached so future boots skip re-backup.
   if (storedSchemaVer !== SCHEMA_VERSION) setMetaSync(adapter, "backupSchemaVersion", SCHEMA_VERSION);

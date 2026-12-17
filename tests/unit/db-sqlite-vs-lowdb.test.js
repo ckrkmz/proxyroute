@@ -1,3 +1,4 @@
+import { configurationFixture } from "../helpers/configurationFixture.js";
 // Compare new SQLite-backed DB layer vs legacy lowdb behavior.
 // Verifies: same public API signatures + equivalent results for core operations.
 import fs from "node:fs";
@@ -342,14 +343,14 @@ describe("DB SQLite layer — public API parity", () => {
   });
 
   it("exportDb / importDb roundtrip", async () => {
-    const exported = await sqliteDb.exportDb();
+    const exported = await configurationFixture(sqliteDb);
     expect(exported.settings).toBeDefined();
     expect(Array.isArray(exported.providerConnections)).toBe(true);
     expect(typeof exported.modelAliases).toBe("object");
 
     // Add marker, export, import a different payload, verify reset
     await sqliteDb.setModelAlias("marker", "before");
-    const snap = await sqliteDb.exportDb();
+    const snap = await configurationFixture(sqliteDb);
 
     await sqliteDb.setModelAlias("marker", "after");
     expect((await sqliteDb.getModelAliases()).marker).toBe("after");

@@ -1,5 +1,5 @@
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
-import { jsonBodyLimit } from "@/sse/config/jsonBodyLimits.js";
+import { chatBodyLimit, publicOutputPolicy } from "@/sse/config/publicRequests.js";
 import { providerUrlPolicyError } from "@/lib/network/providerUrlPolicy.js";
 import { BUDGET_ENDPOINT } from "@/shared/utils/keyBudget.js";
 import { budgetRequest, budgetJson, budgetStreamRenderer } from "../services/budgetFormats.js";
@@ -49,8 +49,10 @@ async function dispatchBudget(request, endpoint) {
   const policy = record.budget;
   if (!policy) return null;
   let body;
-  try { body = await readBoundedJson(request, jsonBodyLimit("chat")); }
+  try { body = await readBoundedJson(request, chatBodyLimit(request)); }
   catch (error) { return oversizedBodyResponse(error) || fail(400, "Invalid JSON"); }
+  const output = publicOutputPolicy(request, body, true);
+  if (output.error) return fail(400, output.error);
   if (body) delete body.access_programs;
   const outbound = budgetRequest(endpoint, body);
   if (!outbound) {

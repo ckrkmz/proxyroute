@@ -33,21 +33,24 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
 
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
       commit: ${{ steps.release.outputs.commit }}
+      checks: ${{ steps.gate.outputs.checks }}
       publish_dockerhub: ${{ steps.release.outputs.publish_dockerhub }}
       promote_latest: ${{ steps.release.outputs.promote_latest }}
       ghcr_image: ${{ steps.release.outputs.ghcr_image }}
 
     steps:
       - name: Check out release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.release_tag || github.ref_name }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Validate tag and package versions
         id: release
@@ -122,6 +125,15 @@ jobs:
           console.log(`latest promotion: ${promoteLatest ? "enabled" : "disabled"}`);
           NODE
 
+      - name: Require successful main checks on the tagged commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          checks="$(bash scripts/ops/require-checks.sh "$GITHUB_REPOSITORY" "$COMMIT")"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.platform }}
     needs: prepare
@@ -146,26 +158,28 @@ jobs:
 
     steps:
       - name: Check out release source at validated commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           path: source
+          persist-credentials: false
           fetch-depth: 1
 
       - name: Check out publishing Dockerfile
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow
+          persist-credentials: false
           sparse-checkout: |
             Dockerfile
           fetch-depth: 1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -173,7 +187,7 @@ jobs:
 
       - name: Build and push platform image by digest
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: source
           file: workflow/Dockerfile
@@ -192,6 +206,14 @@ jobs:
           provenance: false
           sbom: false
 
+      - name: Scan this platform digest before promoting it
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.GHCR_IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          exit-code: "1"
+
       - name: Smoke-test platform image before publishing digest artifact
         env:
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
@@ -207,7 +229,7 @@ jobs:
           docker run --detach \
             --name "$container" \
             --platform "$PLATFORM" \
-            --publish 20128:20128 \
+            --publish 127.0.0.1:20128:20128 \
             --env JWT_SECRET="$(openssl rand -hex 32)" \
             "${GHCR_IMAGE}@${IMAGE_DIGEST}"
 
@@ -236,7 +258,7 @@ jobs:
           printf '%s\n' "$IMAGE_DIGEST" > "$RUNNER_TEMP/digests/${{ matrix.suffix }}.txt"
 
       - name: Upload image digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: digests-${{ matrix.suffix }}
           path: ${{ runner.temp }}/digests/${{ matrix.suffix }}.txt
@@ -253,25 +275,38 @@ jobs:
       GHCR_IMAGE: ${{ needs.prepare.outputs.ghcr_image }}
     permissions:
       contents: read
+      actions: read
       packages: write
 
     steps:
       - name: Download platform digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: digests-*
           path: ${{ runner.temp }}/digests
           merge-multiple: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stop if the validated checks have changed during the platform builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.commit }}
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+        run: |
+          set -euo pipefail
+          [[ "$CHECKS" =~ ^[1-9][0-9]*:[1-9][0-9]*$ && "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?event=push&branch=main&head_sha=$SHA&per_page=1" |
+            jq -e --arg checks "$CHECKS" '.workflow_runs[0] | .status == "completed" and
+              .conclusion == "success" and ([.id,.run_attempt] | join(":")) == $checks' >/dev/null
 
       - name: Create and verify version manifest
         env:
@@ -324,7 +359,7 @@ jobs:
           docker run --detach \
             --name "$container" \
             --platform linux/amd64 \
-            --publish 20128:20128 \
+            --publish 127.0.0.1:20128:20128 \
             --env JWT_SECRET="$(openssl rand -hex 32)" \
             "${GHCR_IMAGE}:${VERSION}"
 
@@ -345,7 +380,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: needs.prepare.outputs.publish_dockerhub == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

@@ -17,7 +17,7 @@ import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
 import { HTTP_STATUS, TOKEN_SAVER_HEADER } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
-import { getExecutor } from "../executors/index.js";
+import { getExecutor, hasSpecializedExecutor } from "../executors/index.js";
 import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
 import { buildRequestDetail, extractRequestConfig } from "./chatCore/requestDetail.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
@@ -34,8 +34,7 @@ import { compressMessages, formatRtkLog } from "../rtk/index.js";
 import { compressDevProse, compressWithHeadroom, formatHeadroomLog, formatHeadroomSizeLog, isHeadroomPhantomSavings } from "../rtk/headroom.js";
 import { compressWithPxpipe } from "../rtk/pxpipe.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
-import { stripUnsupportedModalities } from "../translator/concerns/modality.js";
-import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
+import { checkCompatibility, UnsupportedFeature } from "../translator/concerns/compatibility.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { hasConfigurableProviderBase } from "../../src/lib/network/providerUrlPolicy.js";
@@ -93,13 +92,19 @@ export async function handleChatCore(options) {
     return await dispatchChatCore(start, finish, options);
   } catch (error) {
     finish(true);
+    if (error instanceof UnsupportedFeature) {
+      return { success: false, status: 400, requestScoped: true, error: error.message, response: error.response() };
+    }
     throw error;
   }
 }
 
-async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCallback, onStreamError, body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, accessProgram, ccFilterNaming, compressionProfile, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides }) {
+async function dispatchChatCore(startPending, finishPending, { publicOutputLimit, clientSignal, onAttempt, bindCallback, onStreamError, body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, accessProgram, ccFilterNaming, compressionProfile, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides }) {
   const { provider, model } = modelInfo;
-  if (body) delete body.access_programs;
+  if (body) {
+    body = structuredClone(body);
+    delete body.access_programs;
+  }
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
   const sessionSeed = (() => {
@@ -148,6 +153,15 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
   const targetFormat = useTransport?.format || modelTargetFormat || getTargetFormat(provider, credentials);
   if (useTransport && credentials) credentials.runtimeTransport = useTransport;
   const stripList = getModelStrip(alias, model);
+
+  // Native passthrough: CLI tool and provider are the same ecosystem
+  // Skip all translation/normalization — only model and Bearer are swapped
+  const clientTool = detectClientTool(clientRawRequest?.headers || {}, body);
+  const passthrough = isNativePassthrough(clientTool, provider);
+
+  if (!passthrough) {
+    checkCompatibility(body, targetFormat, stripList, getCapabilitiesForModel(provider, model));
+  }
 
   // Inject provider-level thinking config override (only if client hasn't set)
   // on/off → extended type (body.thinking), none/low/medium/high → effort type (body.reasoning_effort)
@@ -220,26 +234,8 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
   reqLogger.logRawRequest(body);
   log?.debug?.("FORMAT", `${sourceFormat} → ${targetFormat} | stream=${stream}`);
 
-  // Native passthrough: CLI tool and provider are the same ecosystem
-  // Skip all translation/normalization — only model and Bearer are swapped
-  const clientTool = detectClientTool(clientRawRequest?.headers || {}, body);
-  const passthrough = isNativePassthrough(clientTool, provider);
-
   // Expose raw client headers to translators/executors for session-id resolution
   if (credentials) credentials.rawHeaders = clientRawRequest?.headers || {};
-
-  // Auto-strip media blocks the model can't read (vision/audio/pdf) before translation.
-  if (!passthrough) {
-    const caps = getCapabilitiesForModel(provider, model);
-    if (stripUnsupportedModalities(body, sourceFormat, caps)) {
-      log?.debug?.("MODALITY", `stripped unsupported media for ${provider}/${model}`);
-    }
-    // Convert remote image URLs to base64 for targets that can't fetch URLs.
-    try {
-      const n = await prefetchRemoteImages(body, sourceFormat, targetFormat, { signal: undefined });
-      if (n > 0) log?.debug?.("MODALITY", `prefetched ${n} remote image(s) for ${targetFormat}`);
-    } catch (e) { log?.warn?.("MODALITY", `image prefetch failed: ${e.message}`); }
-  }
 
   let translatedBody;
   let toolNameMap;
@@ -385,6 +381,9 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
   // system/tools/messages, and a stale anchor costs a full prefix rewrite.
   if (passthrough && clientTool === "claude") anchorClaudeCache(translatedBody);
 
+  if (publicOutputLimit && hasSpecializedExecutor(provider)) {
+    throw new UnsupportedFeature("model", "this transport has no verified public output limit");
+  }
   const executor = getExecutor(provider);
   delete translatedBody.access_programs;
   startPending();
@@ -432,6 +431,8 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
     log?.debug?.("PROXY", `${provider.toUpperCase()} | ${model} | conn=${connectionName} | no_proxy=${proxyOptions.connectionNoProxy}`);
   }
 
+  const upstreamSignal = clientSignal
+    ? AbortSignal.any([clientSignal, streamController.signal]) : streamController.signal;
   // Execute request
   let providerResponse, providerUrl, providerHeaders, finalBody;
   // Most executors return their registry format. Cursor AgentService is an
@@ -448,7 +449,7 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
       credentials,
       providerSessionId: sessionSeed,
       clientTool,
-      signal: streamController.signal,
+      signal: upstreamSignal, publicOutputLimit, publicFormat: finalFormat,
       log,
       proxyOptions,
       providerOverrides,
@@ -464,6 +465,7 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
     }
     reqLogger.logTargetRequest(providerUrl ? logUrl(providerUrl) : providerUrl, providerHeaders, finalBody);
   } catch (error) {
+    if (error instanceof UnsupportedFeature) throw error;
     finishPending(true);
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${error.name === "AbortError" ? 499 : HTTP_STATUS.BAD_GATEWAY}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
@@ -531,7 +533,7 @@ async function dispatchChatCore(startPending, finishPending, { onAttempt, bindCa
             credentials,
             providerSessionId: sessionSeed,
             clientTool,
-            signal: streamController.signal,
+            signal: upstreamSignal, publicOutputLimit, publicFormat: finalFormat,
             log,
             proxyOptions,
             providerOverrides,

@@ -69,10 +69,24 @@ Notification rules include key quota at 80% and 100%, impending key expiry, prov
 
 ## Get started
 
+### Quick install on Linux
+
+For new **x86-64 Linux, glibc 2.28+, systemd and Python 3.9+** hosts. Use this command from a trusted README when the [latest stable release](https://github.com/ckrkmz/proxyroute/releases/latest) includes `proxyroute-install.pyz`. Otherwise use the [installation guide](docs/INSTALL.md).
+
+```bash
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6119ad9759424c32843e3991b5c881bd0555cdcbd8148acf51fbdb2156a75880  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+```
+
+The installer provisions Node.js, the signed application and the updater. Open the [local dashboard](http://127.0.0.1:20128/dashboard), read the initial password with `sudo cat /opt/proxyroute_data/initial-password` and change it. For a remote server, first run `ssh -N -L 20128:127.0.0.1:20128 USER@SERVER` on your workstation. The service listens on loopback only.
+
+**Updates:** use **Update now** in the dashboard or `sudo update` on the host. Do not reinstall. Docker and source checkouts have [separate upgrade procedures](docs/INSTALL.md).
+
+### Manual installation
+
 Use Node.js 22.5 or newer for the built-in SQLite driver. The CLI package requires it; the source package minimum is Node.js 20.18.1. See the [installation guide](docs/INSTALL.md) for SQLite alternatives, signed release verification and service setup.
 
 1. Obtain and verify a signed release tarball and its checksum as described in the installation guide.
-2. Install the verified archive: `npm install -g ./proxyroute-<version>.tgz`.
+2. Install the verified archive: `npm install -g --offline --ignore-scripts ./proxyroute-<version>.tgz`.
 3. Configure secrets and a writable `DATA_DIR`, then run `proxyroute --host 127.0.0.1`.
 4. Open `http://localhost:20128/dashboard`. Sign in using `INITIAL_PASSWORD` if set, or the generated `initial-password` file in `DATA_DIR`; change the password when prompted.
 
@@ -101,7 +115,7 @@ Then install dependencies and build:
 
 ```sh
 cp .env.example .env
-npm install
+npm ci
 npm run build
 npm start
 ```

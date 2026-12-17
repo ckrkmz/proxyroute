@@ -159,10 +159,14 @@ describe("audit trail at management routes", () => {
     expect((await provider.PUT(req("providers/id","PUT",{ name:"private-changed" }),conn)).status).toBe(200);
     expect((await provider.DELETE(req("providers/id","DELETE"),conn)).status).toBe(200);
     const database = await import("@/app/api/settings/database/route");
-    const exported = await database.GET(req("settings/database","GET",undefined,admin,{"x-pr-password":password}));
+    const backupPassword = "privacy test archive passphrase";
+    const exported = await database.POST(req("settings/database","POST",{action:"export", password, backupPassword}));
     expect(exported.ok).toBe(true);
-    const dump = await exported.json(); dump.settings.debugBodyLoggingUntil = "2999-01-01T00:00:00Z";
-    expect((await database.POST(req("settings/database","POST",{ password,...dump }))).ok).toBe(true);
+    const { openConfiguration, encryptConfiguration } = await import("@/lib/db/helpers/configurationBackup.js");
+    const dump = await openConfiguration(backupPassword, await exported.json());
+    dump.settings.debugBodyLoggingUntil = "2999-01-01T00:00:00Z";
+    const archive = await encryptConfiguration(backupPassword, dump);
+    expect((await database.POST(req("settings/database","POST",{ action:"import", password, backupPassword, archive }))).ok).toBe(true);
     expect((await repo.getSettings()).debugBodyLoggingUntil).toBeNull();
     admin = await token({ role:"admin" });
     const revoke = await import("@/app/api/auth/sessions/revoke/route");

@@ -6,6 +6,36 @@ import http from "node:http";
 import { redactLogValue } from "@/lib/observability/logPrivacy.js";
 
 const require = createRequire(import.meta.url);
+const { validatePublicHost, publicPolicyError, ingressDecision } = require("../../public-ingress.cjs");
+
+describe("public API boundaries", () => {
+  const host = "api.example.com";
+  const env = { JWT_SECRET: "x".repeat(40) };
+  it("requires a single local proxy, TLS verification and an exact hostname", () => {
+    for (const [name, bind, extra] of [
+      [host, "0.0.0.0", {}], ["*.example.com", "127.0.0.1", {}],
+      [host, "127.0.0.1", { TRUSTED_PROXIES: "192.0.2.1" }],
+      [host, "127.0.0.1", { NODE_TLS_REJECT_UNAUTHORIZED: "0" }],
+      [host, "127.0.0.1", { JWT_SECRET: "" }],
+    ]) expect(() => validatePublicHost(name, bind, { ...env, ...extra })).toThrow();
+  });
+  it("does not rely on a host header as proof of local access", () => {
+    const req = { socket: { remoteAddress: "192.0.2.1" }, headers: { host: "localhost" }, method: "GET", url: "/dashboard" };
+    expect(ingressDecision(host, req, false)).toBe(403);
+    req.socket.remoteAddress = "127.0.0.1";
+    expect(ingressDecision(host, req, true)).toBe(403);
+    expect(ingressDecision(host, req, false)).toBe(0);
+  });
+  it("refuses unsafe stored settings even when only one requirement is missing", () => {
+    const safe = { requireLogin: true, requireApiKey: true };
+    expect(publicPolicyError(safe)).toBeNull();
+    for (const patch of [{ requireLogin: false }, { requireApiKey: false }, { requireLogin: "true" },
+      { tunnelEnabled: true }, { tailscaleEnabled: true }, { mitmEnabled: true },
+      { debugBodyLoggingUntil: new Date(Date.now() + 60_000).toISOString() }]) {
+      expect(publicPolicyError({ ...safe, ...patch })).toBeTruthy();
+    }
+  });
+});
 
 let server;
 let baseUrl;

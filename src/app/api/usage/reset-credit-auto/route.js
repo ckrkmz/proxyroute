@@ -1,3 +1,5 @@
+import { getAdapter } from "@/lib/db/driver.js";
+import { pendingReset } from "@/lib/db/repos/resetClaims.js";
 import { getProviderConnections, getSettings, updateSettings } from "@/lib/db/index.js";
 import { audit, auditActor } from "@/lib/observability/audit";
 import { configureResetCreditAutoUse, getAutoUseNextExpiry } from "@/shared/services/resetCreditAutoUse";
@@ -17,12 +19,14 @@ async function listAccounts() {
 }
 
 async function respond(settings) {
+  const db = await getAdapter();
   const accounts = (await listAccounts()).map((conn) => ({
     id: conn.id,
     provider: conn.provider,
     name: conn.name || conn.displayName || conn.email || conn.id,
     isActive: conn.isActive !== false,
     nextExpiresAt: getAutoUseNextExpiry(conn.id),
+    reviewAt: pendingReset(db, conn),
     last: conn.autoResetCredit?.at // absent while only an unfinished attempt is saved
       ? { at: conn.autoResetCredit.at, ok: conn.autoResetCredit.ok, message: conn.autoResetCredit.message }
       : null,

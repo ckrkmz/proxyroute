@@ -4,6 +4,7 @@ import { OAUTH_ENDPOINTS, GITHUB_COPILOT, buildKimiHeaders } from "../../config/
 import { KIRO_DEFAULT_REGION, resolveKiroOidcTokenUrl } from "../../config/kiroConstants.js";
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { dedupRefresh } from "./dedup.js";
+import { iflowClient } from "../iflowClient.js";
 import { buildExternalIdpRefreshParams } from "../../../src/lib/oauth/kiroExternalIdp.js";
 import { buildKiroIdentityHeaders } from "../../shared/kiroIdentity.js";
 
@@ -86,7 +87,7 @@ function buildRefreshBody(profile, config, refreshToken) {
 }
 
 export async function refreshAccessToken(provider, refreshToken, credentials, log) {
-  const config = PROVIDERS[provider];
+  let config = PROVIDERS[provider];
   const profile = REFRESH_PROFILES[provider] || {};
   const url = resolveRefreshUrl(provider, config, profile);
 
@@ -101,6 +102,13 @@ export async function refreshAccessToken(provider, refreshToken, credentials, lo
   }
 
   const dedupKey = profile.dedupKey || provider;
+  if (provider === "iflow") {
+    try { config = iflowClient(config); }
+    catch (error) {
+      log?.warn?.("TOKEN_REFRESH", error.message);
+      return null;
+    }
+  }
 
   return dedupRefresh(dedupKey, refreshToken, async () => {
   try {
@@ -116,7 +124,7 @@ export async function refreshAccessToken(provider, refreshToken, credentials, lo
       const errorText = await response.text();
       log?.error?.("TOKEN_REFRESH", `Failed to refresh token for ${provider}`, {
         status: response.status,
-        error: errorText,
+        error: provider === "iflow" ? "OAuth refresh refused" : errorText,
       });
       return null;
     }
