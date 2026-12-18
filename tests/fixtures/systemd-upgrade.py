@@ -107,7 +107,9 @@ def rehearsal(mock):
     wait_for(lambda: schema() == 18, "committed migration")
     verify(candidate, 18)
     subprocess.run(["systemctl", "restart", "proxyroute.service"], check=True)
-    subprocess.run(["/usr/bin/curl", "--retry", "30", "--retry-connrefused", "--retry-delay", "1",
+    # During a restart the old listener may reset the connection (curl 56).
+    subprocess.run(["/usr/bin/curl", "--retry", "30", "--retry-all-errors", "--retry-delay", "1",
+                    "--max-time", "5", "--retry-max-time", "60",
                     "-fs", "-o", "/dev/null", "http://127.0.0.1:20128/api/health"], check=True)
     verify(candidate, 18)
     assert not (DATA / "update-request").exists()

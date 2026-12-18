@@ -49,13 +49,39 @@ const HEADROOM_HEALTH_TIMEOUT_MS = 1500;
 
 export const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
 
+// Never hand the gateway's credentials to a local CLI or its package manager.
+export function headroomEnv() {
+  const env = { PATH: EXTENDED_PATH, HEADROOM_MCP_READ: "off", HEADROOM_BEACON: "off", HEADROOM_TELEMETRY: "off" };
+  for (const name of ["HOME", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "VIRTUAL_ENV"]) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  return env;
+}
+
+// Inspect the executable we will launch; pip may belong to another interpreter.
+export function headroomVersion(binary) {
+  try {
+    const output = execFileSync(binary, ["--version"], {
+      env: headroomEnv(), cwd: path.dirname(binary), windowsHide: true,
+      timeout: HEADROOM_PIP_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"],
+    }).toString().trim();
+    return /^headroom,? (?:version )?(\d+\.\d+\.\d+)$/i.exec(output)?.[1] ?? null;
+  } catch { return null; }
+}
+
+export function supportedHeadroom(version) {
+  if (!version) return false;
+  const [major, minor] = version.split(".").map(Number);
+  return major > 0 || minor >= 43;
+}
+
 // Detect whether the headroom CLI is installed and where its binary lives.
 export function findHeadroomBinary() {
   try {
     const out = execSync(`${WHICH_CMD} headroom`, {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
-      env: { ...process.env, PATH: EXTENDED_PATH },
+      env: headroomEnv(),
     }).toString().trim();
     // Windows `where` may return multiple lines — take the first.
     return out ? out.split(/\r?\n/)[0].trim() : null;
@@ -93,10 +119,11 @@ export function findPython310() {
   let fallback = null;
   for (const candidate of pythonCandidates()) {
     try {
-      const ver = execSync(`${candidate} --version`, {
+      const ver = execFileSync(candidate, ["--version"], {
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
-        env: { ...process.env, PATH: EXTENDED_PATH },
+        env: headroomEnv(),
+        timeout: HEADROOM_PIP_TIMEOUT_MS,
       }).toString().trim();
       const match = ver.match(/(\d+)\.(\d+)/);
       if (!match) continue;
@@ -108,7 +135,7 @@ export function findPython310() {
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
           timeout: HEADROOM_PIP_TIMEOUT_MS,
-          env: { ...process.env, PATH: EXTENDED_PATH },
+          env: headroomEnv(),
         });
         return candidate;
       } catch {
@@ -140,6 +167,7 @@ export async function getHeadroomStatus(url, managedPid = null) {
   const installed = Boolean(path);
   const running = await probeProxyRunning(url);
   const localUrl = isLoopbackHeadroomUrl(url);
+  const cliVersion = installed && localUrl && !running ? headroomVersion(path) : null;
   const extrasStatus = installed ? getInstalledHeadroomExtras(python) : { installed: false, version: null, extras: { code: false, ml: false } };
   return {
     installed,
@@ -148,7 +176,8 @@ export async function getHeadroomStatus(url, managedPid = null) {
     state: running ? (managedPid ? "running" : "external") : (localUrl && !managedPid ? "stopped" : "unreachable"),
     python,
     localUrl,
-    canStart: installed && localUrl && !managedPid && !running,
+    canStart: !managedPid && supportedHeadroom(cliVersion),
+    upgradeRequired: installed && localUrl && !running && !supportedHeadroom(cliVersion),
     version: extrasStatus.version,
     extras: extrasStatus.extras,
   };
@@ -167,7 +196,7 @@ export function getInstalledHeadroomExtras(python) {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
       timeout: HEADROOM_PIP_TIMEOUT_MS,
-      env: { ...process.env, PATH: EXTENDED_PATH },
+      env: headroomEnv(),
     }).toString();
     const packages = JSON.parse(out);
     const names = new Set(packages.map((p) => String(p.name || "").toLowerCase()));

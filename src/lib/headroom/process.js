@@ -5,6 +5,7 @@ import { DATA_DIR } from "@/lib/dataDir.js";
 import { DEFAULT_HEADROOM_URL, probeProxyRunning, findHeadroomBinary, findPython310, HEADROOM_COMPRESSION_EXTRAS, EXTRA_MARKERS, getInstalledHeadroomExtras } from "./detect.js";
 
 import { validateHeadroomUrl, isLoopbackHeadroomUrl } from "./transport.js";
+import { headroomEnv, headroomVersion, supportedHeadroom } from "./detect.js";
 
 const HEADROOM_DIR = path.join(DATA_DIR, "headroom");
 const LOG_FILE = path.join(HEADROOM_DIR, "proxy.log");
@@ -56,13 +57,18 @@ async function start({ url = DEFAULT_HEADROOM_URL, codeAware = false, kompress =
   if (owner.child) throw failure("UNREACHABLE", "Managed Headroom proxy exists; check its URL and log");
   const binary = findHeadroomBinary();
   if (!binary) throw failure("NOT_INSTALLED", "Headroom CLI not installed");
+  if (!supportedHeadroom(headroomVersion(binary))) {
+    throw failure("UPGRADE_REQUIRED", "Cannot verify Headroom 0.43.0 or newer. Upgrade headroom-ai and retry.");
+  }
 
   ensureDir();
   const outFd = fs.openSync(LOG_FILE, "a");
   const port = base.port || (base.protocol === "https:" ? "443" : "80");
   let child;
   try {
-    child = spawn(binary, ["proxy", "--port", port, ...extrasProxyArgs({ codeAware, kompress })], {
+    const host = base.hostname === "[::1]" ? "::1" : "127.0.0.1";
+    child = spawn(binary, ["proxy", "--host", host, "--port", port, ...extrasProxyArgs({ codeAware, kompress })], {
+      env: headroomEnv(), cwd: HEADROOM_DIR,
       stdio: ["ignore", outFd, outFd], detached: true, windowsHide: true,
     });
   } finally {
@@ -151,7 +157,7 @@ export async function installHeadroomExtras(extras = []) {
   // so it cannot be poisoned by caller input — the comma-list is a fixed
   // ['proxy', ...requested]. No shell interpolation.
   const extrasList = ["proxy", ...requested].join(",");
-  const spec = `headroom-ai[${extrasList}]`;
+  const spec = `headroom-ai[${extrasList}]>=0.43.0`;
   const args = ["-m", "pip", "install", "--upgrade", spec];
 
   ensureDir();
@@ -160,7 +166,7 @@ export async function installHeadroomExtras(extras = []) {
   const child = spawn(py, args, {
     stdio: ["ignore", outFd, outFd],
     windowsHide: true,
-    env: { ...process.env },
+    env: headroomEnv(), cwd: HEADROOM_DIR,
   });
 
   return new Promise((resolve, reject) => {
@@ -202,7 +208,7 @@ export async function uninstallHeadroomExtras(extras = []) {
   const child = spawn(py, args, {
     stdio: ["ignore", outFd, outFd],
     windowsHide: true,
-    env: { ...process.env },
+    env: headroomEnv(), cwd: HEADROOM_DIR,
   });
 
   return new Promise((resolve, reject) => {

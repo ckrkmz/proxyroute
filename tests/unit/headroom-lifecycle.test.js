@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import dns from "node:dns";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execSync: vi.fn() }));
-vi.mock("child_process", () => ({ ...mocks, execFileSync: vi.fn() }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execSync: vi.fn(), execFileSync: vi.fn() }));
+vi.mock("child_process", () => mocks);
 vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ headroomUrl: "http://localhost:8877" }) }));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hr-lifecycle-"));
 vi.stubEnv("DATA_DIR", dir);
@@ -18,6 +18,7 @@ let child;
 beforeEach(() => {
   child = Object.assign(new EventEmitter(), { pid: 9999, unref: vi.fn(), kill: vi.fn(() => child.emit("exit", 0)) });
   mocks.spawn.mockReset().mockReturnValue(child);
+  mocks.execFileSync.mockReset().mockReturnValue(Buffer.from("headroom, version 0.46.0\n"));
   mocks.execSync.mockReset().mockImplementation(cmd => String(cmd).includes("which headroom") ? Buffer.from("/bin/headroom") : Buffer.alloc(0));
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(null, { status: 200 }))));
 });
@@ -47,13 +48,27 @@ it("start, status and stop routes agree on external ownership and ignore caller 
   expect(mocks.spawn).not.toHaveBeenCalled();
 });
 
+it.each(["0.27.0", "0.42.9", "0.43.0rc1", "unknown"])("blocks an unpatched or unverifiable local proxy (%s)", async version => {
+  fetch.mockRejectedValueOnce(new Error("refused"));
+  mocks.execFileSync.mockReturnValue(Buffer.from("headroom, version " + version));
+  await expect(startHeadroomProxy({ url })).rejects.toMatchObject({ code: "UPGRADE_REQUIRED" });
+  expect(mocks.spawn).not.toHaveBeenCalled();
+});
+
 it("starts once after failed health, waits for readiness and signals only its child", async () => {
+  vi.stubEnv("OPENAI_API_KEY", "test-only");
+  vi.stubEnv("JWT_SECRET", "test-only");
   fetch.mockRejectedValueOnce(new Error("refused"));
   const [a, b] = await Promise.all([startHeadroomProxy({ url }), startHeadroomProxy({ url })]);
   expect(a).toMatchObject({ state: "running", alreadyRunning: false });
   expect(b).toMatchObject({ state: "running", alreadyRunning: true });
   expect(mocks.spawn).toHaveBeenCalledOnce();
-  expect(mocks.spawn.mock.calls[0][1]).toEqual(["proxy", "--port", "8877"]);
+  expect(mocks.spawn.mock.calls[0][1]).toEqual(["proxy", "--host", "127.0.0.1", "--port", "8877"]);
+  for (const options of [mocks.execFileSync.mock.calls[0][2], mocks.spawn.mock.calls[0][2]]) {
+    expect(options.env).not.toHaveProperty("OPENAI_API_KEY");
+    expect(options.env).not.toHaveProperty("JWT_SECRET");
+    expect(options.env.HEADROOM_MCP_READ).toBe("off");
+  }
   expect((await stopHeadroomProxy("http://localhost:8888")).stopped).toBe(false);
   expect((await stopHeadroomProxy(url)).stopped).toBe(true);
   expect(child.kill).toHaveBeenCalledWith("SIGTERM");

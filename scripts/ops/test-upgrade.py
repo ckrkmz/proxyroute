@@ -1,6 +1,7 @@
 """Exercise trusted local release archives with real npm, SQLite and loopback HTTP.
 Usage: python3 -I scripts/ops/test-upgrade.py previous.tgz candidate.tgz
 Use --latest instead of previous.tgz to verify the last published stable release.
+Use --from-1.1.2 to exercise the fixed signed schema-18 baseline in CI.
 With one archive, verify initial install and restart. Never touches host services.
 """
 import hashlib
@@ -412,10 +413,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as mock:
         threading.Thread(target=mock.serve_forever, daemon=True).start()
         archives = sys.argv[1:]
-        if archives[0] == "--latest":
+        if archives[0] in ("--latest", "--from-1.1.2"):
             if len(archives) != 2:
                 sys.exit(__doc__)
             download = Path(tmp) / "verified"
             download.mkdir()
-            archives[0] = previous_release(download, archives[1])
+            archives[0] = previous_release(download, archives[1], "v1.1.2" if archives[0] == "--from-1.1.2" else None)
         fixture(Path(tmp), archives)

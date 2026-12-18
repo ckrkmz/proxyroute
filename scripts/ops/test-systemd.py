@@ -137,7 +137,7 @@ def test(work, base, node, archive, upgrade=False):
     accel = ["-accel", "kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg", "-cpu", "max"]
     console = work / "serial"
     try:
-        run("qemu-system-x86_64", *accel, "-smp", "2", "-m", "3072", "-display", "none",
+        run("qemu-system-x86_64", *accel, "-smp", "2", "-m", "4096", "-display", "none",
             "-serial", "file:" + str(console), "-monitor", "none", "-nic", "none", "-no-reboot",
             "-drive", f"file={overlay},if=virtio,format=qcow2", "-cdrom", iso, timeout=1800 if upgrade else 900)
     except subprocess.TimeoutExpired:

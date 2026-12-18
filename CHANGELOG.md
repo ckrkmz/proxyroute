@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.1.2 (unreleased)
+## 1.1.3 (unreleased)
+
+- Use Headroom 0.46.0 on Compose loopback without publishing port 8787. Managed local starts require a verified CLI version of at least 0.43.0. Stop and upgrade older external instances separately; see [Headroom](DOCKER.md#headroom-sidecar).
+- Restrict the environment passed to Headroom and disable its MCP file reader and telemetry for managed starts.
+- Refresh the release notice on open dashboards, retry temporary lookup failures and retain the last known release.
+- Update React Flow, jose, PostCSS, Next third-party integrations and five pinned build actions. Group weekly minor and patch updates separately from security fixes.
+
+## 1.1.2
 
 - Make public usage limits optional in Profile → Security. Preserve per-key quotas, budgets and access restrictions. Migrate the stock 1.1.1 Nginx profile with backup and rollback. Existing public installations need a [one-time host updater refresh](docs/INSTALL.md#public-api-limits).
 - Add optional authenticator verification, one-time recovery codes and security notifications.

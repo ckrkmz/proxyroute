@@ -27,7 +27,7 @@ Enter your new password twice, then open `http://localhost:20128/dashboard`. Thi
 
 ## Compose
 
-The supplied `docker-compose.yml` pins published GHCR images by version and digest. It reads `.env`, mounts the named `proxyroute-data` volume at `/app/data`, and publishes the gateway and Headroom only on host loopback (ports 20128 and 8787). A local source change is not present in a previously published image.
+The supplied `docker-compose.yml` pins published GHCR images by version and digest. It reads `.env`, mounts the named `proxyroute-data` volume at `/app/data`, and publishes only the gateway on host loopback (port 20128). A local source change is not present in a previously published image.
 
 ```sh
 docker compose up -d
@@ -99,9 +99,9 @@ Docker port publishing, reverse proxies and firewall rules are separate controls
 
 ## Headroom sidecar
 
-The provided Compose file starts Headroom separately and sets `HEADROOM_URL=http://headroom:8787` for ProxyRoute. The image does not bundle Headroom. The Compose network resolves `headroom` to the sidecar; its host port is bound to loopback. In the dashboard's Endpoint, Token Saver and Headroom settings, verify the URL, recheck the service and enable it if desired.
+Compose runs Headroom 0.46.0 in the gateway's network namespace, bound only to `http://127.0.0.1:8787`. No host port is published for Headroom. Only ProxyRoute receives the gateway env file. Start or recreate both services together with `docker compose up -d`. If Token Saver still shows the old `http://headroom:8787`, change it to the loopback URL above and recheck.
 
-When Headroom runs on the Docker host rather than the Compose network, `host.docker.internal` may be used on supported Docker installations. On Linux, Docker's `--add-host=host.docker.internal:host-gateway` can provide that name. Use the reachable Headroom URL in the dashboard and validate connectivity; `localhost` inside the ProxyRoute container refers to that container, not the host.
+For a separate installation, stop the old proxy, upgrade in its Python environment with `pip install --upgrade "headroom-ai[proxy]>=0.43.0"`, verify `headroom --version`, then restart it. External instances are not upgraded or stopped by ProxyRoute. Do not pass provider keys to the compression service. Keep the MCP reader disabled. A gateway update alone does not replace the Compose file or an external service.
 
 ## Image build options
 

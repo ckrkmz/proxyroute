@@ -575,7 +575,7 @@ export default function TokenSaverClient() {
               <p className="font-medium">
                 Compress context{" "}
                 <a
-                  href="https://github.com/chopratejas/headroom"
+                  href="https://github.com/headroomlabs-ai/headroom"
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs font-normal text-primary underline hover:opacity-80"
@@ -999,16 +999,18 @@ export default function TokenSaverClient() {
             </p>
           ) : (
             <div className="flex flex-col gap-1">
-              <p className="text-[13px] font-medium">Install then click Start:</p>
+              <p className="text-[13px] font-medium">
+                {headroomStatus.upgradeRequired ? "Headroom 0.43.0 or newer is required. Upgrade, then recheck:" : "Install Headroom, then recheck:"}
+              </p>
               <div className="flex items-center gap-2">
                 <pre className="flex-1 rounded-[8px] bg-surface-2/50 dark:bg-surface-2/50 p-2 text-xs font-mono overflow-x-auto">
-                  {`pip install "headroom-ai[proxy]"`}
+                  {`pip install --upgrade "headroom-ai[proxy]>=0.43.0"`}
                 </pre>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() =>
-                    copy(`pip install "headroom-ai[proxy]"`)
+                    copy(`pip install --upgrade "headroom-ai[proxy]>=0.43.0"`)
                   }
                 >
                   {copied ? "Copied" : "Copy"}
