@@ -1,6 +1,6 @@
 services:
   proxyroute:
-    image: ghcr.io/ckrkmz/proxyroute:1.1.0@sha256:df994aa392c50dd5e59cfcede0f78188813916dfb921542ae5b4809d052d0163
+    image: ghcr.io/ckrkmz/proxyroute:1.1.2@sha256:1694daf0124b2e27214114a03486c2a9003e53a1dd5953f039bee674c7c8a2ed
     container_name: proxyroute
     restart: always
     ports:
@@ -14,16 +14,20 @@ services:
       PORT: "20128"
       HOSTNAME: "0.0.0.0"
       NODE_ENV: production
-      HEADROOM_URL: http://headroom:8787
-    depends_on:
-      - headroom
+      HEADROOM_URL: http://127.0.0.1:8787
 
   headroom:
-    image: ghcr.io/chopratejas/headroom:0.6.7@sha256:87c39c929f31f9e24612ec3dedc7bbb280662ea297789451c51d8cb99b4304d6
+    image: ghcr.io/headroomlabs-ai/headroom:0.46.0@sha256:2e38696ef90c5e644f0536c1beb432f9e803080bbb22be38784223a46b9b55cc
     container_name: headroom
     restart: always
-    ports:
-      - "127.0.0.1:8787:8787"
+    network_mode: "service:proxyroute"
+    command: ["--host", "127.0.0.1", "--port", "8787"]
+    environment:
+      HEADROOM_MCP_READ: "off"
+      HEADROOM_TELEMETRY: "off"
+      HEADROOM_BEACON: "off"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   proxyroute-data:

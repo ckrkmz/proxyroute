@@ -1,21 +1,27 @@
 import { compareVersions, fetchLatestReleaseVersion, isUpdaterInstalled } from "@/lib/releaseUpdate";
 import pkg from "../../../../package.json" with { type: "json" };
 
-const VERSION_CACHE_TTL_MS = 3600000; // cache the latest-release lookup for 1h
+const VERSION_CACHE_TTL_MS = 5 * 60_000;
+const RETRY_MS = 60_000;
 
 // Survive hot reload; one cache per process
-const versionCache = (global.__releaseVersionCache ??= { value: null, fetchedAt: 0 });
+const versionCache = (global.__releaseVersionCache ??= { value: null, nextCheck: 0 });
 
 async function getLatestVersionCached() {
-  if (versionCache.value && Date.now() - versionCache.fetchedAt < VERSION_CACHE_TTL_MS) {
-    return versionCache.value;
+  if (Date.now() < versionCache.nextCheck) return versionCache.value;
+  // Desktop, mobile and other tabs share one GitHub request. A temporary
+  // outage must not erase a release that was already discovered.
+  if (!versionCache.pending) {
+    versionCache.pending = fetchLatestReleaseVersion()
+      .catch(() => null)
+      .then(latest => {
+        if (latest) versionCache.value = latest;
+        versionCache.nextCheck = Date.now() + (latest ? VERSION_CACHE_TTL_MS : RETRY_MS);
+        return versionCache.value;
+      })
+      .finally(() => { versionCache.pending = null; });
   }
-  const latest = await fetchLatestReleaseVersion();
-  if (latest) {
-    versionCache.value = latest;
-    versionCache.fetchedAt = Date.now();
-  }
-  return latest;
+  return versionCache.pending;
 }
 
 export async function GET() {
@@ -29,5 +35,5 @@ export async function GET() {
     hasUpdate,
     managedUpdate: false,
     updateMode: isUpdaterInstalled() ? "release" : "release-manual",
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }

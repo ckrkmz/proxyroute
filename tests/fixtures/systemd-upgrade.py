@@ -35,7 +35,7 @@ def login(password):
     return session(call("POST", "/api/auth/login", body={"password": password})[0])
 
 
-def wait_for(predicate, label, seconds=600):
+def wait_for(predicate, label, seconds=600, *, retry=False):
     deadline = time.monotonic() + seconds
     previous_state = None
     while time.monotonic() < deadline:
@@ -43,6 +43,9 @@ def wait_for(predicate, label, seconds=600):
             return
         if STATUS.exists():
             state = json.loads(STATUS.read_text())["state"]
+            # Ignore the original rollback until the new attempt has started.
+            if retry and state == "rolled_back" and previous_state not in (None, "rolled_back"):
+                raise RuntimeError("Candidate rolled back again on retry")
             if state != previous_state:
                 print(f"{label}: {state}", flush=True)
                 previous_state = state
@@ -103,11 +106,13 @@ def rehearsal(mock):
     reject.unlink()
     # The operator should need only another click, even after a failed unit.
     call("POST", "/api/version/update", 202, {}, admin)
-    wait_for(lambda: json.loads(STATUS.read_text())["state"] == "done", "successful retry")
+    wait_for(lambda: json.loads(STATUS.read_text())["state"] == "done", "successful retry", retry=True)
     wait_for(lambda: schema() == 18, "committed migration")
     verify(candidate, 18)
     subprocess.run(["systemctl", "restart", "proxyroute.service"], check=True)
-    subprocess.run(["/usr/bin/curl", "--retry", "30", "--retry-connrefused", "--retry-delay", "1",
+    # During a restart the old listener may reset the connection (curl 56).
+    subprocess.run(["/usr/bin/curl", "--retry", "30", "--retry-all-errors", "--retry-delay", "1",
+                    "--max-time", "5", "--retry-max-time", "60",
                     "-fs", "-o", "/dev/null", "http://127.0.0.1:20128/api/health"], check=True)
     verify(candidate, 18)
     assert not (DATA / "update-request").exists()

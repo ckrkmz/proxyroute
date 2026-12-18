@@ -354,17 +354,41 @@ function AdminSidebar({ onClose }) {
       });
   }, []);
 
-  // Lazy check for new npm version in background after initial render
+  // The dashboard layout stays mounted across navigation and new releases.
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetch("/api/version")
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.hasUpdate || data.managedUpdate) setUpdateInfo(data);
-        })
-        .catch(() => {});
-    }, 2500);
-    return () => clearTimeout(timer);
+    let pending;
+    const check = async () => {
+      if (document.hidden || pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      try {
+        const res = await fetch("/api/version", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (data.hasUpdate || data.managedUpdate) setUpdateInfo(data);
+        else if (data.latestVersion) setUpdateInfo(null);
+      } catch {
+        // Keep the existing notice during a restart or network interruption.
+      } finally {
+        clearTimeout(timeout);
+        pending = null;
+      }
+    };
+    check();
+    const timer = setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    return () => {
+      pending?.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+    };
   }, []);
 
   const isReleaseMode = updateInfo?.updateMode === "release";
