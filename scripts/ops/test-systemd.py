@@ -64,11 +64,19 @@ if [[ -f /mnt/fixture/upgrade.py ]]; then
   printf '[Service]\nWorkingDirectory=/usr/lib/node_modules/proxyroute/app\n' > /etc/systemd/system/proxyroute.service.d/legacy.conf
   systemctl daemon-reload
   install -m 755 /mnt/fixture/frozen-update /usr/bin/update
-  printf 'export npm_config_prefix=/usr\nUPDATE_HEALTH_TIMEOUT=20\n' >> /etc/default/proxyroute-update
+  # Only shorten the intentional rejection. The real retry needs the
+  # production health window, especially on a busy virtual disk.
+  printf 'export npm_config_prefix=/usr\nif [ -e /run/reject-candidate ]; then UPDATE_HEALTH_TIMEOUT=30; fi\n' >> /etc/default/proxyroute-update
   echo ALLOW_PRIVATE_PROVIDER_URLS=true >> /etc/proxyroute.env
   systemctl restart proxyroute.service
   /usr/bin/curl --retry 30 --retry-connrefused --retry-delay 1 -fs -o /dev/null http://127.0.0.1:20128/api/health
-  python3 -I /mnt/fixture/upgrade.py
+  if ! python3 -I /mnt/fixture/upgrade.py; then
+    # Do not print service logs or credentials. Only emit known failure classes.
+    journalctl -b -u proxyroute-update.service --no-pager -o cat |
+      grep -Eo 'heap out of memory|npm error code [A-Z0-9_]+|did not become healthy|ENOSPC|Killed|Aborted|status=[0-9]+/FAILURE' | tail -12 || true
+    df -h /
+    exit 1
+  fi
   echo PROXYROUTE_VM_OK
   exit 0
 fi
@@ -133,11 +141,11 @@ def test(work, base, node, archive, upgrade=False):
     iso = work / "fixture.iso"
     run("xorriso", "-as", "mkisofs", "-quiet", "-V", "cidata", "-J", "-r", "-o", iso, seed)
     overlay = work / "vm.qcow2"
-    run("/usr/bin/qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, overlay, "9G")
+    run("/usr/bin/qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, overlay, "14G")
     accel = ["-accel", "kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg", "-cpu", "max"]
     console = work / "serial"
     try:
-        run("qemu-system-x86_64", *accel, "-smp", "2", "-m", "4096", "-display", "none",
+        run("qemu-system-x86_64", *accel, "-smp", "2", "-m", "6144" if upgrade else "4096", "-display", "none",
             "-serial", "file:" + str(console), "-monitor", "none", "-nic", "none", "-no-reboot",
             "-drive", f"file={overlay},if=virtio,format=qcow2", "-cdrom", iso, timeout=1800 if upgrade else 900)
     except subprocess.TimeoutExpired:
