@@ -63,7 +63,7 @@
   "comment_playwright_core": "CLI pack copies playwright-core and wreq-js into signed builds. Other builds can install these packages on first use. Browser binaries are separate from playwright-core.",
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.18",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "16.4.6",
     "playwright-core": "^1.62.1",
     "postcss": "^8.5.35",
