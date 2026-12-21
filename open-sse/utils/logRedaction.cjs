@@ -45,10 +45,12 @@ function safePath(input) {
 function withoutUrlSecrets(url) {
   if (/^otpauth(?:-migration)?:/i.test(url)) return MASK;
   const head = url.split(/[?#]/, 1)[0];
-  const authority = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^/]*)(.*)$/i.exec(head);
-  if (!authority) return safePath(head);
-  return head.slice(0, head.indexOf("//") + 2) +
-    authority[1].slice(authority[1].lastIndexOf("@") + 1) + safePath(authority[2]);
+  const prefix = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.exec(head)?.[0];
+  if (!prefix) return safePath(head);
+  const slash = head.indexOf("/", prefix.length);
+  const end = slash === -1 ? head.length : slash;
+  const authority = head.slice(prefix.length, end);
+  return prefix + authority.slice(authority.lastIndexOf("@") + 1) + safePath(head.slice(end));
 }
 
 function valueEnd(text, start, key) {

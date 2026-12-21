@@ -11,6 +11,13 @@ import { cleanMitmLogs } from "../../src/mitm/logFiles.cjs";
 const mask = "[REDACTED]";
 const require = createRequire(import.meta.url);
 
+it("removes authority credentials while preserving path separators and literal @ in paths", () => {
+  expect(redactLogValue("//user@secret@proxy.test:443/team/@member?token=hidden"))
+    .toBe("//proxy.test:443/team/@member");
+  expect(redactLogValue("https://user:pass@proxy.test")).toBe("https://proxy.test");
+  expect(redactLogValue("/logs//archive")).toBe("/logs//archive");
+});
+
 it("scrubs credentials in structured headers, JSON arguments and URLs and preserves token metrics", () => {
   const source = {
     headers: new Headers({ "X-PR-CLI-Token": "private-cli", Cookie: "private-cookie", "content-type": "application/json" }),
