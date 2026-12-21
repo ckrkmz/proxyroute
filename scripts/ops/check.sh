@@ -9,6 +9,7 @@ cd "$root/tests"
 env -i PATH="$PATH" HOME="$scratch/home" DATA_DIR="$scratch/data" \
   ./node_modules/.bin/vitest run \
     unit/headroom*.test.js \
+    unit/{codeql-hardening,cowork-mcp-ssrf-guard,ssrf-followups,ssrf-dns-rebinding,hermes-profiles,hermes-yaml,security-g3-relays,minimax-code-usage}.test.js \
     unit/{gateway-key-rotation,cli-tools-api-key-resolution,budget-reservations,budget-inference-routes,managed-install-update,releaseUpdate,usage-api-key-attribution,security-audit,key-policy,dashboard-guard,db-migration-chain,key-access-migration,key-access,key-access-handlers,db-concurrent,request-details-redaction,log-retention,disk-space,trusted-proxies,default-password,driver-sqljs-policy,custom-server-peer-headers,local-request-peer-trust-3294,standalone-assets}.test.js \
     unit/{reset-claims,reset-credit-auto-use,combo-capabilities,combo-autoswitch,combo-smart-router,combo-empty-failover,combo-fusion,combo-routing,combo-request-scoped-fallback,account-fallback-4xx,model-routing,live-routes,lazy-runtime-esm-entry}.test.js \
     unit/{data-files,encrypted-providers,encrypted-gateway-keys,log-privacy,provider-connection-response-secrets,key-connections,dashboard-rbac,security-g1,security-g1-settings,security-g5-metadata,public-request-limits,admin-totp,cli-connect,notifications,credential-broker,token-refresh-generic}.test.js \

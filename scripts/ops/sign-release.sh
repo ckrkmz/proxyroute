@@ -38,6 +38,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 sha="$packed_sha"
 checks="$(bash "$here/require-checks.sh" "$repo" "$sha")"
+bash "$here/require-codeql.sh" "$repo" "$sha"
 id="$(gh api "repos/$repo/releases" --paginate \
   -q ".[] | select(.tag_name == \"v$ver\" and .draft == true and .target_commitish == \"$sha\") | .id")"
 [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected one draft targeting the locally packed commit.' >&2; exit 1; }
@@ -72,5 +73,6 @@ gh release upload "v$ver" "$work/$name.sha256.sig" --repo "$repo" --clobber
 [[ "$(bash "$here/require-checks.sh" "$repo" "$sha")" == "$checks" ]] ||
   { echo 'Gateway checks changed while signing; review the new run.' >&2; exit 1; }
 gh api "repos/$repo/releases/$id" | bash "$here/verify-draft.sh" "$ver" "$sha" "$work"
+bash "$here/require-codeql.sh" "$repo" "$sha"
 gh api --silent --method PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest=true
 echo "Signed and published v$ver (commit $sha)."

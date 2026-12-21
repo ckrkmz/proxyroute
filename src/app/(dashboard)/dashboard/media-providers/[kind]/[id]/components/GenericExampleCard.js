@@ -30,8 +30,14 @@ function getImageEditDefaults(providerId, modelId) {
 function toImagePreviewSrc(value) {
   const trimmed = typeof value === "string" ? value.trim() : "";
   if (!trimmed) return "";
-  if (/^(data:image\/|https?:\/\/)/i.test(trimmed)) return trimmed;
-  return `data:image/png;base64,${trimmed}`;
+  if (URL.canParse(trimmed)) {
+    const url = new URL(trimmed);
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+    if (!/^data:image\/(?:jpeg|png|gif|webp|avif);base64,/i.test(trimmed)) return "";
+    return url.href;
+  }
+  return /^[a-z0-9+/]+=*$/i.test(trimmed) ? `data:image/png;base64,${trimmed}` : "";
+
 }
 
 export function GenericExampleCard({ providerId, kind }) {
@@ -162,7 +168,7 @@ export function GenericExampleCard({ providerId, kind }) {
   const apiPathWithQuery = `${apiPath}${wantBinary ? "?response_format=binary" : ""}`;
   const headersPreview = `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"${pinnedConnectionId ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId}"` : ""}${useStreaming ? ` \\\n  -H "Accept: text/event-stream"` : ""}`;
   const curlSnippet = `curl -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
-  ${headersPreview.replace(/\\\n  /g, "\\\n  ")} \\
+  ${headersPreview} \\
   -d '${JSON.stringify(requestBody)}'${wantBinary ? " \\\n  --output image.png" : ""}`;
 
   const handleRun = async () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.4 (unreleased)
+
+- Clear legacy CLI key presets when the dashboard opens, mask custom entries and stop saving keys in browser storage. Re-enter custom keys when needed.
+- Restrict profile file operations, Hermes configuration edits, outbound requests and error responses. Verify local health certificates.
+- MiniMax Code uses the authenticated plan endpoint only. Credits and membership details may be absent if not provided by that endpoint.
+- Require CodeQL results on the release commit and no unresolved code scanning alerts before drafting and publishing.
+
 ## 1.1.3 (unreleased)
 
 - Use Headroom 0.46.0 on Compose loopback without publishing port 8787. Managed local starts require a verified CLI version of at least 0.43.0. Stop and upgrade older external instances separately; see [Headroom](DOCKER.md#headroom-sidecar).

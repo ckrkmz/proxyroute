@@ -21,12 +21,14 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       actions: read
+      security-events: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       skip: ${{ steps.version.outputs.skip }}
@@ -35,11 +37,10 @@ jobs:
       installer: ${{ steps.hashes.outputs.installer }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     env:
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.SHA }}
           persist-credentials: false
       - name: Require successful main checks for this exact commit
         id: gate
@@ -48,6 +49,10 @@ jobs:
         run: |
           checks="$(bash scripts/ops/require-checks.sh "$GITHUB_REPOSITORY" "$SHA")"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
+      - name: Require successful CodeQL analysis and no open alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ops/require-codeql.sh "$GITHUB_REPOSITORY" "$SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24.22.1"
@@ -139,7 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SHA: ${{ github.sha }}
           CHECKS: ${{ needs.build.outputs.checks }}
           ARCHIVE: ${{ needs.build.outputs.archive }}
           INSTALLER: ${{ needs.build.outputs.installer }}

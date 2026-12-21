@@ -47,14 +47,14 @@ export async function POST(request) {
     const apiToken = body.apiToken?.trim();
     const projectName = body.projectName?.trim() || `relay-${Date.now().toString(36)}`;
 
-    if (!accountId || !apiToken) {
-      return NextResponse.json({ error: "Cloudflare Account ID and API Token are required" }, { status: 400 });
+    if (!accountId || !apiToken || !/^[a-zA-Z0-9_-]{1,64}$/.test(accountId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(projectName)) {
+      return NextResponse.json({ error: "Invalid Cloudflare account, token or worker name" }, { status: 400 });
     }
 
     const relaySecret = createRelaySecret();
 
     // 1. Upload Worker Script
-    const workerScriptUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${projectName}`;
+    const workerScriptUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(projectName)}`;
 
     const { body: uploadBody, contentType: uploadContentType } = buildCloudflareWorkerUploadRequest({
       scriptName: "index.js",
@@ -67,6 +67,7 @@ export async function POST(request) {
     });
 
     const uploadRes = await fetch(workerScriptUrl, {
+      redirect: "error",
       method: "PUT",
       headers: {
         Authorization: `Bearer ${apiToken}`,
@@ -84,6 +85,7 @@ export async function POST(request) {
 
     // 2. Enable workers.dev subdomain for the script
     const enableSubdomainRes = await fetch(`${workerScriptUrl}/subdomain`, {
+      redirect: "error",
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiToken}`,
@@ -100,7 +102,8 @@ export async function POST(request) {
 
     // 3. Get the workers.dev subdomain for the account to construct the final URL
     let deployUrl = "";
-    const subdomainRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`, {
+    const subdomainRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/workers/subdomain`, {
+      redirect: "error",
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiToken}`,

@@ -327,7 +327,12 @@ function pickMediaUrl(links, kind) {
     if (MEDIA_PATHS.some((seg) => low.includes(seg))) return 1;
     return 0;
   };
-  const cands = links.filter((u) => u && !u.startsWith("mailto:") && !u.startsWith("javascript:"));
+  const cands = links.filter((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return (url.protocol === "https:" && !url.username && !url.password)
+      || (url.protocol === "blob:" && url.origin.startsWith("https://"));
+  });
   cands.sort((a, b) => score(b) - score(a));
   return cands.length && score(cands[0]) > 0 ? cands[0] : null;
 }

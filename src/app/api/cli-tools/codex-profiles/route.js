@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
+import { readProfile, writeProfile, assertProfileDirectory } from "../profileFiles.js";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export async function GET() {
       profileFiles.map(async (file) => {
         const name = file.replace(/\.config\.toml$/, "");
         try {
-          const content = await fs.readFile(path.join(codexDir, file), "utf-8");
+          const content = await readProfile(codexDir, path.join(codexDir, file));
           const match = content.match(/^\s*model\s*=\s*(["'])([^"\n]+)\1/m);
           return {
             name,
@@ -77,9 +78,9 @@ export async function POST(request) {
     const codexDir = getCodexDir();
     await fs.mkdir(codexDir, { recursive: true });
 
-    const filePath = path.join(codexDir, `${cleanName}.config.toml`);
+    const filePath = path.join(codexDir, `${path.basename(cleanName)}.config.toml`);
     const content = `# codex -p ${cleanName}\nmodel = "${cleanModel}"\nmodel_provider = "proxyroute"\n`;
-    await fs.writeFile(filePath, content, "utf-8");
+    await writeProfile(codexDir, filePath, content);
 
     return NextResponse.json({
       success: true,
@@ -105,8 +106,9 @@ export async function DELETE(request) {
       return NextResponse.json({ error: "Invalid profile name" }, { status: 400 });
     }
 
-    const filePath = path.join(getCodexDir(), `${cleanName}.config.toml`);
+    const filePath = path.join(getCodexDir(), `${path.basename(cleanName)}.config.toml`);
     try {
+      await assertProfileDirectory(getCodexDir(), path.dirname(filePath));
       await fs.unlink(filePath);
     } catch (err) {
       if (err.code === "ENOENT") {

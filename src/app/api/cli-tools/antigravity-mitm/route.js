@@ -1,3 +1,4 @@
+import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { audit } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
 import {
@@ -23,7 +24,7 @@ function normalizeMitmRouterBaseUrlInput(input) {
   if (input == null || String(input).trim() === "") {
     return DEFAULT_MITM_ROUTER_BASE;
   }
-  const t = String(input).trim().replace(/\/+$/, "");
+  const t = stripTrailingSlashes(String(input).trim());
   let u;
   try {
     u = new URL(t);

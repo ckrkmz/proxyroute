@@ -1,5 +1,6 @@
 "use server";
 
+import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
@@ -153,7 +154,7 @@ export async function POST(request) {
 
     if (typeof env.ANTHROPIC_BASE_URL !== "string" || !env.ANTHROPIC_BASE_URL.trim())
       return NextResponse.json({ error: "Endpoint required" }, { status: 400 });
-    const url = env.ANTHROPIC_BASE_URL.replace(/\/+$/, "");
+    const url = stripTrailingSlashes(env.ANTHROPIC_BASE_URL);
     env.ANTHROPIC_BASE_URL = url.endsWith("/v1") ? url : url + "/v1";
     const saved = currentSettings.env || {};
     if (env.ANTHROPIC_BASE_URL !== saved.ANTHROPIC_BASE_URL &&

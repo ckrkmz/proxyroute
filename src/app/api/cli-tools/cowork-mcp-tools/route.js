@@ -103,16 +103,23 @@ export async function POST(request) {
       return NextResponse.json({ error: "url required" }, { status: 400 });
     }
     // SSRF guard for remote callers; local host keeps self-hosted MCP servers.
-    const remote = !isLocalRequest(request);
+    let target;
+    try { target = new URL(url); } catch { return NextResponse.json({ error: "URL not allowed" }, { status: 400 }); }
+    if (!["https:", "http:"].includes(target.protocol) || target.username || target.password || target.hash) {
+      return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+    }
+    const local = isLocalRequest(request) && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
+    if (local && target.hostname === "localhost") target.hostname = "127.0.0.1";
+    const remote = !local;
     if (remote) {
       try {
-        await assertPublicUrlResolved(url, { requireResolution: true });
+        await assertPublicUrlResolved(target.href, { requireResolution: true });
       } catch {
         return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
       }
     }
     // Remote callers connect only to the address the guard approved (no DNS rebinding).
-    const result = await probeMcp(url, remote ? getPublicDispatcher() : undefined);
+    const result = await probeMcp(target, remote ? getPublicDispatcher() : undefined);
     return NextResponse.json(result);
   } catch (e) {
     return NextResponse.json({ error: e.message, tools: [] }, { status: 500 });
