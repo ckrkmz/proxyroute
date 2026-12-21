@@ -520,30 +520,20 @@ export class DevinCliExecutor extends BaseExecutor {
             );
             roleEmitted = true;
           }
-          emit(
-            `data: ${JSON.stringify({
-              id: responseId,
-              object: "chat.completion.chunk",
-              created,
-              model,
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    tool_calls: [
-                      {
-                        index: 0,
-                        id: toolCallId,
-                        type: "function",
-                        function: { name: toolName, arguments: argsStr },
-                      },
-                    ],
-                  },
-                  finish_reason: null,
-                },
-              ],
-            })}\n\n`
-          );
+          const toolCall = {
+            index: 0,
+            id: toolCallId,
+            type: "function",
+            function: { name: toolName, arguments: argsStr },
+          };
+          const chunk = {
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model,
+            choices: [{ index: 0, delta: { tool_calls: [toolCall] }, finish_reason: null }],
+          };
+          emit(`data: ${JSON.stringify(chunk)}\n\n`);
         };
 
         const finish = (error, finishReason = "stop") => {
