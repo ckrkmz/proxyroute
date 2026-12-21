@@ -1,0 +1,10 @@
+# Optional example. Set limits based on measured load before enabling.
+services:
+  proxyroute:
+    cpus: 2.0
+    mem_limit: 2g
+    pids_limit: 256
+  headroom:
+    cpus: 2.0
+    mem_limit: 3g
+    pids_limit: 256

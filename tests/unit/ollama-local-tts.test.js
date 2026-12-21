@@ -6,6 +6,11 @@ import { getTtsAdapter } from "../../open-sse/handlers/ttsProviders/index.js";
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 import { TTS_PROVIDER_CONFIG } from "../../src/shared/constants/ttsProviders.js";
 
+vi.mock("node:dns", () => ({
+  default: { promises: { lookup: async () => [{ address: "127.0.0.1", family: 4 }] } },
+}));
+
+
 const originalFetch = global.fetch;
 
 function mockOllamaAudioResponse() {
@@ -24,6 +29,7 @@ describe("Ollama Local TTS", () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+    vi.unstubAllEnvs();
   });
 
   it("posts to /v1/audio/speech with model, input, voice, and response_format", async () => {
@@ -87,6 +93,7 @@ describe("Ollama Local TTS", () => {
 
   it("resolves custom baseUrl from credentials when configured", async () => {
     mockOllamaAudioResponse();
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", "http://192.168.1.100:11434");
 
     await handleTtsCore({
       provider: "ollama-local",

@@ -165,14 +165,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Check out publishing Dockerfile
+      - name: Check out publishing Dockerfile and inventory verifier
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.workflow_sha }}
           path: workflow
           persist-credentials: false
           sparse-checkout: |
-            Dockerfile
+            /Dockerfile
+            /scripts/ops/docker-evidence.py
+          sparse-checkout-cone-mode: false
           fetch-depth: 1
 
       - name: Set up Docker Buildx
@@ -209,12 +211,13 @@ jobs:
       - name: Scan this platform digest before promoting it
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.70.0
           image-ref: ${{ env.GHCR_IMAGE }}@${{ steps.build.outputs.digest }}
           severity: HIGH,CRITICAL
           scanners: vuln
           exit-code: "1"
 
-      - name: Smoke-test platform image before publishing digest artifact
+      - name: Smoke-test platform image before recording inventory
         env:
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
@@ -248,21 +251,31 @@ jobs:
           docker logs "$container" || true
           exit 1
 
-      - name: Save image digest
+      - name: Generate and verify runtime SBOM for the tested platform digest
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+          SUFFIX: ${{ matrix.suffix }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          set -euo pipefail
-          test -n "$IMAGE_DIGEST"
-          mkdir -p "$RUNNER_TEMP/digests"
-          printf '%s\n' "$IMAGE_DIGEST" > "$RUNNER_TEMP/digests/${{ matrix.suffix }}.txt"
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="${GHCR_IMAGE}@${IMAGE_DIGEST}"
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "$PLATFORM"
+          dir="$RUNNER_TEMP/docker-sbom"
+          mkdir -p "$dir"
+          trivy image --image-src docker --offline-scan --format cyclonedx --output "$dir/$SUFFIX.cdx.json" "$image"
+          python3 -I workflow/scripts/ops/docker-evidence.py record "$dir" "$PLATFORM" "$VERSION" \
+            "$COMMIT" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$image" "$image_id"
 
-      - name: Upload image digest
+      - name: Upload tested platform inventory and digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-${{ matrix.suffix }}
-          path: ${{ runner.temp }}/digests/${{ matrix.suffix }}.txt
+          name: docker-sbom-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}-${{ matrix.suffix }}
+          path: ${{ runner.temp }}/docker-sbom/
           if-no-files-found: error
+          retention-days: 90
 
   publish:
     name: Publish and verify manifest
@@ -279,11 +292,20 @@ jobs:
       packages: write
 
     steps:
-      - name: Download platform digests
+      - name: Check out the inventory verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow
+          persist-credentials: false
+          sparse-checkout: /scripts/ops/docker-evidence.py
+          sparse-checkout-cone-mode: false
+
+      - name: Download platform inventories from this attempt
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digests-*
-          path: ${{ runner.temp }}/digests
+          pattern: docker-sbom-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/docker-sbom
           merge-multiple: true
 
       - name: Set up Docker Buildx
@@ -311,41 +333,29 @@ jobs:
       - name: Create and verify version manifest
         env:
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          digest_files=("$RUNNER_TEMP"/digests/*.txt)
-
-          if [[ "${#digest_files[@]}" -ne 2 ]]; then
-            echo "Expected two platform digests, found ${#digest_files[@]}" >&2
-            exit 1
-          fi
-
-          sources=()
-          for digest_file in "${digest_files[@]}"; do
-            digest="$(tr -d '\n' < "$digest_file")"
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "Invalid image digest in $digest_file: $digest" >&2
-              exit 1
-            fi
-            sources+=("${GHCR_IMAGE}@${digest}")
-          done
+          dir="$RUNNER_TEMP/docker-sbom"
+          run="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"
+          amd64="$(python3 -I workflow/scripts/ops/docker-evidence.py verify "$dir" linux/amd64 "$VERSION" \
+            "$COMMIT" "$GITHUB_WORKFLOW_SHA" "$run" "$GHCR_IMAGE")"
+          arm64="$(python3 -I workflow/scripts/ops/docker-evidence.py verify "$dir" linux/arm64 "$VERSION" \
+            "$COMMIT" "$GITHUB_WORKFLOW_SHA" "$run" "$GHCR_IMAGE")"
+          [[ "$amd64" != "$arm64" ]]
 
           docker buildx imagetools create \
             --tag "${GHCR_IMAGE}:${VERSION}" \
-            "${sources[@]}"
+            "$amd64" "$arm64"
 
           docker buildx imagetools inspect "${GHCR_IMAGE}:${VERSION}" | tee "$RUNNER_TEMP/version-manifest.txt"
           docker buildx imagetools inspect --raw "${GHCR_IMAGE}:${VERSION}" > "$RUNNER_TEMP/version-manifest.json"
 
-          expected=$'linux/amd64\nlinux/arm64'
-          actual="$(jq -r '[.manifests[] | select(.platform != null and .platform.os != null and .platform.architecture != null) | "\(.platform.os)/\(.platform.architecture)"] | sort | .[]' "$RUNNER_TEMP/version-manifest.json")"
-          if [[ "$actual" != "$expected" ]]; then
-            echo "Version manifest platforms do not match exactly:" >&2
-            printf '%s\n' "$actual" >&2
-            exit 1
-          fi
+          jq -e --arg amd64 "${amd64#*@}" --arg arm64 "${arm64#*@}" '
+            [.manifests[] | [.platform.os, .platform.architecture, .digest]] | sort
+            | . == [["linux","amd64",$amd64],["linux","arm64",$arm64]]
+          ' "$RUNNER_TEMP/version-manifest.json" >/dev/null
 
       - name: Smoke-test resolved version manifest
         env:

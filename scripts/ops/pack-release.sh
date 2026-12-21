@@ -46,8 +46,10 @@ name="proxyroute-$ver.tgz"
   NEXT_TELEMETRY_DISABLED=1 npm run cli:pack
   python3 -I scripts/ops/build-installer.py "$work/proxyroute-install.pyz" --check
   bash scripts/ops/test-update.sh "$name"
-  python3 -I scripts/ops/test-upgrade.py "$name"
+  node scripts/ops/lock-sbom.mjs generate "$work/evidence"
+  python3 -I scripts/ops/release-evidence.py record-recovery "$name" "$ver" "$work/evidence/recovery.json"
   python3 -I scripts/ops/test-upgrade.py --latest "$name"
+  node scripts/ops/lock-sbom.mjs verify "$work/evidence"
 )
 
 tar -tzf "$tree/$name" > "$work/contents"
@@ -67,6 +69,12 @@ install -d -m 0700 -- "$state"
 if git -C "$state" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   die 'Release state must be outside any repository.'
 fi
+evidence="$state/$ver-$sha-$digest"
+if [[ ! -e "$evidence" ]]; then
+  mkdir -m 0700 -- "$evidence"
+  install -m 0600 -- "$work/evidence/"*.json "$evidence/"
+fi
+echo "Local recovery and lock inventories: $evidence"
 manifest_tmp="$(mktemp "$state/.manifest.XXXXXXXX")"
 printf '%s %s\n' "$sha" "$digest" > "$manifest_tmp"
 chmod 0600 -- "$manifest_tmp"

@@ -1,4 +1,5 @@
 import { requireDashboardAdmin } from "@/dashboardGuard";
+import { BROKER_BINDING_ERROR, isBrokerKey, validBrokerConnection } from "open-sse/utils/credentialBroker.js";
 import { getPinnedKeysByConnection } from "@/lib/db/index.js";
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { validWeight } from "@/shared/constants/accountRouting";
@@ -14,6 +15,7 @@ import { APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { assertConnectionProviderUrls, providerUrlPolicyError, resolveProxyTarget } from "@/lib/network/providerUrlPolicy.js";
 
 export const dynamic = "force-dynamic";
 
@@ -185,6 +187,13 @@ async function postHandler(request) {
       connectionProxyUrl: proxyConfig.connectionProxyUrl,
       connectionNoProxy: proxyConfig.connectionNoProxy,
     };
+    if (isBrokerKey(apiKey) && !validBrokerConnection(apiKey, mergedProviderSpecificData, provider)) {
+      return NextResponse.json({ error: BROKER_BINDING_ERROR }, { status: 400 });
+    }
+    await assertConnectionProviderUrls(provider, mergedProviderSpecificData);
+    if (mergedProviderSpecificData.connectionProxyEnabled) {
+      await resolveProxyTarget(mergedProviderSpecificData.connectionProxyUrl, { requireResolution: false });
+    }
 
     if (proxyPoolId !== null) {
       mergedProviderSpecificData.proxyPoolId = proxyPoolId;
@@ -212,6 +221,8 @@ async function postHandler(request) {
       { status: 201 },
     );
   } catch (error) {
+    const blocked = providerUrlPolicyError(error);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
     if (error?.code === "PROVIDER_NAME_CONFLICT") {
       return NextResponse.json(
         { error: error.message, code: error.code, existingId: error.existingId, existingName: error.existingName },

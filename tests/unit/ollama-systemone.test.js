@@ -42,7 +42,7 @@ describe("Ollama System One providers", () => {
 });
 
 describe("handleSystemoneCore request", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
   async function call(provider, model, credentials) {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
@@ -58,6 +58,7 @@ describe("handleSystemoneCore request", () => {
   }
 
   it("posts to <host>/v1/systemone for Ollama Local without OpenCode header", async () => {
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", "http://192.168.1.5:11434");
     const r = await call("ollama-local", "clef-flash", { providerSpecificData: { baseUrl: "http://192.168.1.5:11434/" } });
     expect(r.url).toBe("http://192.168.1.5:11434/v1/systemone");
     expect(r.headers["x-opencode-session"]).toBeUndefined();

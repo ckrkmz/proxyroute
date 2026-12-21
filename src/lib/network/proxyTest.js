@@ -1,92 +1,38 @@
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { proxyAwareFetch } from "../../../open-sse/utils/proxyFetch.js";
+import { providerUrlPolicyError } from "./providerUrlPolicy.js";
 
-const DEFAULT_TEST_URL = "https://google.com/";
+const DEFAULT_TEST_URL = "https://www.google.com/";
 const DEFAULT_TIMEOUT_MS = 8000;
 
-function getErrorMessage(err) {
-  if (!err) return "Unknown error";
-  const base = err?.message || String(err);
-  const causeCode = err?.cause?.code || err?.code;
-  const causeMessage = err?.cause?.message;
-
-  if (causeMessage && causeMessage !== base) {
-    return causeCode ? `${base}: ${causeMessage} (${causeCode})` : `${base}: ${causeMessage}`;
-  }
-
-  if (causeCode && !base.includes(causeCode)) {
-    return `${base} (${causeCode})`;
-  }
-
-  return base;
-}
-
-function normalizeString(value) {
-  if (value === undefined || value === null) return "";
-  return String(value).trim();
-}
-
-export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, redirect } = {}) {
-  const normalizedProxyUrl = normalizeString(proxyUrl);
-  if (!normalizedProxyUrl) {
+export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs } = {}) {
+  if (typeof proxyUrl !== "string" || !proxyUrl.trim()) {
     return { ok: false, status: 400, error: "proxyUrl is required" };
   }
 
-  const normalizedTestUrl = normalizeString(testUrl) || DEFAULT_TEST_URL;
-  const timeoutMsRaw = Number(timeoutMs);
-  const normalizedTimeoutMs =
-    Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0
-      ? Math.min(timeoutMsRaw, 30000)
-      : DEFAULT_TIMEOUT_MS;
-
-  let dispatcher;
-
+  const suppliedTarget = typeof testUrl === "string" && testUrl.trim();
+  const url = suppliedTarget || DEFAULT_TEST_URL;
+  const timeout = Number(timeoutMs);
+  const signal = AbortSignal.timeout(Number.isFinite(timeout) && timeout > 0 ? Math.max(1, Math.floor(Math.min(timeout, 30000))) : DEFAULT_TIMEOUT_MS);
+  const startedAt = Date.now();
   try {
-    try {
-      dispatcher = new ProxyAgent({ uri: normalizedProxyUrl });
-    } catch (err) {
-      return {
-        ok: false,
-        status: 400,
-        error: `Invalid proxy URL: ${err?.message || String(err)}`,
-      };
-    }
-
-    const controller = new AbortController();
-    const startedAt = Date.now();
-    const timer = setTimeout(() => controller.abort(), normalizedTimeoutMs);
-
-    try {
-      const res = await undiciFetch(normalizedTestUrl, {
-        method: "HEAD",
-        dispatcher,
-        signal: controller.signal,
-        redirect,
-        headers: {
-          "User-Agent": "ProxyRoute",
-        },
-      });
-
-      return {
-        ok: res.ok || (redirect === "manual" && res.status >= 300 && res.status < 400),
-        status: res.status,
-        statusText: res.statusText,
-        url: normalizedTestUrl,
-        elapsedMs: Date.now() - startedAt,
-      };
-    } catch (err) {
-      const message =
-        err?.name === "AbortError"
-          ? "Proxy test timed out"
-          : getErrorMessage(err);
-      return { ok: false, status: 500, error: message };
-    } finally {
-      clearTimeout(timer);
-    }
-  } finally {
-    try {
-      await dispatcher?.close?.();
-    } catch {
-      // ignore
-    }
+    // The fixed health target is trusted. A dashboard-supplied target must
+    // pass the same destination policy and CONNECT protections as inference.
+    const response = await proxyAwareFetch(url, {
+      method: "HEAD", redirect: "manual", signal, singleAttempt: true,
+      headers: { "User-Agent": "ProxyRoute" },
+    }, { enabled: true, url: proxyUrl, strictProxy: true, guardProviderUrl: Boolean(suppliedTarget) });
+    await response.body?.cancel().catch(() => {});
+    const ok = response.ok || (!suppliedTarget && response.status >= 300 && response.status < 400);
+    return {
+      ok, status: response.status, statusText: response.statusText,
+      elapsedMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    const blocked = providerUrlPolicyError(error);
+    if (blocked) return { ok: false, status: 400, error: blocked };
+    return {
+      ok: false, status: 502,
+      error: signal.aborted ? "Proxy test timed out" : "Proxy request failed",
+    };
   }
 }

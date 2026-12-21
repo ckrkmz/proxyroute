@@ -30,11 +30,11 @@ import { testSingleConnection } from "@/app/api/providers/[id]/test/testUtils.js
 import { POST as gitlab } from "@/app/api/oauth/gitlab/pat/route.js";
 import { POST as validate } from "@/app/api/providers/validate/route.js";
 import { POST as mimo } from "@/app/api/oauth/xiaomi-mimo/api-key/route.js";
-import { hasConfigurableProviderBase } from "@/lib/network/providerUrlPolicy.js";
+import { builtinLoopbackProvider, hasConfigurableProviderBase } from "@/lib/network/providerUrlPolicy.js";
 import { proxyAwareFetch, resetDirectDispatchersForTests } from "open-sse/utils/proxyFetch.js";
 
 const base = "https://provider.example.test/v1";
-const resolved = { address: "192.0.2.1", family: 4 };
+const resolved = { address: "93.184.216.34", family: 4 };
 const loopback = { address: "::1", family: 6 };
 const reserved = { address: "::", family: 6 };
 const endpoint = "https://router.example.test/";
@@ -55,7 +55,7 @@ const probes = [["gitlab", gitlab], ["azure", validate], ["mimo", mimo]];
 beforeEach(() => {
   vi.resetAllMocks();
   resetDirectDispatchersForTests();
-  vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", "");
+  vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", undefined);
   vi.stubEnv("NO_PROXY", "*");
   vi.spyOn(dns.promises, "lookup").mockResolvedValue([resolved]);
   vi.stubGlobal("fetch", vi.fn());
@@ -83,7 +83,7 @@ describe("saved provider URLs", () => {
   it("allows a private compatible URL when the operator opts in", async () => {
     mocks.read.mockResolvedValue(connection("openai-compatible-a"));
     dns.promises.lookup.mockResolvedValue([loopback]);
-    vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", "true");
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", new URL(base).origin);
     const response = await PUT(request({ providerSpecificData: { baseUrl: base } }, "PUT"), context);
     expect(response.status).toBe(200);
     expect(mocks.update).toHaveBeenCalledWith("connection", { providerSpecificData: { baseUrl: base } });
@@ -127,7 +127,7 @@ describe("configurable inference dispatch", () => {
   });
 
   it("permits loopback with opt-in but always rejects an unspecified socket answer", async () => {
-    vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", "true");
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", new URL(base).origin);
     socketAnswer(loopback);
     expect((await proxyAwareFetch(base, {}, guarded)).ok).toBe(true);
     socketAnswer(reserved);
@@ -145,12 +145,14 @@ describe("configurable inference dispatch", () => {
     expect(mocks.transport).toHaveBeenCalledExactlyOnceWith(base, expect.objectContaining({ redirect: "manual" }));
   });
 
-  it("keeps the built-in local provider on its existing transport", async () => {
+  it("only grants stock Ollama a loopback exception", async () => {
     mocks.transport.mockResolvedValue(new Response(null, { status: 200 }));
+    dns.promises.lookup.mockResolvedValue([loopback]);
+    const builtinLoopback = builtinLoopbackProvider("ollama-local");
+    expect((await proxyAwareFetch("http://localhost:11434/api/chat", {}, { builtinLoopback })).ok).toBe(true);
     const guardProviderUrl = hasConfigurableProviderBase("ollama-local", { baseUrl: base });
-    expect((await proxyAwareFetch(`http://[${loopback.address}]/`, {}, { guardProviderUrl })).ok).toBe(true);
-    expect(mocks.agent.mock.lastCall[0].connect.lookup).toBeUndefined();
-    expect(dns.promises.lookup).not.toHaveBeenCalled();
+    await expect(proxyAwareFetch(base, {}, { guardProviderUrl })).rejects.toThrow("internal host");
+    expect(mocks.transport).toHaveBeenCalledTimes(1);
   });
 });
 

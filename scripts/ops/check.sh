@@ -9,6 +9,10 @@ cd "$root/tests"
 env -i PATH="$PATH" HOME="$scratch/home" DATA_DIR="$scratch/data" \
   ./node_modules/.bin/vitest run \
     unit/headroom*.test.js \
+    unit/{route-matrix,security-g2-model-discovery}.test.js \
+    unit/{credential-broker-isolation-116,ollama-local-embeddings,ollama-local-tts,ollama-systemone,search-ssrf-guard}.test.js \
+    unit/{security-center,dashboard-session-policy-116,log-privacy-116,log-scrub-116,management-request-validation,management-routes,outbound-url-policy}.test.js \
+    unit/{api-key-detail,api-key-visibility-guidance,oidc-ssrf-guard,provider-probe-ssrf,security-g3-provider-urls,security-g5-proxy-tls,security-g5-relay-proxy,ssrf-guard-hardening}.test.js \
     unit/{codeql-hardening,cowork-mcp-ssrf-guard,ssrf-followups,ssrf-dns-rebinding,hermes-profiles,hermes-yaml,security-g3-relays,minimax-code-usage}.test.js \
     unit/{gateway-key-rotation,cli-tools-api-key-resolution,budget-reservations,budget-inference-routes,managed-install-update,releaseUpdate,usage-api-key-attribution,security-audit,key-policy,dashboard-guard,db-migration-chain,key-access-migration,key-access,key-access-handlers,db-concurrent,request-details-redaction,log-retention,disk-space,trusted-proxies,default-password,driver-sqljs-policy,custom-server-peer-headers,local-request-peer-trust-3294,standalone-assets}.test.js \
     unit/{reset-claims,reset-credit-auto-use,combo-capabilities,combo-autoswitch,combo-smart-router,combo-empty-failover,combo-fusion,combo-routing,combo-request-scoped-fallback,account-fallback-4xx,model-routing,live-routes,lazy-runtime-esm-entry}.test.js \
@@ -17,6 +21,7 @@ env -i PATH="$PATH" HOME="$scratch/home" DATA_DIR="$scratch/data" \
     translator/{coverage-all-models,format-roundtrip,golden-request}.test.js
 python3 -I "$root/scripts/ops/build-installer.py" "$scratch/proxyroute-install.pyz" --check
 python3 -I "$root/scripts/ops/test-install.py"
+python3 -I "$root/scripts/ops/test-deployment-hardening.py"
 python3 -I "$root/scripts/ops/test-nginx-migration.py"
 bash "$root/scripts/ops/test-update.sh"
 bash "$root/scripts/ops/test-release-gate.sh"

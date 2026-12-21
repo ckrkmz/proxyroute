@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Toggle, Tooltip } from "@/shared/components";
 import { getCurrentLocale, translate } from "@/i18n/runtime";
-import { maskKey } from "@/shared/utils/apiKeyList";
+import { useDashboardKeyAuth } from "@/shared/components/DashboardKeyAuth";
 import { KeyEditButton, KeyEditForm } from "./KeyOwnership";
 import KeyAccessControls from "./KeyAccessControls";
 import KeyAccounts from "./KeyAccounts";
@@ -79,8 +79,6 @@ export default function KeyDetail({
   now,
   windows,
   reloadQuotas,
-  visibleKeys,
-  toggleKeyVisibility,
   copied,
   copy,
   onToggle,
@@ -90,7 +88,47 @@ export default function KeyDetail({
   onAccess,
   onRestrict,
 }) {
-  const showing = visibleKeys.has(apiKey.id);
+  const withStepUp = useDashboardKeyAuth();
+  const [revealed, setRevealed] = useState(null);
+  const [keyError, setKeyError] = useState("");
+  const [revealing, setRevealing] = useState(false);
+  const showing = revealed?.keyVersion === apiKey.keyVersion && Boolean(revealed?.key);
+
+  useEffect(() => {
+    if (!revealed) return;
+    const timer = setTimeout(() => setRevealed(null), 30_000);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+
+  async function reveal(copyOnly = false) {
+    if (showing) {
+      if (copyOnly) copy(revealed.key, apiKey.id);
+      else setRevealed(null);
+      return;
+    }
+    setKeyError("");
+    setRevealing(true);
+    try {
+      const res = await withStepUp(() => fetch(`/api/keys/${encodeURIComponent(apiKey.id)}/reveal`, {
+        method: "POST",
+        cache: "no-store",
+      }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.key) {
+        setKeyError(data.error || "Could not reveal key");
+        return;
+      }
+      if (data.keyVersion !== apiKey.keyVersion) {
+        onSaved({ keyVersion: data.keyVersion });
+      }
+      setRevealed(data);
+      if (copyOnly) copy(data.key, apiKey.id);
+    } catch {
+      setKeyError("Could not reveal key");
+    } finally {
+      setRevealing(false);
+    }
+  }
   const [editing, setEditing] = useState(false);
   return (
     <div className="min-w-0 space-y-3">
@@ -138,19 +176,22 @@ export default function KeyDetail({
         {editing && <KeyEditForm apiKey={apiKey} onSaved={onSaved} onClose={() => setEditing(false)} />}
         <div className="mt-4 flex items-center gap-1 rounded-[8px] border border-border bg-bg px-3 py-1">
           <code className="min-w-0 flex-1 break-all text-xs">
-            {showing ? apiKey.key : maskKey(apiKey.key)}
+            {showing ? revealed.key : "••••••••"}
           </code>
           <IconButton
             label={showing ? "Hide key" : "Show key"}
             icon={showing ? "visibility_off" : "visibility"}
-            onClick={() => toggleKeyVisibility(apiKey.id)}
+            disabled={revealing}
+            onClick={() => reveal()}
           />
           <IconButton
             label="Copy"
             icon={copied === apiKey.id ? "check" : "content_copy"}
-            onClick={() => copy(apiKey.key, apiKey.id)}
+            disabled={revealing}
+            onClick={() => reveal(true)}
           />
         </div>
+        {keyError && <p role="alert" className="mt-2 text-xs text-danger">{keyError}</p>}
       </header>
       {isAdmin && <Usage rows={usage} id={apiKey.id} />}
       <KeyAccounts

@@ -1,3 +1,5 @@
+import { LOCAL_PROVIDER_ORIGINS } from "../../config/localProviders.js";
+
 // Self-hosted, OpenAI-compatible text-to-speech (Kokoro-FastAPI, openedai-speech,
 // vLLM-served TTS, ...) — the TTS counterpart of selfhosted-stt.
 //
@@ -36,7 +38,7 @@ export default {
   ttsConfig: {
     // Overridden per connection by providerSpecificData.baseUrl; this default
     // only makes the provider usable on a same-host deployment.
-    baseUrl: "http://localhost:8880",
+    baseUrl: LOCAL_PROVIDER_ORIGINS["selfhosted-tts"],
     defaultModel: "kokoro",
     authType: "apikey",
     format: "openai-speech",

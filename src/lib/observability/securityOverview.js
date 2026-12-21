@@ -1,0 +1,82 @@
+import { lstat } from "node:fs/promises";
+import path from "node:path";
+import { recoveryEvidence } from "./recoveryEvidence.js";
+import { getDashboardSessionPolicy } from "../auth/dashboardSessionPolicy.js";
+import { logRetentionDays } from "../db/logRetention.js";
+import ingress from "../../../public-ingress.cjs";
+
+async function privatePath(file, directory) {
+  if (process.platform === "win32") return null;
+  try {
+    const s = await lstat(file);
+    return (directory ? s.isDirectory() : s.isFile() && s.nlink === 1) &&
+      !(s.mode & 0o077) && s.uid === process.getuid();
+  } catch { return null; }
+}
+
+// Return only enumerated states, counts and timestamps. In particular never pass through
+// settings, key references, hostnames, identity claims, audit targets or raw errors.
+export async function securityOverview({ db, settings, directory, transport, env = process.env, now = Date.now() }) {
+  const publicMode = Boolean(env.PROXYROUTE_PUBLIC_HOST);
+  const keyDir = env.PROXYROUTE_PROVIDER_KEY_DIR || path.join(directory, "provider-keys");
+  const ref = db.get("SELECT value FROM _meta WHERE key='providerKek'")?.value ?? "";
+  const version = Number(/^([1-9][0-9]{0,8}):/.exec(ref)?.[1]) || null;
+  const vault = ref.endsWith(":vault");
+  const [recovery, ...modes] = await Promise.all([
+    recoveryEvidence(directory, now),
+    privatePath(directory, true), privatePath(path.join(directory, "db"), true),
+    privatePath(path.join(directory, "db/data.sqlite"), false),
+    privatePath(path.join(directory, "key-encryption-key"), false),
+    privatePath(keyDir, true),
+    version ? privatePath(path.join(keyDir, "v" + version + (vault ? ".vault" : ".key")), false) : null,
+  ]);
+  const checks = [];
+  function check(name, result, advice) {
+    checks.push({ name, state: result == null ? "unknown" : result ? "ok" : "review", advice });
+  }
+  check("Dashboard login", settings.requireLogin === true, "Require sign-in before granting administrative access.");
+  check("Gateway keys", settings.requireApiKey === true, "Require a gateway key for inference.");
+  check("Password MFA", settings.adminFactor ? true : settings.authMode === "sso" ? null : false,
+    "Enable two-step verification for passwords. Verify SSO factors with your identity provider.");
+  check("Dashboard connection", transport === "https" || transport === "loopback",
+    "Use HTTPS or a private loopback connection through SSH.");
+  check("Public API profile", publicMode ? !ingress.publicPolicyError(settings) &&
+    !!env.PROXYROUTE_PEER_TOKEN && !!env.PROXYROUTE_BIND_HOST && !env.TRUSTED_PROXIES?.trim() : null,
+    publicMode ? "Check local TLS proxy and public API settings." : "Private profile. Verify exposure at the firewall or reverse proxy.");
+  check("TLS verification", env.NODE_TLS_REJECT_UNAUTHORIZED !== "0", "Enable outbound certificate checks.");
+  check("Private destinations", env.ALLOW_PRIVATE_PROVIDER_URLS !== "true" &&
+    !env.PROXYROUTE_PRIVATE_PROVIDER_ORIGINS && !env.PROXYROUTE_PRIVATE_PROXY_ORIGINS,
+    "Review private provider and proxy exceptions with your operator.");
+  check("Body capture", !(Date.parse(settings.debugBodyLoggingUntil) > now), "End debug logging after diagnostics.");
+  check("Service account", process.getuid ? process.getuid() !== 0 : null, "Run under a dedicated unprivileged user.");
+  check("Data and key permissions", modes.includes(false) ? false : modes.includes(null) ? null : true,
+    "Review ownership and permissions on data, SQLite and key storage. Check ACLs separately.");
+  check("Provider key storage", version ? vault || !isInside(directory, keyDir) : null,
+    "Keep versioned provider keys outside data backups. Verify independent recovery.");
+  const gateway = db.get(`SELECT count(*) AS total, count(CASE WHEN key_ciphertext GLOB 'v1:*:*'
+    AND length(key_verifier)=64 THEN 1 END) AS complete FROM apiKeys`);
+  const providers = db.get(`SELECT count(*) AS total, count(CASE WHEN json_valid(data) THEN
+    CASE WHEN json_extract(data, '$.sealed') GLOB ? THEN 1 END END) AS complete FROM providerConnections`,
+    ["v1:" + version + ":?*"]);
+  check("Gateway encryption metadata", gateway.total ? gateway.complete === gateway.total : null,
+    gateway.total ? "Review legacy or incomplete gateway key records." : "No gateway keys stored.");
+  check("Provider encryption metadata", providers.total ? !!version && providers.complete === providers.total : null,
+    providers.total ? "Check the provider key version and migration status." : "No provider connections stored.");
+  const activity = db.get(`SELECT
+    count(CASE WHEN action IN ('login','security.reauth','session.reauth') AND result='failure' THEN 1 END) AS failures,
+    count(CASE WHEN action='key.rotate' AND result='success' THEN 1 END) AS rotations,
+    count(CASE WHEN action IN ('db.export','db.import') AND result='success' THEN 1 END) AS transfers
+    FROM auditLog WHERE timestamp BETWEEN ? AND ?`, [new Date(now - 86400000).toISOString(), new Date(now).toISOString()]);
+  return {
+    checkedAt: now, checks, activity, recovery, session: getDashboardSessionPolicy(env),
+    retentionDays: logRetentionDays(settings.auditRetentionDays),
+    providerVersion: version, providerMode: vault ? "Vault" : "File",
+    brokerConfigured: Boolean(env.PROXYROUTE_BROKER_SOCKET),
+    publicMode, transport: ["https","loopback"].includes(transport) ? transport : "unknown",
+  };
+}
+
+function isInside(parent, child) {
+  const relative = path.relative(parent, child);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+}

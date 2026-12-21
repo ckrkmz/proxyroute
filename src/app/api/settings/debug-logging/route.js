@@ -1,21 +1,28 @@
 import { requireDashboardAdmin } from "@/dashboardGuard";
 import { audit } from "@/lib/observability/audit";
 import { updateDebugCaptureWindow } from "@/lib/db/index.js";
+import { managementJson, withManagementRoute } from "@/lib/http/managementRoute.js";
+import { integer, readJsonObject, validateObject } from "@/lib/http/requestValidation.js";
 
-async function change(request, enable) {
-  const denied = await requireDashboardAdmin(request, { requireCredential: true });
-  if (denied) return denied;
-  let until = null;
-  if (enable) {
-    const body = await request.json().catch(() => null);
-    if (!Number.isInteger(body?.minutes) || body.minutes < 1 || body.minutes > 1440)
-      return Response.json({ error: "minutes must be an integer from 1 to 1440" }, { status: 400 });
-    until = new Date(Date.now() + body.minutes * 60_000).toISOString();
-  }
-  await updateDebugCaptureWindow(until);
-  await audit(request, enable ? "debug.enable" : "debug.disable");
-  return Response.json({ debugBodyLoggingUntil: until }, { headers: { "Cache-Control": "no-store" } });
+const invalidMinutes = "minutes must be an integer from 1 to 1440";
+const captureWindow = { minutes: integer(1, 1440) };
+
+function change(enable) {
+  const action = enable ? "debug.enable" : "debug.disable";
+  return withManagementRoute(action, async request => {
+    const denied = await requireDashboardAdmin(request, { requireCredential: true });
+    if (denied) return denied;
+    let until = null;
+    if (enable) {
+      const body = await readJsonObject(request, { requireJson: false, invalidMessage: invalidMinutes });
+      const { minutes } = validateObject(body, captureWindow, invalidMinutes);
+      until = new Date(Date.now() + minutes * 60_000).toISOString();
+    }
+    await updateDebugCaptureWindow(until);
+    await audit(request, action);
+    return managementJson({ debugBodyLoggingUntil: until });
+  });
 }
 
-export const POST = request => change(request, true);
-export const DELETE = request => change(request, false);
+export const POST = change(true);
+export const DELETE = change(false);

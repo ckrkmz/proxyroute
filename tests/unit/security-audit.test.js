@@ -71,13 +71,12 @@ describe("AUDIT-003: Proxy URL validation", () => {
     delete process.env.NO_PROXY;
   });
 
-  it("source should contain validateProxyUrl function", () => {
+  it("outbound environment uses the centralized proxy URL policy", () => {
     const source = fs.readFileSync(
       path.resolve(REPO_ROOT, "src/lib/network/outboundProxy.js"),
       "utf-8"
     );
-    expect(source).toContain("function validateProxyUrl");
-    expect(source).toContain("ALLOWED_PROXY_SCHEMES");
+    expect(source).toContain("assertProxyConfigUrl(proxyUrl)");
   });
 
   it("should accept valid http proxy URLs", async () => {

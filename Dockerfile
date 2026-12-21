@@ -78,10 +78,11 @@ COPY --from=builder /app/node_modules/node-machine-id ./node_modules/node-machin
 RUN apk upgrade --no-cache && apk add --no-cache ffmpeg && \
   rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
   rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg && \
-  mkdir -p /app/data /app/data-home && chown node:node /app/data /app/data-home && \
-  chmod 700 /app/data /app/data-home
+  mkdir -p /app/data /app/data-home /app/.next/cache && \
+  chown node:node /app/data /app/data-home /app/.next/cache && \
+  chmod 700 /app/data /app/data-home /app/.next/cache
 
-USER node
+USER 1000:1000
 COPY scripts/ops/setup-password.mjs ./setup-password.mjs
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||20128)+'/api/health').then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))"]

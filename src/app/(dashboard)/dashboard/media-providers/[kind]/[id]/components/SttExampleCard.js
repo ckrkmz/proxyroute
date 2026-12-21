@@ -1,5 +1,6 @@
 "use client";
 
+import LoadStoredGatewayKey from "@/shared/components/LoadStoredGatewayKey";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { getProviderAlias } from "@/shared/constants/providers";
@@ -41,10 +42,6 @@ export function SttExampleCard({ providerId }) {
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
@@ -173,6 +170,7 @@ export function SttExampleCard({ providerId }) {
 
         {/* API Key */}
         <Row label="API Key">
+          <LoadStoredGatewayKey onLoaded={key => setApiKey(key.key)} />
           <span className="px-3 py-1.5 text-[13px] font-mono text-text-main bg-bg-alt rounded-[8px] truncate block">
             {apiKey ? `${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}` : <span className="text-text-muted italic">No key configured</span>}
           </span>

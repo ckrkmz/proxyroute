@@ -1,5 +1,5 @@
 import { format } from "node:util";
-import { redactLogValue } from "./observability/logPrivacy.js";
+import { logText, redactLogValue } from "./observability/logPrivacy.js";
 import { EventEmitter } from "events";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config.js";
 
@@ -47,9 +47,13 @@ function scheduleFlush() {
 // split credentials such as console.warn("Bearer %s", token).
 function safeLine(args) {
   try {
-    const parts = args.map(arg => arg instanceof Error ? arg.stack || arg.message :
-      typeof arg === "object" ? redactLogValue(arg) : arg);
-    return redactLogValue(format(...parts).replace(ANSI_RE, ""));
+    const parts = args.map(arg => {
+      if (typeof arg === "string") return arg.replace(ANSI_RE, "");
+      if (typeof arg === "object" || typeof arg === "function" || typeof arg === "symbol")
+        return redactLogValue(arg);
+      return arg;
+    });
+    return logText(format(...parts).replace(ANSI_RE, ""));
   } catch { return "[REDACTED]"; }
 }
 
@@ -94,6 +98,9 @@ export function getConsoleLogs() {
 
 export function clearConsoleLogs() {
   state.logs = [];
+  state.pendingLines = [];
+  if (state.flushTimer) clearTimeout(state.flushTimer);
+  state.flushTimer = null;
   state.emitter.emit("clear");
 }
 

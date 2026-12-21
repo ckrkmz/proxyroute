@@ -1,6 +1,8 @@
 // OpenAI TTS — model format: "tts-model/voice"
 import { Buffer } from "node:buffer";
 import { PROVIDER_MEDIA } from "../../providers/index.js";
+import { fetchProviderUrl } from "../../../src/lib/network/providerUrlPolicy.js";
+import { FETCH_CONNECT_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 
 const DEFAULT_TTS_MODEL = PROVIDER_MEDIA["openai"]?.ttsConfig?.defaultModel;
 
@@ -18,8 +20,10 @@ export default {
     }
 
     const baseUrl = (credentials.baseUrl || "https://api.openai.com").replace(/\/+$/, "");
-    const res = await fetch(`${baseUrl}/v1/audio/speech`, {
+    const fetchUpstream = credentials.baseUrl ? fetchProviderUrl : fetch;
+    const res = await fetchUpstream(`${baseUrl}/v1/audio/speech`, {
       method: "POST",
+      ...(credentials.baseUrl && { signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }),
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${credentials.apiKey}` },
       body: JSON.stringify({ model: ttsModel, voice, input: text }),
     });

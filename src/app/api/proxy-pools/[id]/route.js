@@ -6,7 +6,8 @@ import {
   getProxyPoolById,
   updateProxyPool,
 } from "@/models";
-import { toProxyPoolResponse } from "@/lib/network/relayAuth.js";
+import { RELAY_POOL_TYPES, toProxyPoolResponse } from "@/lib/network/relayAuth.js";
+import { providerUrlPolicyError, resolveProxyTarget } from "@/lib/network/providerUrlPolicy.js";
 
 function normalizeProxyPoolUpdate(body = {}) {
   const updates = {};
@@ -88,10 +89,18 @@ export async function PUT(request, { params }) {
     if (Object.hasOwn(normalized.updates, "proxyUrl")) {
       normalized.updates.proxyUrl = restoreUrlUserinfo(normalized.updates.proxyUrl, existing.proxyUrl);
     }
+    if (Object.hasOwn(normalized.updates, "proxyUrl") || Object.hasOwn(normalized.updates, "type") ||
+        normalized.updates.isActive === true) {
+      await resolveProxyTarget(normalized.updates.proxyUrl ?? existing.proxyUrl, {
+        relay: RELAY_POOL_TYPES.has(normalized.updates.type ?? existing.type), requireResolution: false,
+      });
+    }
     const updated = await updateProxyPool(id, normalized.updates);
     return NextResponse.json({ proxyPool: toProxyPoolResponse(updated) });
   } catch (error) {
     if (error instanceof MaskedSecretError) return NextResponse.json({ error: error.message }, { status: 400 });
+    const blocked = providerUrlPolicyError(error);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
     console.log("Error updating proxy pool:", error);
     return NextResponse.json({ error: "Failed to update proxy pool" }, { status: 500 });
   }

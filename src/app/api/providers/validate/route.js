@@ -1,9 +1,9 @@
-import { checkBroker, isBrokerKey } from "open-sse/utils/credentialBroker.js";
+import { checkBroker, isBrokerKey, supportsBrokerProvider } from "open-sse/utils/credentialBroker.js";
 import { NextResponse } from "next/server";
 import { ACCEPT_ENCODING } from "open-sse/utils/zstdCompat.js";
 import { getProviderNodeById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider, AI_PROVIDERS } from "@/shared/constants/providers";
-import { assertProviderBaseUrl, fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { assertProviderBaseUrl, builtinLoopbackProvider, fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, resolveXiaomiTokenplanBaseUrl, PROVIDERS } from "open-sse/config/providers.js";
 import { openaiToCommandCodeRequest } from "open-sse/translator/request/openai-to-commandcode.js";
@@ -112,14 +112,17 @@ export async function POST(request) {
 
     // Validate with each provider
     try {
+      if (isBrokerKey(apiKey)) {
+        const node = supportsBrokerProvider(provider) ? await getProviderNodeById(provider) : null;
+        return NextResponse.json(await checkBroker(apiKey, node, { provider, signal: request.signal }));
+      }
       if (isOpenAICompatibleProvider(provider)) {
         const node = await getProviderNodeById(provider);
         if (!node) {
           return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
         }
-        if (isBrokerKey(apiKey)) return NextResponse.json(await checkBroker(apiKey, node));
         const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
-        const res = await fetch(modelsUrl, {
+        const res = await fetchProviderUrl(modelsUrl, {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
         isValid = res.ok;
@@ -136,7 +139,7 @@ export async function POST(request) {
           return NextResponse.json({ error: "Custom Embedding node not found" }, { status: 404 });
         }
         const baseUrl = node.baseUrl?.replace(/\/$/, "");
-        const modelsRes = await fetch(`${baseUrl}/models`, {
+        const modelsRes = await fetchProviderUrl(`${baseUrl}/models`, {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
         if (modelsRes.ok) {
@@ -147,7 +150,7 @@ export async function POST(request) {
           return NextResponse.json({ valid: false, error: "Invalid API key" });
         }
         // Fallback: probe /embeddings with a common test model — many providers lack /models
-        const embedRes = await fetch(`${baseUrl}/embeddings`, {
+        const embedRes = await fetchProviderUrl(`${baseUrl}/embeddings`, {
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({ model: "test", input: "ping" }),
@@ -174,7 +177,7 @@ export async function POST(request) {
         const messagesUrl = `${normalizedBase}/v1/messages`;
         const model = node.defaultModel || "claude-3-haiku-20240307";
 
-        const res = await fetch(messagesUrl, {
+        const res = await fetchProviderUrl(messagesUrl, {
           method: "POST",
           headers: {
             "x-api-key": apiKey,
@@ -437,7 +440,10 @@ export async function POST(request) {
           };
           const headers = {};
           if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
-          const res = await fetch(endpoints[provider], { headers, signal: AbortSignal.timeout(8000) });
+          const options = { headers, signal: AbortSignal.timeout(8000) };
+          const res = provider === "ollama-local"
+            ? await fetchProviderUrl(endpoints[provider], options, { builtinLoopback: builtinLoopbackProvider(provider, providerSpecificData) })
+            : await fetch(endpoints[provider], options);
           // xai returns 400 for bad key, 403 for valid-but-no-credit. Other providers use 401.
           if (provider === "xai") {
             isValid = res.status === 200 || res.status === 403;

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { checkBroker, isBrokerKey } from "open-sse/utils/credentialBroker.js";
+import { assertProviderBaseUrl, fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
 
 // A probe sends provider credentials. Do not forward them to redirect targets.
 const fetchProbe = (url, init) => fetchProviderUrl(url, { ...init, redirect: "error" });
@@ -37,11 +38,17 @@ const getChatErrorMessage = (status) => {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { baseUrl, apiKey, type, modelId } = body;
+    const { baseUrl, apiKey, type, apiType, modelId } = body;
 
     if (typeof baseUrl !== "string" || !baseUrl.trim() || !apiKey) {
       return NextResponse.json({ error: "Base URL and API key required" }, { status: 400 });
     }
+    if (isBrokerKey(apiKey)) {
+      return NextResponse.json(await checkBroker(apiKey, { baseUrl, apiType }, {
+        provider: type ?? null, model: typeof modelId === "string" ? modelId.trim() : undefined, signal: request.signal,
+      }));
+    }
+    await assertProviderBaseUrl(baseUrl);
 
     // Custom Embedding Validation - test POST /embeddings directly
     if (type === "custom-embedding") {

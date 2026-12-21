@@ -36,9 +36,9 @@ export function normalizeProviderSpecificData(provider, body = {}, providerSpeci
       body.baseURL ||
       body.ollamaHostUrl ||
       ""
-    ).trim();
+    );
 
-    if (baseUrl) next.baseUrl = baseUrl;
+    if (baseUrl) next.baseUrl = typeof baseUrl === "string" ? baseUrl.trim() : baseUrl;
   }
 
   return Object.keys(next).length > 0 ? next : null;

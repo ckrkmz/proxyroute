@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Input } from "@/shared/components";
 import { SettingsCard } from "./SessionSettings";
+import { useDashboardKeyAuth } from "@/shared/components/DashboardKeyAuth";
 
 const labels = {
   defaultOutput: "Default output (tokens)", maxOutput: "Maximum output (tokens)",
@@ -11,16 +12,17 @@ const labels = {
   slots: "Concurrent requests", ipSlots: "Concurrent requests per IP",
 };
 
-async function security(body) {
-  const res = await fetch("/api/settings/security", body ? {
+async function security(body, authorize = send => send()) {
+  const res = await authorize(() => fetch("/api/settings/security", body ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  } : { cache: "no-store" });
+  } : { cache: "no-store" }));
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Could not access security settings.");
   return data;
 }
 
 export default function SecuritySettings() {
+  const authorize = useDashboardKeyAuth();
   const [data, setData] = useState(null);
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -40,7 +42,7 @@ export default function SecuritySettings() {
     setBusy(true);
     setNotice({});
     try {
-      const result = await security({ action, ...values });
+      const result = await security({ action, ...values }, action === "policy" ? authorize : undefined);
       if (result.signIn) {
         setPending(null);
         window.location.replace("/login");

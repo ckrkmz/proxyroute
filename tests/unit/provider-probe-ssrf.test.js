@@ -18,9 +18,10 @@ vi.mock("@/lib/network/proxyTest", () => ({ testProxyUrl: mocks.testProxyUrl }))
 
 const router = "https://router.example.test";
 const privateUrl = "http://localhost/v1";
+const privateRelay = "https://localhost/relay";
 const publicUrl = "https://provider.example.test/v1";
 const privateAddress = { address: "::1", family: 6 };
-const publicAddress = { address: "192.0.2.42", family: 4 };
+const publicAddress = { address: "93.184.216.34", family: 4 };
 const context = { params: Promise.resolve({ id: "test" }) };
 const nodeBody = { name: "Example", prefix: "example", apiType: "chat", baseUrl: privateUrl };
 const bodyRequest = (method, body) => new Request(router, { method, body: JSON.stringify(body) });
@@ -31,7 +32,8 @@ describe("provider URL probes", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", undefined);
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", undefined);
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROXY_ORIGINS", undefined);
     vi.spyOn(dns.promises, "lookup").mockImplementation(async (host) => [host === "localhost" ? privateAddress : publicAddress]);
     fetchMock = vi.fn(async () => Response.json({ data: [{ id: "example-model" }] }));
     vi.stubGlobal("fetch", fetchMock);
@@ -39,7 +41,7 @@ describe("provider URL probes", () => {
     mocks.updateProviderNode.mockImplementation(async (_id, data) => data);
     mocks.getProviderNodeById.mockResolvedValue({ type: "openai-compatible" });
     mocks.getProviderConnectionById.mockResolvedValue({ provider: "openai-compatible-test", providerSpecificData: { baseUrl: privateUrl } });
-    mocks.getProxyPoolById.mockResolvedValue({ type: "vercel", proxyUrl: privateUrl });
+    mocks.getProxyPoolById.mockResolvedValue({ type: "vercel", proxyUrl: privateRelay });
   });
 
   afterEach(() => {
@@ -54,17 +56,18 @@ describe("provider URL probes", () => {
     ["node creation", () => create(bodyRequest("POST", nodeBody)), 201],
     ["node update", () => edit(bodyRequest("PUT", nodeBody), context), 200],
     ["stored model URL", () => models(new Request(router), context), 200],
-    ["stored HTTP relay", () => testPool(new Request(router), context), 200],
+    ["stored HTTPS relay", () => testPool(new Request(router), context), 200],
   ])("blocks %s by default and allows it when the operator opts in", async (_name, run, allowedStatus) => {
     const blocked = await run();
     expect(blocked.status).toBe(400);
-    expect((await blocked.json()).error).toMatch(/Blocked URL: internal host/);
+    expect((await blocked.json()).error).toMatch(/Blocked URL:/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mocks.createProviderNode).not.toHaveBeenCalled();
     expect(mocks.updateProviderNode).not.toHaveBeenCalled();
     expect(mocks.updateProxyPool).not.toHaveBeenCalled();
 
-    vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", "true");
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", new URL(privateUrl).origin);
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROXY_ORIGINS", new URL(privateRelay).origin);
     expect((await run()).status).toBe(allowedStatus);
   });
 
@@ -86,10 +89,10 @@ describe("provider URL probes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("allows a private forward proxy and keeps its test on the fixed target", async () => {
+  it("delegates the forward proxy test to the central probe without a destination override", async () => {
     mocks.getProxyPoolById.mockResolvedValue({ type: "http", proxyUrl: privateUrl });
     mocks.testProxyUrl.mockResolvedValue({ ok: true, status: 200 });
     expect((await testPool(new Request(router), context)).status).toBe(200);
-    expect(mocks.testProxyUrl).toHaveBeenCalledExactlyOnceWith({ proxyUrl: privateUrl, redirect: "manual" });
+    expect(mocks.testProxyUrl).toHaveBeenCalledExactlyOnceWith({ proxyUrl: privateUrl });
   });
 });

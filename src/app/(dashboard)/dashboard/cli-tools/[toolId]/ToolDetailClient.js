@@ -1,5 +1,6 @@
 "use client";
 
+import LoadStoredGatewayKey from "@/shared/components/LoadStoredGatewayKey";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { CardSkeleton } from "@/shared/components";
@@ -30,11 +31,10 @@ export default function ToolDetailClient({ toolId, machineId }) {
     let mounted = true;
     (async () => {
       try {
-        const [provRes, settingsRes, tunnelRes, keysRes] = await Promise.all([
+        const [provRes, settingsRes, tunnelRes] = await Promise.all([
           fetch("/api/providers"),
           fetch("/api/settings"),
           fetch("/api/tunnel/status"),
-          fetch("/api/keys"),
         ]);
         if (!mounted) return;
         if (provRes.ok) {
@@ -51,10 +51,6 @@ export default function ToolDetailClient({ toolId, machineId }) {
           setTunnelPublicUrl(data.tunnel?.publicUrl || "");
           setTailscaleEnabled(!!(data.tailscale?.enabled || data.tailscale?.settingsEnabled));
           setTailscaleUrl(data.tailscale?.tunnelUrl || "");
-        }
-        if (keysRes.ok) {
-          const data = await keysRes.json();
-          setApiKeys(data.keys || []);
         }
       } catch (error) {
         console.log("Error loading tool data:", error);
@@ -201,6 +197,7 @@ export default function ToolDetailClient({ toolId, machineId }) {
         <h1 className="text-[20px] font-medium text-text-main sm:text-[24px]">{tool.name}</h1>
         <p className="text-[13px] text-text-muted">{tool.description}</p>
       </div>
+      <LoadStoredGatewayKey choose onLoaded={key => setApiKeys(list => [...list.filter(item => item.id !== key.id), key])} />
       {loading ? <CardSkeleton /> : renderToolCard()}
     </div>
   );

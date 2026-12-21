@@ -1,4 +1,4 @@
-"""First install on Linux/systemd. Use --upgrade to refresh a stock managed updater and update."""
+"""Install on Linux/systemd. Use --upgrade to update a managed installation and refresh an unchanged stock unit."""
 from contextlib import ExitStack
 import fcntl
 import grp
@@ -11,6 +11,7 @@ import pwd
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,8 @@ PACKAGE = APP / "lib/node_modules/proxyroute"
 NODE = "v24.22.1"
 NODE_SHA256 = "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# The stock unit installed by releases 1.1.1–1.1.5. Custom units are never replaced.
+PREVIOUS_UNIT_SHA256 = "a5148b95e7ea3bf556b8aee5fef637ac15d8f224cf40bd98ceb7791fc4f35f9a"
 FILES = {
     "update.sh": UPDATE, "backup.py": BACKUP, "migrate-nginx.py": MIGRATION, "release-signers": TRUST,
     "systemd/proxyroute.service": UNIT, "systemd/update.path": WATCH,
@@ -107,13 +110,22 @@ def dashboard():
     print("Updates: Dashboard > Update now, or sudo update")
 
 
+def responds_to_health():
+    result = subprocess.run(["curl", "-qfsS", "--noproxy", "*", "--max-time", "2",
+                             "http://127.0.0.1:20128/api/health"],
+                            capture_output=True)
+    return result.returncode == 0 and result.stdout.strip() == b'{"ok":true}'
+
+
+def service_healthy():
+    return (subprocess.run(["systemctl", "is-active", "--quiet", UNIT.name]).returncode == 0
+            and responds_to_health())
+
+
 def wait_ready():
     for _ in range(60):
-        result = subprocess.run(["curl", "-qfsS", "--noproxy", "*", "--max-time", "2",
-                                 "http://127.0.0.1:20128/api/health"],
-                                capture_output=True)
-        if (result.returncode == 0 and result.stdout.strip() == b'{"ok":true}'
-                and (DATA / "initial-password").is_file() and (DATA / "db/data.sqlite").is_file()):
+        if (responds_to_health() and (DATA / "initial-password").is_file()
+                and (DATA / "db/data.sqlite").is_file()):
             return
         time.sleep(1)
     raise RuntimeError("Service did not initialize. Check journalctl -u proxyroute.service.")
@@ -182,6 +194,67 @@ def install():
     dashboard()
 
 
+def replace_file(path, content, mode):
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_bytes(content)
+        staged.chmod(mode)
+        os.replace(staged, path)
+
+
+def restart_service():
+    run("systemctl", "daemon-reload")
+    run("systemctl", "restart", UNIT.name)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if service_healthy():
+            return
+        time.sleep(1)
+    raise RuntimeError("ProxyRoute did not become healthy with the refreshed systemd unit.")
+
+
+def refresh_stock_unit():
+    try:
+        info = UNIT.lstat()
+    except FileNotFoundError:
+        print("No managed ProxyRoute unit to refresh. Review local systemd hardening.")
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        print("ProxyRoute unit has custom ownership, mode or type; left it untouched.")
+        return
+    previous = UNIT.read_bytes()
+    replacement = asset("systemd/proxyroute.service")
+    if previous == replacement:
+        return
+    if hashlib.sha256(previous).hexdigest() != PREVIOUS_UNIT_SHA256:
+        print("ProxyRoute unit has local changes; left it untouched.")
+        return
+    result = subprocess.run(["systemctl", "show", "-p", "FragmentPath", "-p", "DropInPaths", UNIT.name],
+                            check=True, text=True, stdout=subprocess.PIPE)
+    properties = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if properties.get("FragmentPath") != str(UNIT) or properties.get("DropInPaths") != "":
+        print("ProxyRoute has systemd overrides; left its unit untouched.")
+        return
+    if not service_healthy():
+        print("ProxyRoute is not healthy on the default loopback endpoint; left its unit untouched.")
+        return
+
+    mode = stat.S_IMODE(info.st_mode)
+    replace_file(UNIT, replacement, mode)
+    try:
+        restart_service()
+    except (OSError, subprocess.CalledProcessError, RuntimeError, KeyboardInterrupt):
+        try:
+            replace_file(UNIT, previous, mode)
+            restart_service()
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as error:
+            raise RuntimeError("Could not restore the previous ProxyRoute systemd service. "
+                               "Inspect journalctl -u proxyroute.service.") from error
+        raise RuntimeError("The package update completed, but the systemd hardening failed. "
+                           "Restored the previous healthy unit. Inspect journalctl -u proxyroute.service.")
+    print("Refreshed the stock ProxyRoute systemd unit and verified local health.")
+
+
 def upgrade():
     # 1.1.1 installed an independent, root-owned updater which intentionally
     # ignores package install scripts. Do not adopt unrelated or edited helpers.
@@ -203,12 +276,13 @@ def upgrade():
         if os.path.lexists(MIGRATION) and (MIGRATION.is_symlink() or MIGRATION.read_bytes() != helper):
             raise RuntimeError("Existing custom Nginx helper; no changes.")
         for path, content, mode in [(MIGRATION, helper, 0o644), (UPDATE, script, 0o755)]:
-            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                staged = Path(tmp) / path.name
-                staged.write_bytes(content)
-                staged.chmod(mode)
-                os.replace(staged, path)
+            replace_file(path, content, mode)
     run(UPDATE, "--yes", env=dict(os.environ, PROXYROUTE_NGINX_RETRY="1"))
+    # The signed updater takes this same lock. Refresh the unit only after a
+    # successful package update and while any dashboard update is excluded.
+    with UPDATE_LOCK.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        refresh_stock_unit()
 
 
 def main():

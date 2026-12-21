@@ -40,7 +40,8 @@ def smoke(image):
                              "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m",
                              "--publish", "127.0.0.1::20128", "--volume", volume + ":/app/data",
                              "--health-interval=2s", "--env", "MODEL_CATALOG_SYNC=off",
-                             "--env", "MODEL_DISCOVERY=off", *env_args, image, env=env)
+                             "--env", "MODEL_DISCOVERY=off", "--env", "PROXYROUTE_DOCKER_LOOPBACK=1",
+                             *env_args, image, env=env)
                 instance.callback(docker, "rm", "-f", cid)
                 port = int(docker("port", cid, "20128/tcp").split(":")[-1])
                 for _ in range(60):

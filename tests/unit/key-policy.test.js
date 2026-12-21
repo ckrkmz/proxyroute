@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
+import { NextRequest } from "next/server";
 import { admitKey } from "../../src/lib/db/repos/keyAdmission.js";
 import { requestQuotaSummary } from "../../src/shared/utils/requestWindows.js";
 import { validateKeyPolicy } from "../../src/shared/utils/keyPolicy.js";
@@ -25,38 +26,44 @@ it("rejects skipped and repeated wall times, preserving a saved second occurrenc
   expect(await expiryInstant("2027-11-07T01:30", zone, saved)).toBe(saved);
 });
 
-let repo, db, guard, create, update, dir;
+let repo, db, guard, create, update, dir, sign;
 const old = process.env.DATA_DIR;
 const now = Date.UTC(2030, 1, 1);
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "router-policy-"));
   process.env.DATA_DIR = dir;
+  vi.stubEnv("INITIAL_PASSWORD", "key-policy-admin-fixture");
   vi.resetModules();
   repo = await import("@/lib/db/index.js");
   db = await (await import("@/lib/db/driver.js")).getAdapter();
   ({ proxy: guard } = await import("@/dashboardGuard.js"));
+  ({ createDashboardAuthToken: sign } = await import("@/lib/auth/dashboardSession"));
   ({ POST: create } = await import("@/app/api/keys/route.js"));
   ({ PUT: update } = await import("@/app/api/keys/[id]/route.js"));
 });
 afterAll(() => {
   db?.close(); delete global._dbAdapter;
+  vi.unstubAllEnvs();
   if (old === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = old;
   fs.rmSync(dir, { recursive: true, force: true });
 });
-const body = (data) => ({ json: async () => data });
+const body = async data => new NextRequest("https://localhost/api/keys", {
+  method: "POST", body: JSON.stringify(data),
+  headers: { "content-type": "application/json", cookie: "auth_token=" + await sign({ role: "admin" }) },
+});
 function request(key, method = "POST", pathname = "/v1/chat/completions") {
   const nextUrl = new URL(pathname, "http://localhost");
   return { method, nextUrl, url: nextUrl.href, headers: new Headers({ authorization: "Bearer " + key }), cookies: { get: () => undefined } };
 }
 it("rejects invalid policies before writing the key", async () => {
   for (const policy of [{ rpmLimit: 0 }, { rpmLimit: 0.5 }, { rpmLimit: "4" }, { expiresAt: "2030-02-30T00:00:00Z" }]) {
-    expect((await create(body({ name: "invalid", ...policy }))).status).toBe(400);
+    expect((await create(await body({ name: "invalid", ...policy }))).status).toBe(400);
   }
   expect(await repo.getApiKeys()).toHaveLength(0);
   expect(validateKeyPolicy({ expiresAt: "2030-02-01T00:00:00Z" }).value.expiresAt).toBe("2030-02-01T00:00:00.000Z");
 });
 it("shares the API-created request limit across model discovery and inference", async () => {
-  const res = await create(body({ name: "fixture", rpmLimit: 3 }));
+  const res = await create(await body({ name: "fixture", rpmLimit: 3 }));
   expect(res.status).toBe(201);
   const { key, id } = await res.json();
   expect((await guard(request(key, "GET", "/v1/models"))).status).toBe(200);
@@ -68,7 +75,7 @@ it("shares the API-created request limit across model discovery and inference", 
   expect(denied.headers.get("x-request-id")).toMatch(/^[a-f0-9-]{36}$/);
   expect(Number(denied.headers.get("retry-after"))).toBeGreaterThan(0);
   expect(await denied.text()).not.toContain(key);
-  expect((await update(body({ expiresAt: "2020-01-01T00:00:00Z" }), { params: { id } })).status).toBe(200);
+  expect((await update(await body({ expiresAt: "2020-01-01T00:00:00Z" }), { params: { id } })).status).toBe(200);
   const expired = await guard(request(key));
   expect(expired.status).toBe(401);
   expect(expired.headers.get("x-request-id")).toBeTruthy();
@@ -80,7 +87,7 @@ it("shares the API-created request limit across model discovery and inference", 
   await repo.importDb(dump);
   expect(await repo.validateApiKey(key)).toBe(false);
   expect((await repo.getApiKeyById(id)).rpmLimit).toBe(3);
-  expect((await update(body({ expiresAt: null, rpmLimit: null }), { params: { id } })).status).toBe(200);
+  expect((await update(await body({ expiresAt: null, rpmLimit: null }), { params: { id } })).status).toBe(200);
   expect((await guard(request(key))).status).toBe(200);
 });
 it("keeps video job ownership on duplicate upstream IDs", async () => {
@@ -132,11 +139,11 @@ it("uses the last reset when multiple limits bind; honors leap day and year roll
   expect(admitKey(db,key,dec).status).toBe(429);
 });
 it("preserves counters on policy edits and backup round-trip; rejects malformed imports atomically", async () => {
-  const res = await create(body({name:"durable", monthlyRequestLimit:1}));
+  const res = await create(await body({name:"durable", monthlyRequestLimit:1}));
   const {key,id} = await res.json();
   expect(admitKey(db,key,now).status).toBe(200);
   for (const patch of [{monthlyRequestLimit:2}, {dailyRequestLimit:5}]) {
-    expect((await update(body(patch),{params:{id}})).status).toBe(200);
+    expect((await update(await body(patch),{params:{id}})).status).toBe(200);
   }
   expect(admitKey(db,key,now).status).toBe(200);
   const dump = await configurationFixture(repo);
@@ -146,7 +153,7 @@ it("preserves counters on policy edits and backup round-trip; rejects malformed 
   bad.apiKeys.find(k=>k.id===id).requestCounters.month.used = -1;
   await expect(repo.importDb(bad)).rejects.toThrow("Invalid request counter");
   expect(admitKey(db,key,now).windows).toEqual(["month"]);
-  expect((await update(body({monthlyRequestLimit:null}),{params:{id}})).status).toBe(200);
+  expect((await update(await body({monthlyRequestLimit:null}),{params:{id}})).status).toBe(200);
   expect(admitKey(db,key,now).status).toBe(200);
   expect(db.get("SELECT monthlyRequests FROM apiKeys WHERE id=?", [id]).monthlyRequests).toBe(2);
 });
@@ -185,31 +192,31 @@ it("refuses changed or removed gateway identities without changing the installat
 
 it("rejects invalid request limits at the management API", async () => {
   for (const patch of [{hourlyRequestLimit:0}, {dailyRequestLimit:1.1}, {monthlyRequestLimit:"8"}]) {
-    expect((await create(body({name:"invalid", ...patch}))).status).toBe(400);
+    expect((await create(await body({name:"invalid", ...patch}))).status).toBe(400);
   }
 });
 
 it("validates ownership on POST and PUT; summary and backup apply distinct projections", async () => {
   const metadata = { description: "D".repeat(500), project: "P".repeat(120), owner: "O".repeat(120) };
-  const created = await create(body({ name: "details", ...metadata }));
+  const created = await create(await body({ name: "details", ...metadata }));
   expect(created.status).toBe(201);
   const { id, key } = await created.json();
   for (const [field, valid] of Object.entries(metadata)) {
     for (const invalid of [valid + "x", 1, {}]) {
-      expect((await create(body({ name: "bad", [field]: invalid }))).status).toBe(400);
-      expect((await update(body({ [field]: invalid }), { params: { id } })).status).toBe(400);
+      expect((await create(await body({ name: "bad", [field]: invalid }))).status).toBe(400);
+      expect((await update(await body({ [field]: invalid }), { params: { id } })).status).toBe(400);
     }
   }
   const backup = await configurationFixture(repo);
   expect(backup.apiKeys.find(k => k.id === id)).toMatchObject(metadata);
   await repo.importDb(backup);
   expect(await repo.getApiKeyById(id)).toMatchObject({ ...metadata, key });
-  const result = await update(body({ project: " Blue ", owner: "ops@example.org", description: "uses sk-sensitive" }), { params: { id } });
+  const result = await update(await body({ project: " Blue ", owner: "ops@example.org", description: "uses sk-sensitive" }), { params: { id } });
   expect(result.status).toBe(200);
   expect((await repo.getApiKeys()).find(k => k.id === id)).toMatchObject({ project: "Blue", owner: "ops@example.org", description: "uses sk-sensitive" });
   const summary = (await repo.getApiKeySummaries()).find(k => k.id === id);
   expect(summary).toEqual({ id, name: "details", owner: null, project: "Blue", isActive: true, expiresAt: null, createdAt: expect.any(String) });
   expect((await configurationFixture(repo)).apiKeys.find(k => k.id === id)).toMatchObject({ owner: null, project: "Blue", description: null });
-  await update(body({ project: null }), { params: { id } });
+  await update(await body({ project: null }), { params: { id } });
   expect(await repo.getApiKeyById(id)).toMatchObject({ project: null, owner: "ops@example.org" });
 });

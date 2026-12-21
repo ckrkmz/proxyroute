@@ -1,6 +1,6 @@
 # Docker deployment
 
-The repository Dockerfile builds the application in a Node 22 Alpine builder and copies the standalone build into a runtime image. The image listens on port `20128`, binds `0.0.0.0`, uses `/app/data` for `DATA_DIR`, and runs as the `node` user (UID 1000) from startup. It checks `/api/health` every 30 seconds. It includes `ffmpeg` and the lazy runtime dependencies.
+The repository Dockerfile builds the application in a Node 22 Alpine builder and copies the standalone build into a runtime image. The image listens on port `20128`, binds `0.0.0.0`, uses `/app/data` for `DATA_DIR`, and starts as UID and GID 1000. It checks `/api/health` every 30 seconds. It includes `ffmpeg` and the lazy runtime dependencies.
 
 ## Build the image
 
@@ -13,11 +13,18 @@ Create a private environment file with strong, unique values for `JWT_SECRET`, `
 ```sh
 docker volume create proxyroute-data
 docker run -d --name proxyroute --restart unless-stopped \
+  --init --read-only --cap-drop ALL --security-opt no-new-privileges:true --ulimit core=0 \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+  --tmpfs /app/data-home:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
+  --tmpfs /app/.next/cache:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
+  -e HOME=/app/data-home -e DATA_DIR=/app/data -e PROXYROUTE_DOCKER_LOOPBACK=1 \
   --env-file .env -p 127.0.0.1:20128:20128 \
   -v proxyroute-data:/app/data proxyroute
 ```
 
-Ensure `.env` does not override `DATA_DIR` to a location outside the mounted volume. On a fresh 1.1.1 image without `INITIAL_PASSWORD`, wait for the container to become healthy, then set your dashboard password locally:
+Use `PROXYROUTE_DOCKER_LOOPBACK=1` only with a port published to host loopback as shown. It permits HTTP dashboard cookies for localhost through the detected private Docker gateway when no forwarding headers are present. It does not enable local-only setup or administrative actions. For remote access use trusted HTTPS, remove this exception and set `AUTH_COOKIE_SECURE=true`.
+
+On a fresh image without `INITIAL_PASSWORD`, wait for the container to become healthy, then set your dashboard password locally:
 
 ```sh
 docker exec -it proxyroute node setup-password.mjs
@@ -25,16 +32,46 @@ docker exec -it proxyroute node setup-password.mjs
 
 Enter your new password twice, then open `http://localhost:20128/dashboard`. This one-time command works inside the container because Docker bridge connections are not local setup connections. It cannot reset an existing password. The published 1.1.0 image lacks this command; use a strong, unique `INITIAL_PASSWORD` before first start on that version. Check health with `curl http://localhost:20128/api/health` and logs with `docker logs proxyroute`.
 
-## Compose
+## Compose from source
 
-The supplied `docker-compose.yml` pins published GHCR images by version and digest. It reads `.env`, mounts the named `proxyroute-data` volume at `/app/data`, and publishes only the gateway on host loopback (port 20128). A local source change is not present in a previously published image.
+From a trusted checkout of the intended release, create the private `.env` file described above and run:
 
 ```sh
-docker compose up -d
-docker compose logs -f proxyroute
+docker compose up -d --build --wait
 ```
 
-For a local build, set the gateway image in a deployment copy of the Compose file to `proxyroute`. To upgrade a pinned image, verify the new published manifest and update its version and digest together, then run `docker compose pull` and `docker compose up -d`. Check `curl -fsS http://127.0.0.1:20128/api/health` and sign in. A pull without a pin change will retain the old version.
+Compose builds `proxyroute:local` from this checkout. Use the same command after checking out a newer release. Verify the app version, health and dashboard sign-in:
+
+```sh
+docker compose exec -T proxyroute node -p "require('./package.json').version"
+curl -fsS http://127.0.0.1:20128/api/health
+```
+
+Only the gateway port is published, on host loopback. The gateway has a read-only root filesystem, no Linux capabilities, and cannot gain privileges. The existing named volume stays at `/app/data`; temporary storage, the container home and the Next.js cache use separate writable mounts. Put persistent files in the data volume or on an explicit, narrowly scoped mount.
+
+### Compose from a verified release image
+
+Use the release override with Docker Compose v2.24.4 or newer. Take the version and multi-platform manifest digest from the **Create and verify version manifest** step of a successful [Docker publish run](https://github.com/ckrkmz/proxyroute/actions/workflows/docker-publish.yml) for that release. Inspect the numbered registry tag and confirm its `Digest:` matches that published result:
+
+```sh
+docker buildx imagetools inspect "ghcr.io/ckrkmz/proxyroute:<verified-version>"
+```
+
+Set both parts of the pin together in your protected deployment environment, then apply it (use the numbered version without `v` and the 64 hex digits without `sha256:`):
+
+```sh
+export PROXYROUTE_RELEASE_VERSION='<verified-version>'
+export PROXYROUTE_RELEASE_SHA256='<verified-manifest-sha256>'
+docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --wait
+```
+
+The release override removes the build and pulls the selected digest when it is missing locally. Keep these two Compose files in the command for subsequent operations on that deployment. When no verified image exists for the release, use the source build above. The npm release's signed checksum is for the npm archive; it does not authenticate the container image.
+
+### Upgrading an existing Compose deployment
+
+Back up your state, keep your existing `.env`, and run from the same deployment directory or with the same project name. Replace the old Compose file with the updated one and use either deployment command above. If the old volume is already writable by UID/GID 1000, it needs no migration. Before upgrading a volume originally used by a root container or a different UID, stop the old deployment and fix the ownership of its state with your administrator account. Do not delete or replace the volume. Review health, version and sign-in after replacement.
+
+For optional resource limits, add `-f docker-compose.resources.yml` after the other Compose files and before `up`. The example limits CPU, memory and process count independently for the two containers. Size it for your workload, especially if browser workers, media processing or large payloads are in use.
 
 The host systemd updater is not a container update mechanism. Rebuild and redeploy the image for updates. Preserve the data volume and matching secrets, and follow [operations](docs/OPERATIONS.md) for backups and recovery. See [installation](docs/INSTALL.md) for reverse-proxy and initial-access guidance.
 
@@ -56,10 +93,9 @@ docker build -t proxyroute .
 
 Removing a container does not remove its named volume unless requested separately. Do not remove the volume until you have verified a recoverable backup. A previous image alone does not roll back database migrations; follow the restore guidance in [operations](docs/OPERATIONS.md).
 
-For Compose after changing the image or configuration:
+For Compose, use the same file selection as at deployment:
 
 ```sh
-docker compose up -d
 docker compose ps
 docker compose logs -f proxyroute
 ```
@@ -70,15 +106,7 @@ Review the output of `docker compose config` before deploying. Take care: it can
 
 The main SQLite file is `/app/data/db/data.sqlite`; migration backups are under `/app/data/db/backups`. Other state, including the initial password file before it is changed, lives under `DATA_DIR`. Legacy JSON files may exist for migration; they are not the current primary database.
 
-The named volume in the example persists across container replacement. A bind mount is also possible:
-
-```sh
-docker run -d --name proxyroute --restart unless-stopped \
-  --env-file .env -p 127.0.0.1:20128:20128 \
-  -v "$HOME/.proxyroute:/app/data" proxyroute
-```
-
-Use either this command or the named-volume example, not both with the same container name. Use a named volume for automatic initialization. Existing bind mounts must already be writable by UID 1000. The image no longer changes host file ownership. Check permissions before replacement and keep the previous image and matching backup for recovery. The image also uses `/app/data-home` internally; persist `/app/data` for application state.
+The named volume persists across container replacement. To use a bind mount with `docker run`, replace `-v proxyroute-data:/app/data` with `-v "$HOME/.proxyroute:/app/data"`. Use a named volume for automatic initialization. Existing bind mounts must already be writable by UID and GID 1000. The image does not change host file ownership. Check permissions before replacement and keep the previous image and matching backup for recovery.
 
 Back up the complete data directory and matching environment secrets using a SQLite-consistent method; do not copy a live SQLite file in isolation or mix it with stale WAL/SHM files. Scrubbed update backups are not a substitute for a full recovery backup. Test recovery separately before exposing restored traffic. See [operations](docs/OPERATIONS.md).
 
@@ -99,7 +127,7 @@ Docker port publishing, reverse proxies and firewall rules are separate controls
 
 ## Headroom sidecar
 
-Compose runs Headroom 0.46.0 in the gateway's network namespace, bound only to `http://127.0.0.1:8787`. No host port is published for Headroom. Only ProxyRoute receives the gateway env file. Start or recreate both services together with `docker compose up -d`. If Token Saver still shows the old `http://headroom:8787`, change it to the loopback URL above and recheck.
+Compose runs digest-pinned Headroom 0.46.0 in the gateway's network namespace, bound only to `http://127.0.0.1:8787`. No host port is published for Headroom. Only ProxyRoute receives the gateway env file. Compose checks Headroom's process liveness locally so deployment health does not depend on a provider. Use the deployment commands above to manage both services together. If Token Saver still shows the old `http://headroom:8787`, change it to the loopback URL above and recheck.
 
 For a separate installation, stop the old proxy, upgrade in its Python environment with `pip install --upgrade "headroom-ai[proxy]>=0.43.0"`, verify `headroom --version`, then restart it. External instances are not upgraded or stopped by ProxyRoute. Do not pass provider keys to the compression service. Keep the MCP reader disabled. A gateway update alone does not replace the Compose file or an external service.
 

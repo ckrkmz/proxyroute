@@ -5,6 +5,11 @@ import { AI_PROVIDERS, getProvidersByKind } from "../../src/shared/constants/pro
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 import ollamaLocalRegistry from "../../open-sse/providers/registry/ollama-local.js";
 
+vi.mock("node:dns", () => ({
+  default: { promises: { lookup: async () => [{ address: "127.0.0.1", family: 4 }] } },
+}));
+
+
 const VALID_EMBEDDING_RESPONSE = {
   object: "list",
   data: [

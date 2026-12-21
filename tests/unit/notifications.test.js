@@ -40,10 +40,17 @@ it.each([
   ["errors.high", { errors: 5, requests: 20 }, { errors: 5, requests: 19 }],
   ["health.failed", { healthy: false }, {}], ["disk.critical", { diskPercent: 90 }, { diskPercent: 89.999 }],
   ["backup.failed", { backup: "failed" }, { backup: "ok" }],
+  ["backup.overdue", { recovery: { overdue: true } }, { recovery: { overdue: false } }],
+  ...["drill", "verification"].map(field => ["backup." + field,
+    { recovery: { [field]: { status: "failed" } } }, { recovery: { [field]: { status: "ok" } } }]),
 ])("opens and resolves %s at its boundary", async (type, bad, good) => {
   await store.addChannel(repo, telegram);
   const out = vi.fn(async () => true);
   for (let n = 0; n < 5; n++) store.reconcile(repo, { ...fresh, ...bad }, now + n);
+  if (bad.recovery) {
+    store.reconcile(repo, fresh, now + 5);
+    expect(db.get("SELECT state FROM notifications WHERE type=?", [type]).state).toBe("open");
+  }
   // Boundary input expresses observation times relative to the original sample clock.
   for (let n = 0; n < 2; n++) store.reconcile(repo, { ...fresh, ...good }, now);
   await store.drain(repo, () => now + 10, out);
@@ -83,7 +90,8 @@ it("shares rolling channel limit with tests and delivers queued transitions in o
 it("keeps missing backup evidence unknown, probes loopback and reads disk capacity", async () => {
   const fetcher = vi.fn(async () => Response.json({ ok: true }));
   const read = () => sources.readProbes({ fetcher, directory: tmp, disk: async () => ({ blocks: 100, bavail: 10 }) });
-  expect(await read()).toEqual({ healthy: true, diskPercent: 90, backup: null });
+  expect(await read()).toMatchObject({ healthy: true, diskPercent: 90, backup: null,
+    recovery: { backup: null, verification: null, drill: null, overdue: null } });
   expect(fetcher.mock.calls[0][0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/health$/);
   for (const status of ["ok","failed"]) {
     writeFileSync(join(tmp, "backup-status.json"), JSON.stringify({ status }));
@@ -192,8 +200,13 @@ it("aggregates recent administrator events without including identities in alert
   expect(repo.securityEvents(now).failures).toBe(4);
   log("security.reauth", "failure");
   log("security.2fa.recovery", "success");
+  for (const action of ["db.import", "db.export", "key.rotate", "debug.enable", "key.reveal"]) {
+    log(action, "failure");
+    log(action, "success");
+  }
+  expect(repo.securityEvents(now)).toMatchObject({ imports: 1, exports: 1, rotations: 1, debug: 1, reveals: 1 });
   const alerts = evaluate({ ...fresh, ...sources.readSources(repo, now) }, now);
-  expect(alerts.map(a => a.type)).toEqual(expect.arrayContaining(["security.failed_logins", "security.2fa.recovery"]));
+  expect(alerts.map(a => a.type)).toEqual(expect.arrayContaining(["security.failed_logins", "security.2fa.recovery", "security.reveal"]));
   expect(JSON.stringify(alerts)).not.toContain("private-name");
   expect(repo.securityEvents(now + 600001).failures).toBe(0);
 });

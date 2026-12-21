@@ -55,7 +55,7 @@ describe.each([["native", createNodeSqliteAdapter], ["sql.js", createSqlJsAdapte
     db.exec("INSERT INTO budgetReservations VALUES('req','a','now','pending','{}',12,17,NULL,NULL,NULL)");
   }
 
-  it("preserves child rows, counters, verifier lookup and full GET; leaves a readable pre-schema backup", async () => {
+  it("preserves child rows, counters, verifier lookup and authorized CLI GET; leaves a readable pre-schema backup", async () => {
     v5();
     const old = rows("apiKeys")[0], history = rows("retiredKeyFingerprints"), holds = rows("budgetReservations");
     await migrate(db);
@@ -73,7 +73,11 @@ describe.each([["native", createNodeSqliteAdapter], ["sql.js", createSqlJsAdapte
     expect(db.get("PRAGMA foreign_keys").foreign_keys).toBe(1);
     expect(await repo.validateApiKey(key)).toBe(true);
     const { GET } = await import("@/app/api/keys/route.js");
-    expect(await (await GET(new Request("http://localhost/api/keys"))).json()).toMatchObject({ keys: [{ key, keyVersion: 3 }] });
+    const { getConsistentMachineId } = await import("@/shared/utils/machineId");
+    const req = new Request("http://localhost/api/keys", {
+      headers: { "x-pr-cli-token": await getConsistentMachineId("pr-cli-auth") },
+    });
+    expect(await (await GET(req)).json()).toMatchObject({ keys: [{ key, keyVersion: 3 }] });
     const backups = path.join(dir, "db", "backups");
     const backupFile = path.join(backups, fs.readdirSync(backups)[0], "data.sqlite");
     const bak = new DatabaseSync(backupFile, { readOnly: true });

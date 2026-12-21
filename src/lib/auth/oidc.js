@@ -166,6 +166,7 @@ export function buildOidcAuthorizationUrl({
   state,
   nonce,
   codeChallenge,
+  forceReauth = false,
 }) {
   const url = new URL(authorizationEndpoint);
   url.searchParams.set("response_type", "code");
@@ -176,6 +177,10 @@ export function buildOidcAuthorizationUrl({
   url.searchParams.set("nonce", nonce);
   url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
+  if (forceReauth) {
+    url.searchParams.set("prompt", "login");
+    url.searchParams.set("max_age", "0");
+  }
   return url.toString();
 }
 
@@ -292,8 +297,10 @@ export async function verifyOidcIdToken({
   const { payload } = await jwtVerify(idToken, jwks, {
     issuer,
     audience,
-    nonce,
+    requiredClaims: ["exp", "iat", "sub"],
   });
+  if (typeof nonce !== "string" || !nonce || payload.nonce !== nonce) throw new Error("Invalid OIDC nonce");
+  if (typeof payload.sub !== "string" || !payload.sub) throw new Error("Invalid OIDC subject");
   return payload;
 }
 

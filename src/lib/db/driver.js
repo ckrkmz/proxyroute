@@ -1,5 +1,5 @@
 import { startLogMaintenance } from "./logRetention.js";
-import { ensureDirs, DATA_FILE } from "./paths.js";
+import { ensureDirs, DATA_DIR, DATA_FILE } from "./paths.js";
 import { stripNullBytes } from "./helpers/nullBytes.js";
 import { FatalStartupError } from "./fatalStartupError.js";
 import pkg from "../../../package.json" with { type: "json" };
@@ -110,7 +110,7 @@ async function initAdapter() {
   const { runMigrationOnce } = await import("./migrate.js");
   try { await runMigrationOnce(adapter); }
   catch (error) { adapter.close(); throw error; }
-  const timer = startLogMaintenance(adapter);
+  const timer = startLogMaintenance(adapter, DATA_DIR);
   const close = adapter.close;
   adapter.close = () => { clearInterval(timer); close(); };
   return adapter;

@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import ingress from "../../../../../public-ingress.cjs";
 import { requireDashboardAdmin } from "@/dashboardGuard";
-import { getDashboardAuthSession, clearDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { getDashboardAuthSession, clearDashboardAuthCookie, hasFreshDashboardAuth } from "@/lib/auth/dashboardSession";
+import { withManagementRoute } from "@/lib/http/managementRoute";
+import { readJsonObject, isJsonObject, string, validateObject } from "@/lib/http/requestValidation";
 import { matchesDashboardPassword } from "@/lib/auth/dashboardPassword";
 import { getClientIp, reserveLoginAttempt, recordFail, recordSuccess } from "@/lib/auth/loginLimiter";
 import { setupFactor, consumeFactor } from "@/lib/auth/adminTotp";
@@ -31,29 +33,42 @@ function summary(settings) {
   };
 }
 
-export async function GET(request) {
+export const GET = withManagementRoute("security.read", async request => {
   if (!await admin(request)) return denied();
   return reply(summary(await getSettings()));
-}
+});
 
-export async function POST(request) {
+const inputs = {
+  policy: { policy: isJsonObject },
+  setup: { password: string(4096, 1) },
+  enable: { code: string(64, 1) },
+  disable: { password: string(4096, 1), code: string(64, 1) },
+};
+
+export const POST = withManagementRoute("security.change", async request => {
   const session = await admin(request);
   if (!session) return denied();
   const identity = sessionActor(session);
   const options = { expectedSessionEpoch: session.sessionEpoch };
-  const body = await request.json().catch(() => null);
-  const action = body?.action;
+  const input = await readJsonObject(request, { maxBytes: 16384 });
+  const { action } = input;
+  if (typeof action !== "string" || !Object.hasOwn(inputs, action)) return reply({ error: "Invalid action" }, 400);
+  const body = validateObject(input, inputs[action], "Invalid security settings");
   if (action === "policy") {
     let publicPolicy;
     try { publicPolicy = ingress.validatePolicy(body.policy); }
     catch (error) { return reply({ error: error.message }, 400); }
+    if (!await hasFreshDashboardAuth(request, session)) {
+      const method = session.oidc ? "oidc" : session.saml ? "saml" : "password";
+      return reply({ code: "reauth_required", error: "Verify your identity to change public API settings.", method,
+        requiresFactor: method === "password" && Boolean((await getSettings()).adminFactor) }, 403);
+    }
     const saved = await updateSettings({ publicPolicy }, options);
     if (!saved) return denied();
     ingress.activate(publicPolicy);
     await audit(request, "security.policy", { identity });
     return reply(summary(saved));
   }
-  if (!["setup", "enable", "disable"].includes(action)) return reply({ error: "Invalid action" }, 400);
   const ip = getClientIp(request);
   const attempt = reserveLoginAttempt(ip);
   if (attempt.locked) return reply({ error: "Try again in " + attempt.retryAfter + " seconds." }, 429);
@@ -91,4 +106,4 @@ export async function POST(request) {
   } finally {
     attempt.release();
   }
-}
+});

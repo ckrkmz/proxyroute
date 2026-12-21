@@ -23,7 +23,8 @@ import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { buildOAuthResolver, INTERNAL_MODELS_FETCH_HEADER, parseOpenAIStyleModels, resolveCodexModels, resolveCodexPickerModels } from "@/lib/providerModelResolvers";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
-import { fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { builtinLoopbackProvider, fetchProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { fetchPublic } from "@/shared/utils/ssrfGuard.js";
 import { FILTERS, isSelectableOpenCodeFreeModel } from "@/lib/providerCatalogFilters.js";
 
 /**
@@ -344,9 +345,6 @@ const PROVIDER_MODELS_CONFIG = {
         providerSpecificData: connection.providerSpecificData || {},
       }, {
         forceRefresh: true, signal,
-        ...(connection.providerSpecificData?.kimchiEndpoint && {
-          fetchImpl: (url, init) => fetchProviderUrl(url, { ...init, redirect: "error" }),
-        }),
       });
       if (result?.models?.length) {
         return { models: result.models };
@@ -548,7 +546,7 @@ const PROVIDER_MODELS_CONFIG = {
         ...(signal && { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }),
         method: "GET",
         headers: { "Content-Type": "application/json" }
-      });
+      }, { builtinLoopback: builtinLoopbackProvider(connection.provider, connection.providerSpecificData) });
       if (!response.ok) {
         return upstreamFailure("ollama-local", response.status);
       }
@@ -576,10 +574,10 @@ export function supportsConnectionModels(provider) {
 
 async function listPublicCatalog(provider, catalog, signal) {
   const isFreeOpenCode = provider === "opencode";
-  const response = await fetchProviderUrl(catalog.url, {
+  const response = await fetchPublic(catalog.url, {
     redirect: "error",
     cache: "no-store",
-    ...(signal && { signal }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
     ...(isFreeOpenCode && { headers: { "x-opencode-client": "desktop" } }),
   });
   if (!response.ok) return upstreamFailure(provider, response.status);
@@ -600,10 +598,6 @@ function upstreamFailure(provider, status) {
 }
 
 async function listCompatibleModels(connection, { signal, discovery }, anthropic) {
-  if (isBrokerKey(connection.apiKey)) {
-    const models = await brokerModels(connection.apiKey, connection.providerSpecificData);
-    return { models: models.map(id => ({ id })) };
-  }
   let baseUrl = connection.providerSpecificData?.baseUrl;
   if (!baseUrl) {
     const label = anthropic ? "Anthropic" : "OpenAI";
@@ -637,6 +631,10 @@ async function listCompatibleModels(connection, { signal, discovery }, anthropic
 export async function listConnectionModels(connection, options = {}) {
   const { provider } = connection;
   try {
+    if (isBrokerKey(connection.apiKey)) {
+      const models = await brokerModels(connection.apiKey, connection.providerSpecificData, { provider, signal: options.signal });
+      return { models: models.map(id => ({ id })) };
+    }
     if (isOpenAICompatibleProvider(provider)) return await listCompatibleModels(connection, options, false);
     if (isAnthropicCompatibleProvider(provider)) return await listCompatibleModels(connection, options, true);
     if (!Object.hasOwn(PROVIDER_MODELS_CONFIG, provider)) {

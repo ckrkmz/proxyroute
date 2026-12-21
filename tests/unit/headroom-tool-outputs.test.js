@@ -4,7 +4,7 @@ import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
 afterEach(() => vi.unstubAllGlobals());
 
 const longText = "search result: file.js matches the requested symbol\n".repeat(100);
-const options = { enabled: true, url: "http://headroom:8787", model: "test-model" };
+const options = { enabled: true, url: "https://headroom.example:8787", model: "test-model" };
 
 function geminiBody(envelope = false) {
   const request = {

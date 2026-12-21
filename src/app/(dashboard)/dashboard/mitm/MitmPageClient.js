@@ -1,5 +1,6 @@
 "use client";
 
+import LoadStoredGatewayKey from "@/shared/components/LoadStoredGatewayKey";
 import { useState, useEffect } from "react";
 import { MITM_TOOLS } from "@/shared/constants/cliTools";
 import { getModelsByProviderId } from "@/shared/constants/models";
@@ -16,7 +17,6 @@ export default function MitmPageClient() {
 
   useEffect(() => {
     fetchConnections();
-    fetchApiKeys();
     fetchAliases();
     fetchCloudSettings();
   }, []);
@@ -27,16 +27,6 @@ export default function MitmPageClient() {
       if (res.ok) {
         const data = await res.json();
         setConnections(data.connections || []);
-      }
-    } catch { /* ignore */ }
-  };
-
-  const fetchApiKeys = async () => {
-    try {
-      const res = await fetch("/api/keys");
-      if (res.ok) {
-        const data = await res.json();
-        setApiKeys(data.keys || []);
       }
     } catch { /* ignore */ }
   };
@@ -83,6 +73,7 @@ export default function MitmPageClient() {
         </p>
       </div>
 
+      <LoadStoredGatewayKey choose onLoaded={key => setApiKeys(list => [...list.filter(item => item.id !== key.id), key])} />
       {/* MITM Server Card */}
       <MitmServerCard
         apiKeys={apiKeys}

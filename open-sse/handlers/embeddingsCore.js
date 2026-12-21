@@ -6,6 +6,7 @@ import { refreshRejectedCredentials } from "../services/oauthCredentialManager.j
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
 import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
 import { resolveInputType } from "../config/embeddingParams.js";
+import { builtinLoopbackProvider, fetchProviderUrl, hasConfigurableProviderBase } from "../../src/lib/network/providerUrlPolicy.js";
 
 /**
  * Resolve `input_type` for models that declare it (registry `models[].params`).
@@ -78,9 +79,16 @@ export async function handleEmbeddingsCore({
 
   log?.debug?.("EMBEDDINGS", `${provider.toUpperCase()} | ${model} | input=${Array.isArray(input) ? `array[${input.length}]` : "string"}${inputType ? ` | input_type=${inputType}` : ""}`);
 
+  const fetchUpstream = (url, options) => {
+    const data = credentials?.providerSpecificData;
+    const builtinLoopback = builtinLoopbackProvider(provider, data);
+    return builtinLoopback || hasConfigurableProviderBase(provider, data)
+      ? fetchProviderUrl(url, { ...options, signal: options.signal ?? AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }, { builtinLoopback })
+      : fetch(url, options);
+  };
   let providerResponse;
   try {
-    providerResponse = await fetch(url, {
+    providerResponse = await fetchUpstream(url, {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
@@ -116,7 +124,7 @@ export async function handleEmbeddingsCore({
       try {
         const retryHeaders = adapter.buildHeaders(credentials, ctx);
         const retryUrl = adapter.buildUrl(model, credentials, ctx);
-        providerResponse = await fetch(retryUrl, {
+        providerResponse = await fetchUpstream(retryUrl, {
           method: "POST",
           headers: retryHeaders,
           body: JSON.stringify(requestBody),

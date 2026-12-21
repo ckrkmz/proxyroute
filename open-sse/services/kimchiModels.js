@@ -121,7 +121,7 @@ async function fetchKimchiCatalogRaw(token, endpoint, options = {}) {
       },
       cache: "no-store",
       signal,
-    }, options.proxyOptions || null);
+    }, options.guardProviderUrl ? { ...options.proxyOptions, guardProviderUrl: true } : options.proxyOptions || null);
 
     if (!response.ok) {
       const error = new Error(`Kimchi models ${response.status}: ${response.statusText}`);
@@ -142,6 +142,7 @@ export async function resolveKimchiModels(credentials, options = {}) {
   if (!token) return null;
 
   const endpoint = credentials?.providerSpecificData?.kimchiEndpoint || options.endpoint || KIMCHI_API;
+  const guardProviderUrl = Boolean(credentials?.providerSpecificData?.kimchiEndpoint || options.endpoint);
   const key = cacheKey(credentials, endpoint);
   const now = Date.now();
   if (!options.forceRefresh) {
@@ -151,7 +152,7 @@ export async function resolveKimchiModels(credentials, options = {}) {
 
   let rawModels;
   try {
-    rawModels = await fetchKimchiCatalogRaw(token, endpoint, options);
+    rawModels = await fetchKimchiCatalogRaw(token, endpoint, { ...options, guardProviderUrl });
   } catch (error) {
     options.log?.warn?.("KIMCHI_MODELS", error.message);
     return null;

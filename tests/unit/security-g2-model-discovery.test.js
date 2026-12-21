@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import dns from "node:dns";
 
 const mocks = vi.hoisted(() => ({
   connections: vi.fn(),
@@ -31,10 +32,12 @@ async function ids() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
   // No upstream calls; unrelated free providers can appear in the model list.
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

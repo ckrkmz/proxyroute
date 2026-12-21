@@ -2,7 +2,7 @@ import { checkBroker, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
-import { assertProviderBaseUrl, assertProviderUrl, fetchProviderUrl } from "@/lib/network/providerUrlPolicy";
+import { assertProviderBaseUrl, builtinLoopbackProvider, fetchProviderUrl } from "@/lib/network/providerUrlPolicy";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { KIRO_DEFAULT_REGION, resolveKiroOidcTokenUrl } from "open-sse/config/kiroConstants.js";
@@ -521,11 +521,10 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
 
 async function testApiKeyConnection(connection, effectiveProxy = null) {
   if (isOpenAICompatibleProvider(connection.provider) || isCustomEmbeddingProvider(connection.provider)) {
-    if (isBrokerKey(connection.apiKey)) return checkBroker(connection.apiKey, connection.providerSpecificData);
     const modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
-      await assertProviderUrl(modelsBase);
+      await assertProviderBaseUrl(modelsBase);
       const res = await fetchWithConnectionProxy(`${modelsBase.replace(/\/$/, "")}/models`, {
         headers: { "Authorization": `Bearer ${connection.apiKey}` },
       }, effectiveProxy, true);
@@ -539,7 +538,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
     let modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
-      await assertProviderUrl(modelsBase);
+      await assertProviderBaseUrl(modelsBase);
       modelsBase = modelsBase.replace(/\/$/, "");
       if (modelsBase.endsWith("/messages")) modelsBase = modelsBase.slice(0, -9);
       const messagesUrl = `${modelsBase}/v1/messages`;
@@ -816,7 +815,10 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
       }
       case "ollama-local": {
         const host = resolveOllamaLocalHost(connection);
-        const res = await fetch(`${host}/api/tags`);
+        const builtinLoopback = builtinLoopbackProvider(connection.provider, connection.providerSpecificData);
+        const res = builtinLoopback
+          ? await fetchProviderUrl(`${host}/api/tags`, {}, { builtinLoopback })
+          : await fetchWithConnectionProxy(`${host}/api/tags`, {}, effectiveProxy, true);
         return { valid: res.ok, error: res.ok ? null : `Ollama not reachable at ${host}` };
       }
       case "deepgram": {
@@ -931,7 +933,7 @@ case "llm7": {
         const baseUrl = connection.providerSpecificData?.baseUrl || "https://api.llm7.io/v1";
         const res = await fetchWithConnectionProxy(`${baseUrl.replace(/\/$/, "")}/models`, {
           headers: { Authorization: `Bearer ${connection.apiKey}` },
-        }, effectiveProxy);
+        }, effectiveProxy, Boolean(connection.providerSpecificData?.baseUrl));
         return { valid: res.ok, error: res.ok ? null : "Invalid API key or base URL" };
       }
       case "sensenova":
@@ -983,9 +985,10 @@ export async function testSingleConnection(id) {
   const connection = await getProviderConnectionById(id);
   if (!connection) return { valid: false, error: "Connection not found", latencyMs: 0, testedAt: new Date().toISOString() };
 
-  const effectiveProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+  const brokered = isBrokerKey(connection.apiKey);
+  const effectiveProxy = brokered ? null : await resolveConnectionProxyConfig(connection.providerSpecificData || {});
 
-  if (effectiveProxy.connectionProxyEnabled && effectiveProxy.connectionProxyUrl && !effectiveProxy.vercelRelayUrl) {
+  if (effectiveProxy?.connectionProxyEnabled && effectiveProxy.connectionProxyUrl && !effectiveProxy.vercelRelayUrl) {
     const proxyResult = await testProxyUrl({ proxyUrl: effectiveProxy.connectionProxyUrl });
     if (!proxyResult.ok) {
       const proxyError = proxyResult.error || `Proxy test failed with status ${proxyResult.status}`;
@@ -1001,7 +1004,9 @@ export async function testSingleConnection(id) {
   const start = Date.now();
   let result;
 
-  if (connection.authType === "apikey" || connection.authType === "cookie") {
+  if (brokered) {
+    result = await checkBroker(connection.apiKey, connection.providerSpecificData, { provider: connection.provider });
+  } else if (connection.authType === "apikey" || connection.authType === "cookie") {
     result = await testApiKeyConnection(connection, effectiveProxy);
   } else {
     result = await testOAuthConnection(connection, effectiveProxy);

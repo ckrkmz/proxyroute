@@ -1,17 +1,17 @@
 import { requireDashboardAdmin } from "@/dashboardGuard";
 import { getDiskSpace } from "@/lib/diskSpace";
+import { managementError, managementJson, withManagementRoute } from "@/lib/http/managementRoute.js";
 
 export const dynamic = "force-dynamic";
-const headers = { "Cache-Control": "no-store" };
 
 // /api/settings/database is an ALWAYS_PROTECTED prefix.
-export async function GET(request) {
+export const GET = withManagementRoute("database.disk-space", async request => {
   const denied = await requireDashboardAdmin(request, { requireCredential: true });
   if (denied) return denied;
 
   try {
-    return Response.json(await getDiskSpace(), { headers });
+    return managementJson(await getDiskSpace());
   } catch {
-    return Response.json({ error: "Disk space information unavailable" }, { status: 503, headers });
+    return managementError("Disk space information unavailable", 503);
   }
-}
+});

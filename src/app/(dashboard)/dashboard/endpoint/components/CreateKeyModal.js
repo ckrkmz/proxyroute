@@ -5,6 +5,7 @@ import { createKeyRequest } from "./createKeyRequest";
 import { DaybreakBlueField, DaybreakBlueModelList } from "./DaybreakBlueField";
 import { OwnershipFields, ownershipValues } from "./KeyOwnership";
 import { useId, useRef, useState } from "react";
+import { useDashboardKeyAuth } from "@/shared/components/DashboardKeyAuth";
 import { useTf } from "@/i18n/runtime";
 import { Button, Input, Modal, ModelSelectModal } from "@/shared/components";
 import { normalizeAllowList, validateKeyAccessInput } from "@/shared/utils/keyAccess";
@@ -14,6 +15,7 @@ import { DAYBREAK_BLUE } from "@/shared/constants/keyAccess.js";
 
 export default function CreateKeyModal({ connections, onClose, onCreated }) {
   const tf = useTf();
+  const withStepUp = useDashboardKeyAuth();
   const id = useId();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -77,7 +79,7 @@ export default function CreateKeyModal({ connections, onClose, onCreated }) {
           return;
         }
       }
-      const res = await createKeyRequest(payload, allowedConnections, blockedProviders);
+      const res = await withStepUp(() => createKeyRequest(payload, allowedConnections, blockedProviders));
       if (daybreakBlue && (res.status === 401 || res.status === 403)) {
         setError("Sign in as administrator to change Daybreak Blue");
         return;
@@ -86,8 +88,11 @@ export default function CreateKeyModal({ connections, onClose, onCreated }) {
         setError("Sign in as administrator to change allowed accounts");
         return;
       }
-      if (!res.ok) throw new Error();
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.key) {
+        setError(data.error || "Creation not confirmed. Check your key list before trying again.");
+        return;
+      }
       onCreated(data.key);
     } catch {
       setError("Creation not confirmed. Check your key list before trying again.");

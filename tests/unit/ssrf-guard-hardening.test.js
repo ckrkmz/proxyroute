@@ -68,7 +68,7 @@ describe("assertPublicUrlResolved: DNS-resolving hostname bypass from #3714", ()
   });
 
   it("blocks a hostname that resolves to a private range even if one of several addresses is public", async () => {
-    lookupMock.mockResolvedValue([{ address: "203.0.113.5", family: 4 }, { address: "10.0.0.5", family: 4 }]);
+    lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }, { address: "10.0.0.5", family: 4 }]);
     await expect(assertPublicUrlResolved("http://multi-a-record.example.test/")).rejects.toThrow();
   });
 
@@ -106,7 +106,7 @@ describe("fetchPublic: redirect-target re-validation from #3714", () => {
     // synthetic *.example.test hostname a default public resolution so it
     // doesn't get blocked (or throw on an unmocked undefined return) before
     // reaching the redirect logic under test.
-    lookupMock.mockResolvedValue([{ address: "203.0.113.10", family: 4 }]);
+    lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
   });
 
   it("blocks a redirect from a validated public URL to an internal target", async () => {

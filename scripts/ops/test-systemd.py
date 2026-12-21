@@ -68,6 +68,7 @@ if [[ -f /mnt/fixture/upgrade.py ]]; then
   # production health window, especially on a busy virtual disk.
   printf 'export npm_config_prefix=/usr\nif [ -e /run/reject-candidate ]; then UPDATE_HEALTH_TIMEOUT=30; fi\n' >> /etc/default/proxyroute-update
   echo ALLOW_PRIVATE_PROVIDER_URLS=true >> /etc/proxyroute.env
+  echo PROXYROUTE_PRIVATE_PROVIDER_ORIGINS=http://127.0.0.1:28089 >> /etc/proxyroute.env
   systemctl restart proxyroute.service
   /usr/bin/curl --retry 30 --retry-connrefused --retry-delay 1 -fs -o /dev/null http://127.0.0.1:20128/api/health
   if ! python3 -I /mnt/fixture/upgrade.py; then

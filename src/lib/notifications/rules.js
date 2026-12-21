@@ -24,6 +24,11 @@ export function evaluate(snapshot, now, thresholds = defaults) {
   if (security?.disabled) add("security.2fa.disable", "gateway");
   if (security?.recovery) add("security.2fa.recovery", "gateway");
   if (security?.policy) add("security.policy", "gateway");
+  if (security?.exports) add("security.export", "gateway");
+  if (security?.imports) add("security.import", "gateway");
+  if (security?.rotations) add("security.rotate", "gateway");
+  if (security?.reveals) add("security.reveal", "gateway");
+  if (security?.debug) add("security.capture", "gateway");
   for (const key of snapshot.keys) {
     const target = "key:" + safeId(key.id), label = keyLabel(key.name);
     for (const percent of [80, 100]) {
@@ -43,5 +48,8 @@ export function evaluate(snapshot, now, thresholds = defaults) {
   if (snapshot.healthy === false) add("health.failed", "gateway");
   if (snapshot.diskPercent >= 90) add("disk.critical", "data");
   if (snapshot.backup === "failed") add("backup.failed", "backup");
+  if (snapshot.recovery?.overdue) add("backup.overdue", "backup");
+  if (snapshot.recovery?.verification?.status === "failed") add("backup.verification", "backup");
+  if (snapshot.recovery?.drill?.status === "failed") add("backup.drill", "backup");
   return active;
 }

@@ -1,10 +1,11 @@
 import { createErrorResult, createRequestErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
-import { HTTP_STATUS } from "../config/runtimeConfig.js";
+import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { refreshRejectedCredentials } from "../services/oauthCredentialManager.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { urlToBase64 } from "./imageProviders/_base.js";
+import { fetchProviderUrl } from "../../src/lib/network/providerUrlPolicy.js";
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -104,6 +105,9 @@ export async function handleImageGenerationCore({
   let url;
   let headers;
   let requestBody;
+  const fetchUpstream = (url, options) => credentials?.providerSpecificData?.baseUrl
+    ? fetchProviderUrl(url, { ...options, signal: options.signal ?? AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) })
+    : fetch(url, options);
 
   try {
     url = adapter.buildUrl(model, credentials, body);
@@ -120,7 +124,7 @@ export async function handleImageGenerationCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(url, {
+    providerResponse = await fetchUpstream(url, {
       method: "POST",
       headers,
       body: serializeRequestBody(requestBody),
@@ -155,7 +159,7 @@ export async function handleImageGenerationCore({
         const retryBody = await adapter.buildBody(model, body);
         const retryHeaders = adapter.buildHeaders(credentials, retryBody, model, body);
         const retryUrl = adapter.buildUrl(model, credentials, body);
-        providerResponse = await fetch(retryUrl, {
+        providerResponse = await fetchUpstream(retryUrl, {
           method: "POST",
           headers: retryHeaders,
           body: serializeRequestBody(retryBody),
@@ -176,7 +180,7 @@ export async function handleImageGenerationCore({
       log?.warn?.("IMAGE", `${provider.toUpperCase()} | ${model} | retrying with fallback request`);
       try {
         const fallbackHeaders = adapter.buildHeaders(credentials, fallbackBody, model, body);
-        providerResponse = await fetch(url, {
+        providerResponse = await fetchUpstream(url, {
           method: "POST",
           headers: fallbackHeaders,
           body: serializeRequestBody(fallbackBody),

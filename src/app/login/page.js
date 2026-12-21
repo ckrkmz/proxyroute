@@ -43,7 +43,9 @@ export default function LoginPage() {
 
         if (res.ok) {
           const data = await res.json();
-          if (data.authenticated === true || data.role === "admin") {
+          // The key manager can request a credential even when the dashboard is open.
+          const verify = new URLSearchParams(window.location.search).get("verify") === "1";
+          if (!verify && (data.authenticated === true || data.role === "admin")) {
             window.location.assign("/dashboard");
             return;
           }

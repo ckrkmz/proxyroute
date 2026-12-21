@@ -1,4 +1,5 @@
 import { MaskedSecretError } from "@/lib/secretMasking.js";
+import { BROKER_BINDING_ERROR, isBrokerKey, validBrokerConnection } from "open-sse/utils/credentialBroker.js";
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { validWeight } from "@/shared/constants/accountRouting";
 import { NextResponse } from "next/server";
@@ -9,8 +10,7 @@ import {
   deleteProviderConnection,
 } from "@/models";
 import { mergeProviderSpecificData, toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
-import { assertProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
+import { assertConnectionProviderUrls, providerUrlPolicyError, resolveProxyTarget } from "@/lib/network/providerUrlPolicy";
 
 function normalizeProxyConfig(body, current) {
   const fields = {};
@@ -137,16 +137,9 @@ async function putHandler(request, { params }) {
       updateData.providerSpecificData = mergeProviderSpecificData(
         existing.providerSpecificData, incomingProviderSpecificData
       );
-      const { baseUrl } = updateData.providerSpecificData;
-      if (baseUrl != null && baseUrl !== "" && (
-        isOpenAICompatibleProvider(existing.provider) ||
-        isAnthropicCompatibleProvider(existing.provider) ||
-        isCustomEmbeddingProvider(existing.provider)
-      )) {
-        if (typeof baseUrl !== "string") {
-          return NextResponse.json({ error: "Blocked URL: invalid URL" }, { status: 400 });
-        }
-        await assertProviderUrl(baseUrl);
+      await assertConnectionProviderUrls(existing.provider, updateData.providerSpecificData);
+      if (updateData.providerSpecificData.connectionProxyEnabled) {
+        await resolveProxyTarget(updateData.providerSpecificData.connectionProxyUrl, { requireResolution: false });
       }
       if (isAwsCredential && incomingProviderSpecificData.sessionToken === null) {
         delete updateData.providerSpecificData.sessionToken;
@@ -161,6 +154,16 @@ async function putHandler(request, { params }) {
       }
     }
 
+    const reference = updateData.apiKey ?? existing.apiKey;
+    const oldData = existing.providerSpecificData;
+    const nextData = updateData.providerSpecificData ?? oldData;
+    const editsBinding = updateData.apiKey !== undefined || nextData?.baseUrl !== oldData?.baseUrl ||
+      nextData?.apiType !== oldData?.apiType || isActive === true;
+    if ((isBrokerKey(apiKey) && existing.authType !== "apikey") ||
+        (editsBinding && isBrokerKey(reference) && (existing.authType !== "apikey" ||
+        !validBrokerConnection(reference, nextData, existing.provider)))) {
+      return NextResponse.json({ error: BROKER_BINDING_ERROR }, { status: 400 });
+    }
     const updated = await updateProviderConnection(id, updateData);
 
     return NextResponse.json({ connection: toProviderConnectionResponse(updated) });

@@ -21,7 +21,13 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix tests ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix cli ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix gitbook ci --offline --dry-run --ignore-scripts --no-audit --no-fund
+      - name: Check supply chain evidence validation
+        run: |
+          node --test scripts/ops/test-lock-sbom.mjs
+          python3 -I scripts/ops/test-supply-chain-evidence.py
       - run: scripts/ops/check.sh
+      - run: python3 -I scripts/ops/test-compose-deployment.py
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
@@ -42,15 +48,34 @@ jobs:
           persist-credentials: false
       - name: Build and restart the candidate with persistent storage
         run: |
-          docker build --build-arg APP_VERSION="$(node -p 'require("./package.json").version')" -t proxyroute:check .
+          docker build --build-arg APP_VERSION="$(node -p 'require("./package.json").version')" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t proxyroute:check .
           python3 -I scripts/ops/test-docker.py proxyroute:check
       - name: Check candidate image before release
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.70.0
           image-ref: proxyroute:check
           severity: HIGH,CRITICAL
           scanners: vuln
           exit-code: "1"
+      - name: Generate and verify the candidate runtime SBOM
+        run: |
+          dir="$RUNNER_TEMP/docker-sbom"
+          mkdir -p "$dir"
+          version="$(node -p 'require("./package.json").version')"
+          digest="$(docker image inspect --format '{{.Id}}' proxyroute:check)"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' proxyroute:check)" = linux/amd64
+          trivy image --image-src docker --offline-scan --format cyclonedx --output "$dir/amd64.cdx.json" proxyroute:check
+          python3 -I scripts/ops/docker-evidence.py record "$dir" linux/amd64 "$version" \
+            "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" proxyroute:check "$digest"
+      - name: Upload candidate runtime inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/docker-sbom/
+          if-no-files-found: error
+          retention-days: 90
   systemd:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -125,3 +150,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           "$RUNNER_TEMP/osv-scanner" scan source -L package-lock.json -L cli/package-lock.json -L tests/package-lock.json -L gitbook/package-lock.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+      - name: Generate and verify all four lock inventories
+        run: |
+          dir="$RUNNER_TEMP/source-evidence"
+          node scripts/ops/lock-sbom.mjs generate "$dir"
+          python3 -I scripts/ops/release-evidence.py record-source "$GITHUB_SHA" "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$dir"
+      - name: Upload commit inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-evidence/
+          if-no-files-found: error
+          retention-days: 90

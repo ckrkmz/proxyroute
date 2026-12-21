@@ -19,6 +19,21 @@ let h2cBuffering = 0;
 const PEER_TOKEN = crypto.randomBytes(24).toString("hex");
 process.env.PROXYROUTE_PEER_TOKEN = PEER_TOKEN;
 
+// Docker translates a host loopback publication to the bridge gateway. This
+// exception is only for cookie transport, never for local-only admin rights.
+delete process.env.PROXYROUTE_DOCKER_PEER;
+if (process.env.PROXYROUTE_DOCKER_LOOPBACK === "1" && process.platform === "linux") {
+  try {
+    const rows = fs.readFileSync("/proc/net/route", "utf8").trim().split("\n")
+      .map(row => row.split(/\s+/)).filter(([, dest, gateway, flags]) =>
+        dest === "00000000" && /^[a-fA-F0-9]{8}$/.test(gateway) && (parseInt(flags, 16) & 3) === 3);
+    if (rows.length === 1) {
+      const peer = Buffer.from(rows[0][2], "hex").reverse().join(".");
+      if (/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(peer)) process.env.PROXYROUTE_DOCKER_PEER = peer;
+    }
+  } catch { /* Unknown bridge: require HTTPS. */ }
+}
+
 let backgroundRefreshStarted = false;
 let proxyConfig, trustedProxies;
 

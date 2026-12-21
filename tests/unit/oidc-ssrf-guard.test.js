@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import {
   assertOidcUrlAllowed, exchangeOidcCode, fetchOidcDiscovery, probeOidcClientSecret, verifyOidcIdToken,
 } from "@/lib/auth/oidc.js";
@@ -16,6 +17,7 @@ const clientSecret = "fixture-client-credential";
 const fetchMock = vi.fn();
 const ipv4 = (...octets) => ({ address: octets.join("."), family: 4 });
 const privateAddress = ipv4(10, 0, 0, 5);
+const publicAddress = ipv4(93, 184, 216, 34); // Mocked resolver and fetch; no socket is opened.
 
 function testRequest() {
   return new Request("https://router.example.test/api/auth/oidc/test", { method: "POST", body: "{}" });
@@ -27,7 +29,7 @@ describe("OIDC outbound URL policy", () => {
     vi.stubEnv("BASE_URL", "");
     vi.stubEnv("NEXT_PUBLIC_BASE_URL", "");
     vi.stubGlobal("fetch", fetchMock.mockReset());
-    lookup.mockReset().mockResolvedValue([ipv4(203, 0, 113, 1)]);
+    lookup.mockReset().mockResolvedValue([publicAddress]);
     getSettings.mockResolvedValue({ oidcIssuerUrl: issuer, oidcClientId: "client", oidcClientSecret: clientSecret });
   });
 
@@ -70,7 +72,7 @@ describe("OIDC outbound URL policy", () => {
 
   it.each(["unlisted private", "missing"])("never sends a stored secret to a %s token endpoint", async (kind) => {
     const endpoint = kind === "missing" ? undefined : "https://token.example.test/oauth";
-    lookup.mockResolvedValueOnce([ipv4(203, 0, 113, 1)]).mockResolvedValueOnce([privateAddress]);
+    lookup.mockResolvedValueOnce([publicAddress]).mockResolvedValueOnce([privateAddress]);
     fetchMock.mockResolvedValueOnce(Response.json({ token_endpoint: endpoint }));
     const response = await POST(testRequest());
     expect(response.status).toBe(500);
@@ -109,5 +111,18 @@ describe("OIDC outbound URL policy", () => {
     lookup.mockResolvedValue([privateAddress]);
     await expect(verifyOidcIdToken({ jwksUri: `${issuer}/jwks` })).rejects.toThrow("OIDC URL not allowed");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a valid signed identity only when its nonce belongs to this authentication request", async () => {
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwks = { keys: [{ ...await exportJWK(publicKey), alg: "RS256", kid: "offline-oidc" }] };
+    const idToken = await new SignJWT({ nonce: "expected-nonce" })
+      .setProtectedHeader({ alg: "RS256", kid: "offline-oidc" })
+      .setIssuer(issuer).setAudience("client").setSubject("fixture-user").setIssuedAt().setExpirationTime("2m")
+      .sign(privateKey);
+    fetchMock.mockImplementation(async () => Response.json(jwks));
+    const claims = { idToken, issuer, audience: "client", jwksUri: `${issuer}/jwks` };
+    await expect(verifyOidcIdToken({ ...claims, nonce: "expected-nonce" })).resolves.toMatchObject({ sub: "fixture-user" });
+    await expect(verifyOidcIdToken({ ...claims, nonce: "unrelated-nonce" })).rejects.toThrow("Invalid OIDC nonce");
   });
 });

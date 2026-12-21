@@ -1,20 +1,8 @@
+import { assertProxyConfigUrl } from "./providerUrlPolicy.js";
+
 function normalizeString(value) {
   if (value === undefined || value === null) return "";
   return String(value).trim();
-}
-
-const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks4:", "socks5h:", "socks4a:"];
-
-function validateProxyUrl(url) {
-  if (!url) return null;
-  if (/[\n\r`$]/.test(url)) return null;
-  try {
-    const parsed = new URL(url);
-    if (!ALLOWED_PROXY_SCHEMES.includes(parsed.protocol)) return null;
-    return parsed.href;
-  } catch {
-    return null;
-  }
 }
 
 export function applyOutboundProxyEnv(
@@ -28,10 +16,12 @@ export function applyOutboundProxyEnv(
   // If disabled, only clear env vars we previously managed.
   if (!enabled) {
     if (process.env.PROXYROUTE_PROXY_MANAGED === "1") {
-      delete process.env.HTTP_PROXY;
-      delete process.env.HTTPS_PROXY;
-      delete process.env.ALL_PROXY;
-      delete process.env.NO_PROXY;
+      if (process.env.PROXYROUTE_PROXY_URL) {
+        delete process.env.HTTP_PROXY;
+        delete process.env.HTTPS_PROXY;
+        delete process.env.ALL_PROXY;
+      }
+      if (process.env.PROXYROUTE_NO_PROXY) delete process.env.NO_PROXY;
       delete process.env.PROXYROUTE_PROXY_MANAGED;
       delete process.env.PROXYROUTE_PROXY_URL;
       delete process.env.PROXYROUTE_NO_PROXY;
@@ -44,30 +34,35 @@ export function applyOutboundProxyEnv(
   // - If values are empty, do not touch externally-provided env,
   //   but do clear values we previously managed.
   const wasManaged = process.env.PROXYROUTE_PROXY_MANAGED === "1";
+  let validated;
+  if (proxyUrl) {
+    try {
+      validated = assertProxyConfigUrl(proxyUrl).url.href;
+    } catch (error) {
+      console.warn(`[OutboundProxy] ${error.message}`);
+    }
+  }
   let managed = false;
 
   if (wasManaged) {
-    if (!proxyUrl) {
+    if (!validated && process.env.PROXYROUTE_PROXY_URL) {
       delete process.env.HTTP_PROXY;
       delete process.env.HTTPS_PROXY;
       delete process.env.ALL_PROXY;
       delete process.env.PROXYROUTE_PROXY_URL;
     }
-    if (!noProxy) {
+    if (!noProxy && process.env.PROXYROUTE_NO_PROXY) {
       delete process.env.NO_PROXY;
       delete process.env.PROXYROUTE_NO_PROXY;
     }
   }
 
-  if (proxyUrl) {
-    const validated = validateProxyUrl(proxyUrl);
-    if (validated) {
-      process.env.HTTP_PROXY = validated;
-      process.env.HTTPS_PROXY = validated;
-      process.env.ALL_PROXY = validated;
-      process.env.PROXYROUTE_PROXY_URL = validated;
-      managed = true;
-    }
+  if (validated) {
+    process.env.HTTP_PROXY = validated;
+    process.env.HTTPS_PROXY = validated;
+    process.env.ALL_PROXY = validated;
+    process.env.PROXYROUTE_PROXY_URL = validated;
+    managed = true;
   }
 
   if (noProxy) {
