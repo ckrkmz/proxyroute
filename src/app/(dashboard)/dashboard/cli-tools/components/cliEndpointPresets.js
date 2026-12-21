@@ -1,6 +1,6 @@
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 
-// Browser-local preset stores (endpoints, API keys) shared by every CLI tool card
+// Browser-local endpoint presets shared by every CLI tool card
 function createStore({ storageKey, changeEvent, itemField, normalize = (v) => v, defaultName = (v) => v }) {
   const read = () => {
     if (typeof window === "undefined") return [];
@@ -30,6 +30,10 @@ function createStore({ storageKey, changeEvent, itemField, normalize = (v) => v,
     upsert: (value, name) => {
       const v = normalize(value);
       if (!v) return null;
+      try {
+        const url = new URL(v);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+      } catch { return null; }
 
       const items = read();
       const existing = items.find((p) => normalize(p[itemField]) === v);
@@ -50,7 +54,7 @@ function createStore({ storageKey, changeEvent, itemField, normalize = (v) => v,
 const stripSlash = (url) => (url || "").replace(/\/+$/, "");
 
 const endpoints = createStore({
-  storageKey: "proxyroute.cliToolEndpointPresets",
+  storageKey: "proxyroute.cliToolEndpoints.v2",
   changeEvent: "proxyroute:endpoint-presets-changed",
   itemField: "baseUrl",
   normalize: stripSlash,
@@ -59,21 +63,10 @@ const endpoints = createStore({
   },
 });
 
-const apiKeys = createStore({
-  storageKey: "proxyroute.cliToolApiKeyPresets",
-  changeEvent: "proxyroute:api-key-presets-changed",
-  itemField: "key",
-});
-
 export const readPresets = endpoints.read;
 export const subscribePresets = endpoints.subscribe;
 export const upsertPreset = endpoints.upsert;
 export const deletePreset = endpoints.remove;
-
-export const readKeyPresets = apiKeys.read;
-export const subscribeKeyPresets = apiKeys.subscribe;
-export const upsertKeyPreset = apiKeys.upsert;
-export const deleteKeyPreset = apiKeys.remove;
 
 // Save an applied endpoint unless it exactly matches a built-in dropdown option
 export function rememberEndpoint(baseUrl, { tunnelPublicUrl, tailscaleUrl, cloudUrl } = {}) {

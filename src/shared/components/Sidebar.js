@@ -72,6 +72,14 @@ function isAdminRouteActive(pathname, href, exact) {
 }
 
 export default function Sidebar({ onClose, allowedHrefs }) {
+  useEffect(() => {
+    // Older versions stored raw CLI keys in both preset lists.
+    try {
+      window.localStorage.removeItem("proxyroute.cliToolApiKeyPresets");
+      window.localStorage.removeItem("proxyroute.cliToolEndpointPresets");
+    } catch { /* Browser storage is disabled. */ }
+  }, []);
+
   if (allowedHrefs) return <SidebarFrame allowedHrefs={allowedHrefs} onClose={onClose} />;
   return <AdminSidebar onClose={onClose} />;
 }

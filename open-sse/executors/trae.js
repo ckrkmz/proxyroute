@@ -189,7 +189,7 @@ export default class TraeExecutor extends BaseExecutor {
     try {
       session = await this.createSession(headers, query, model, psd, signal);
     } catch (err) {
-      return { response: errResponse(502, err?.message ? String(err.message) : String(err)), url: this.base(), headers, transformedBody: body };
+      return { response: errResponse(502, "Provider request failed"), url: this.base(), headers, transformedBody: body };
     }
 
     // Shared per-turn state: plan_item thoughts (cumulative, longest wins).
@@ -247,7 +247,7 @@ export default class TraeExecutor extends BaseExecutor {
                 created,
                 model,
                 choices: [],
-                error: { message: `trae ${errorEvent.code || ""}: ${errorEvent.message || ""}`, type: "api_error" },
+                error: { message: "Provider request failed", type: "api_error" },
               });
             } else {
               emit({
@@ -303,10 +303,10 @@ export default class TraeExecutor extends BaseExecutor {
         return ev === "done";
       }, signal);
     } catch (err) {
-      return { response: errResponse(502, err?.message ? String(err.message) : String(err)), url: this.base(), headers, transformedBody: body };
+      return { response: errResponse(502, "Provider request failed"), url: this.base(), headers, transformedBody: body };
     }
     if (errorEvent) {
-      return { response: errResponse(502, `trae ${errorEvent.code || ""}: ${errorEvent.message || ""}`), url: this.base(), headers, transformedBody: body };
+      return { response: errResponse(502, "Provider request failed"), url: this.base(), headers, transformedBody: body };
     }
     const content = order.map((i) => thoughts[i]).join("");
     const out = {

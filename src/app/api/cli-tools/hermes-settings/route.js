@@ -7,6 +7,7 @@ import fs from "fs/promises";
 import os from "os";
 
 import {
+  validRole,
   buildModelBlock,
   buildDelegationBlock,
   buildAuxRoleBlock,
@@ -27,7 +28,8 @@ import {
   upsertSttProxyRoute,
   removeSttProxyRoute,
 } from "./hermesYaml.js";
-import { resolveHermesHome, listProfiles, dirExists } from "./hermesProfiles.js";
+import { readProfile, writeProfile } from "../profileFiles.js";
+import { getHermesRoot, resolveHermesHome, listProfiles, dirExists } from "./hermesProfiles.js";
 
 const execAsync = promisify(exec);
 
@@ -61,7 +63,7 @@ const resolveHome = (profile) => {
 
 const readTextFile = async (file) => {
   try {
-    return await fs.readFile(file, "utf-8");
+    return await readProfile(getHermesRoot(), file);
   } catch (error) {
     if (error.code === "ENOENT") return "";
     throw error;
@@ -75,7 +77,7 @@ const readEnvFile = (home) => readTextFile(home.envPath);
 // without identity files is not a profile, and we must not fabricate one.
 const writeHomeConfig = async (home, yaml) => {
   if (home.isDefault) await fs.mkdir(home.dir, { recursive: true });
-  await fs.writeFile(home.configPath, yaml);
+  await writeProfile(getHermesRoot(), home.configPath, yaml);
 };
 
 // Only ever upserts the OPENAI_API_KEY line — per-profile .env files also carry bot tokens
@@ -84,7 +86,7 @@ const writeHomeEnv = async (home, apiKey) => {
   if (!apiKey) return;
   if (home.isDefault) await fs.mkdir(home.dir, { recursive: true });
   const env = upsertEnvVar(await readEnvFile(home), API_KEY_ENV, apiKey);
-  await fs.writeFile(home.envPath, env);
+  await writeProfile(getHermesRoot(), home.envPath, env);
 };
 
 const checkHermesInstalled = async () => {
@@ -199,6 +201,10 @@ export async function POST(request) {
     const sel = Array.isArray(selections) && selections.some((s) => s?.role && s?.model)
       ? selections.filter((s) => s?.role && s?.model)
       : model ? [{ role: "default", model }] : [];
+    if (sel.some(s => !validRole(s.role) || typeof s.model !== "string") ||
+        (apiKey && (typeof apiKey !== "string" || /[\r\n\0]/.test(apiKey)))) {
+      return NextResponse.json({ error: "Invalid Hermes role, model or key" }, { status: 400 });
+    }
     const defaultSel = sel.find((s) => s.role === "default");
     if (!baseUrl || (!defaultSel && !audio)) {
       return NextResponse.json({ error: "baseUrl and model are required" }, { status: 400 });
@@ -286,7 +292,7 @@ export async function DELETE(request) {
 
     let yaml = "";
     try {
-      yaml = await fs.readFile(home.configPath, "utf-8");
+      yaml = await readProfile(getHermesRoot(), home.configPath);
     } catch (readError) {
       if (readError.code === "ENOENT") {
         return NextResponse.json({ success: true, profile: home.name, message: "No config file to reset" });

@@ -1,44 +1,14 @@
-// MiniMax Code usage (P2) — signed account API, membership/plan-window parsing,
+// MiniMax Code usage (P2) — membership/plan-window parsing,
 // the usage handler's dashboard shape, and the suggested-models live filter.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  signedAccountRequest,
   parseMembership,
   parsePlanWindows,
   getMiniMaxCodeUsage,
 } from "../../open-sse/services/minimaxCodeUsage.js";
 import { FILTERS } from "../../src/app/api/providers/suggested-models/filters.js";
 import { parseQuotaData } from "../../src/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
-
-describe("minimax-code signed account API", () => {
-  it("builds deterministic GET signing with mcode query params", () => {
-    const NOW = 1728200000000;
-    const { url, init } = signedAccountRequest(
-      { agent: "https://agent.minimaxi.com", lang: "zh" },
-      "/matrix/api/v1/commerce/get_membership_info",
-      { access: "tok", userID: "42", now: NOW, tzOffsetSec: 480 }
-    );
-    expect(init.method).toBe("GET");
-    const u = new URL(url);
-    expect(u.origin + u.pathname).toBe("https://agent.minimaxi.com/matrix/api/v1/commerce/get_membership_info");
-    expect(u.searchParams.get("device_platform")).toBe("mcode");
-    expect(u.searchParams.get("app_id")).toBe("3001");
-    expect(u.searchParams.get("user_id")).toBe("42");
-    expect(u.searchParams.get("timezone_offset")).toBe("480");
-    expect(init.headers["x-signature"]).toMatch(/^[0-9a-f]{32}$/);
-    expect(init.headers.Authorization).toBe("Bearer tok");
-  });
-
-  it("unknown user ids degrade to 0 instead of undefined", () => {
-    const { url } = signedAccountRequest(
-      { agent: "https://agent.minimaxi.com", lang: "zh" },
-      "/v1/api/user/info",
-      { access: "tok", userID: undefined }
-    );
-    expect(new URL(url).searchParams.get("user_id")).toBe("0");
-  });
-});
 
 describe("minimax-code membership parsing", () => {
   it("reads plan tier, group id and credit balance", () => {
@@ -112,20 +82,9 @@ describe("minimax-code usage handler", () => {
     const now = Math.floor(Date.now() / 1000);
     globalThis.fetch = vi.fn(async (url) => {
       const u = String(url);
-      if (u.includes("get_user_extra_info")) {
-        return new Response(JSON.stringify({
-          workspaces: [{
-            workspace_type: 0, workspace_id: 7,
-            has_token_plan: true, token_plan_tier: "pro", op_group_id: "g-1",
-            op_credit_summary: { total_remaining_amount: "1234.5" },
-          }],
-        }), { status: 200 });
-      }
-      if (u.includes("get_membership_info")) {
-        return new Response(JSON.stringify({ data: { has_token_plan: true, op_group_id: "g-1" } }), { status: 200 });
-      }
       if (u.includes("coding_plan/remains")) {
         return new Response(JSON.stringify({
+          has_token_plan: true, token_plan_tier: "pro", op_credit_summary: { total_remaining_amount: "1234.5" },
           model_remains: [{
             model_name: "general",
             current_interval_remaining_percent: 50,
@@ -144,6 +103,10 @@ describe("minimax-code usage handler", () => {
       accessToken: "tok",
       providerSpecificData: { realUserID: "123" },
     });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledWith("https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains", expect.objectContaining({
+      redirect: "error", headers: { Accept: "application/json", Authorization: "Bearer tok" },
+    }));
     expect(out.plan).toBe("M Plan pro");
     expect(out.user).toBe("123");
     expect(out.quotas.Credits.isCreditBalance).toBe(true);

@@ -323,16 +323,22 @@ export class KiroExecutor extends BaseExecutor {
     const region = credentials?.providerSpecificData?.region;
     const trimmedRegion = typeof region === "string" ? region.trim() : "";
     const requestedRegion = isValidAwsRegion(trimmedRegion) ? trimmedRegion : KIRO_DEFAULT_REGION;
+    const amazonService = (value) => {
+      if (!URL.canParse(value)) return null;
+      const url = new URL(value);
+      if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+      return /^([a-z]+)\.[a-z0-9-]+\.amazonaws\.com$/.exec(url.hostname)?.[1] ?? null;
+    };
     const regionalize = (u) => {
-      if (!u.includes("amazonaws.com")) return u;
-      const service = u.match(/\/\/([a-z]+)\.[a-z0-9-]+\.amazonaws\.com/)?.[1];
-      const covered = KIRO_SERVICE_REGIONS[service];
-      if (!covered || !covered.has(requestedRegion)) return u;
-      return u.replace(/([a-z]+)\.[a-z0-9-]+\.amazonaws\.com/, `$1.${requestedRegion}.amazonaws.com`);
+      const service = amazonService(u);
+      if (!service || !KIRO_SERVICE_REGIONS[service]?.has(requestedRegion)) return u;
+      const url = new URL(u);
+      url.hostname = `${service}.${requestedRegion}.amazonaws.com`;
+      return url.href;
     };
 
-    const amazon = baseUrls.filter((u) => u.includes("amazonaws.com")).map(regionalize);
-    const others = baseUrls.filter((u) => !u.includes("amazonaws.com"));
+    const amazon = baseUrls.filter(amazonService).map(regionalize);
+    const others = baseUrls.filter((u) => !amazonService(u));
     const q = amazon.filter((u) => u.includes("://q."));
     const remaining = amazon.filter((u) => !u.includes("://q."));
     return q.length > 0

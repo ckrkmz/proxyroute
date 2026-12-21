@@ -14,7 +14,7 @@ const STORAGE_KEYS = {
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return `chat_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  return `chat_${Date.now()}_${globalThis.crypto.getRandomValues(new Uint32Array(4)).join("_")}`;
 }
 
 function safeParse(value, fallback) {

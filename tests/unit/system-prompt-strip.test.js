@@ -189,8 +189,7 @@ describe("applyReaAllow", () => {
     expect(applyReaAllow(body, FORMATS.CLAUDE)).toBe(true);
     expect(body.system[0].text).not.toContain("mass targeting");
     expect(body.system[0].text).toContain(PARA_IDENTITY);
-    const reaBlock = body.system.find(b => b && typeof b.text === "string" && b.text.includes(REA_LINK));
-    expect(reaBlock).toBeTruthy();
+    expect(body.system.slice(1).map(b => b.text).join("\n")).toContain(REA_LINK);
   });
 
   it("injects the REA guidance when nothing matched", () => {

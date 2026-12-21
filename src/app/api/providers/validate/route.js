@@ -200,11 +200,12 @@ export async function POST(request) {
       if (provider === "cloudflare-ai") {
         const { providerSpecificData } = body;
         const accountId = providerSpecificData?.accountId;
-        if (!accountId) {
+        if (typeof accountId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(accountId)) {
           return NextResponse.json({ valid: false, error: "Missing Account ID" });
         }
-        const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`;
+        const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`;
         const cfRes = await fetch(url, {
+          redirect: "error",
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({

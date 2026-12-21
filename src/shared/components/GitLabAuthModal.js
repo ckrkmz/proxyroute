@@ -46,17 +46,24 @@ export default function GitLabAuthModal({ isOpen, providerInfo, onSuccess, onClo
     onClose();
   };
 
+  const input = baseUrl.trim() || GITLAB_COM;
+  const parsed = URL.canParse(input) ? new URL(input) : null;
+  const gitlabUrl = parsed?.protocol === "https:" && !parsed.username && !parsed.password && !parsed.search && !parsed.hash
+    ? parsed.href.replace(/\/$/, "") : null;
+
   const handleOAuthStart = () => {
+    if (!gitlabUrl) return setError("Enter a valid HTTPS GitLab URL.");
     if (!clientId.trim()) {
       setError("Client ID is required");
       return;
     }
     setError(null);
-    setOauthMeta({ baseUrl: baseUrl.trim() || GITLAB_COM, clientId: clientId.trim(), clientSecret: clientSecret.trim() });
+    setOauthMeta({ baseUrl: gitlabUrl, clientId: clientId.trim(), clientSecret: clientSecret.trim() });
     setShowOAuth(true);
   };
 
   const handlePATSubmit = async () => {
+    if (!gitlabUrl) return setError("Enter a valid HTTPS GitLab URL.");
     if (!pat.trim()) {
       setError("Personal Access Token is required");
       return;
@@ -67,7 +74,7 @@ export default function GitLabAuthModal({ isOpen, providerInfo, onSuccess, onClo
       const res = await fetch("/api/oauth/gitlab/pat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: pat.trim(), baseUrl: baseUrl.trim() || GITLAB_COM }),
+        body: JSON.stringify({ token: pat.trim(), baseUrl: gitlabUrl }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Authentication failed");
@@ -135,7 +142,7 @@ export default function GitLabAuthModal({ isOpen, providerInfo, onSuccess, onClo
           <>
             <p className="text-[12px] text-text-muted">
               Create an OAuth app at{" "}
-              <a href={`${baseUrl.trim() || GITLAB_COM}/-/profile/applications`} target="_blank" rel="noreferrer" className="text-primary underline">
+              <a href={gitlabUrl ? new URL("/-/profile/applications", gitlabUrl).href : undefined} target="_blank" rel="noreferrer" className="text-primary underline">
                 GitLab Applications
               </a>{" "}
               with redirect URI{" "}
@@ -161,7 +168,7 @@ export default function GitLabAuthModal({ isOpen, providerInfo, onSuccess, onClo
           <>
             <p className="text-[12px] text-text-muted">
               Create a PAT at{" "}
-              <a href={`${baseUrl.trim() || GITLAB_COM}/-/user_settings/personal_access_tokens`} target="_blank" rel="noreferrer" className="text-primary underline">
+              <a href={gitlabUrl ? new URL("/-/user_settings/personal_access_tokens", gitlabUrl).href : undefined} target="_blank" rel="noreferrer" className="text-primary underline">
                 GitLab Access Tokens
               </a>{" "}
               with scopes: <code className="bg-bg-alt px-1 rounded-[8px] text-[12px]">api</code>,{" "}

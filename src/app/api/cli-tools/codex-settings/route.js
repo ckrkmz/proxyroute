@@ -1,3 +1,4 @@
+import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
@@ -16,30 +17,6 @@ const getCodexConfigPath = () => path.join(getCodexDir(), "config.toml");
 
 // Flatten confbox-parsed TOML into a writable object, preserving nested tables
 const parsedToWritable = (obj) => obj ?? {};
-
-// Set a nested key from a flat dotted path, creating intermediate objects as needed
-const setNestedSection = (obj, dottedKey, value) => {
-  const keys = dottedKey.split(".");
-  let cur = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    if (cur[keys[i]] == null || typeof cur[keys[i]] !== "object") {
-      cur[keys[i]] = {};
-    }
-    cur = cur[keys[i]];
-  }
-  cur[keys[keys.length - 1]] = value;
-};
-
-// Delete a nested key from a flat dotted path
-const deleteNestedSection = (obj, dottedKey) => {
-  const keys = dottedKey.split(".");
-  let cur = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    cur = cur?.[keys[i]];
-    if (cur == null) return;
-  }
-  delete cur[keys[keys.length - 1]];
-};
 
 // Check if codex CLI is installed (via which/where or config file exists)
 const checkCodexInstalled = async () => {
@@ -140,21 +117,21 @@ export async function POST(request) {
 
     parsed.model = model;
     parsed.model_provider = "proxyroute";
-    const url = baseUrl.replace(/\/+$/, "");
+    const url = stripTrailingSlashes(baseUrl);
     const normalizedBaseUrl = url.endsWith("/v1") ? url : url + "/v1";
     const previous = parsed.model_providers?.["proxyroute"];
     const stored = previous?.http_headers?.Authorization?.match(/^Bearer (.+)$/i)?.[1];
     const selected = resolveCliApiKey(apiKey, normalizedBaseUrl, previous?.base_url, stored);
-    setNestedSection(parsed, "model_providers.proxyroute", {
+    parsed.model_providers = { ...parsed.model_providers, proxyroute: {
       name: "ProxyRoute",
       base_url: normalizedBaseUrl,
       wire_api: "responses",
       http_headers: { Authorization: `Bearer ${selected}` },
-    });
+    } };
 
     // Subagent model is a scalar under [agents]; agents.<role> now means a custom role
-    deleteNestedSection(parsed, "agents.subagent");
-    setNestedSection(parsed, "agents.default_subagent_model", subagentModel || model);
+    parsed.agents = { ...parsed.agents, default_subagent_model: subagentModel || model };
+    delete parsed.agents.subagent;
 
     // Write merged config
     const configContent = stringifyTOML(parsed);
@@ -199,11 +176,11 @@ export async function DELETE() {
     }
 
     // Remove proxyroute provider section
-    deleteNestedSection(parsed, "model_providers.proxyroute");
+    delete parsed.model_providers?.proxyroute;
 
     // Remove subagent configuration (both the current key and the legacy role form)
-    deleteNestedSection(parsed, "agents.default_subagent_model");
-    deleteNestedSection(parsed, "agents.subagent");
+    delete parsed.agents?.default_subagent_model;
+    delete parsed.agents?.subagent;
 
     // Write updated config
     const configContent = stringifyTOML(parsed);

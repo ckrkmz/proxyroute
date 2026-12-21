@@ -10,6 +10,7 @@
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
+import { readProfile } from "../profileFiles.js";
 import { parseModelBlock, parseDelegationBlock, parseAuxRoles, hasProxyRouteConfig } from "./hermesYaml.js";
 
 // Profile names become directory names and command aliases — keep them inert.
@@ -38,7 +39,7 @@ export const resolveHermesHome = (profile, root) => {
     throw new Error("Invalid Hermes profile name (letters, digits, - and _ only, max 64 chars)");
   }
   const profilesRoot = path.resolve(getProfilesRoot(base));
-  const dir = path.resolve(path.join(profilesRoot, name));
+  const dir = path.resolve(path.join(profilesRoot, path.basename(name)));
   if (dir !== profilesRoot && !dir.startsWith(profilesRoot + path.sep)) {
     throw new Error("Invalid Hermes profile path");
   }
@@ -47,7 +48,7 @@ export const resolveHermesHome = (profile, root) => {
 
 export const dirExists = async (dir) => {
   try {
-    const st = await fs.stat(dir);
+    const st = await fs.lstat(dir);
     return st.isDirectory();
   } catch {
     return false;
@@ -67,9 +68,9 @@ export const isProfileHome = async (dir) => {
   return false;
 };
 
-const readText = async (file) => {
+const readText = async (root, file) => {
   try {
-    return await fs.readFile(file, "utf-8");
+    return await readProfile(root, file);
   } catch (error) {
     if (error.code === "ENOENT") return "";
     throw error;
@@ -82,13 +83,13 @@ const parseDisplayName = (yaml) => {
   return m ? m[1].trim() : null;
 };
 
-const buildEntry = async (name, dir, isDefault) => {
+const buildEntry = async (base, name, dir, isDefault) => {
   const configPath = path.join(dir, "config.yaml");
-  const yaml = await readText(configPath);
+  const yaml = await readText(base, configPath);
   const model = parseModelBlock(yaml);
   const delegation = parseDelegationBlock(yaml);
   const auxiliary = parseAuxRoles(yaml);
-  const displayName = parseDisplayName(await readText(path.join(dir, "profile.yaml")));
+  const displayName = parseDisplayName(await readText(base, path.join(dir, "profile.yaml")));
   return {
     name,
     dir,
@@ -111,7 +112,7 @@ const buildEntry = async (name, dir, isDefault) => {
  */
 export const listProfiles = async (root) => {
   const base = getHermesRoot(root);
-  const entries = [await buildEntry("default", base, true)];
+  const entries = [await buildEntry(base, "default", base, true)];
 
   let dirents = [];
   try {
@@ -130,7 +131,7 @@ export const listProfiles = async (root) => {
   for (const name of names) {
     const dir = path.join(base, "profiles", name);
     if (!(await isProfileHome(dir))) continue; // bare dir — Hermes ignores it too
-    entries.push(await buildEntry(name, dir, false));
+    entries.push(await buildEntry(base, name, dir, false));
   }
   return entries;
 };

@@ -1,5 +1,6 @@
 "use server";
 
+import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
@@ -139,7 +140,7 @@ export async function POST(request) {
     if (models !== undefined && (!Array.isArray(models) || models.some(m => typeof m !== "string" || !m.trim()))) {
       return NextResponse.json({ error: "models must contain model names" }, { status: 400 });
     }
-    const url = baseUrl.trim().replace(/\/+$/, "");
+    const url = stripTrailingSlashes(baseUrl.trim());
     const destination = url.endsWith("/v1") ? url : url + "/v1";
     return await withSettingsLock(async () => {
       const config = await readConfig();

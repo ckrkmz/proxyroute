@@ -397,10 +397,13 @@ async function killLeftoverMitm(sudoPassword) {
 
 function pollMitmHealth(timeoutMs, port = MITM_PORT) {
   return new Promise((resolve) => {
+    let ca;
+    try { ca = fs.readFileSync(path.join(MITM_DIR, "rootCA.crt")); }
+    catch { return resolve(null); }
     const deadline = Date.now() + timeoutMs;
     const check = () => {
       const req = https.request(
-        { hostname: "127.0.0.1", port, path: "/_mitm_health", method: "GET", rejectUnauthorized: false },
+        { hostname: "127.0.0.1", port, path: "/_mitm_health", method: "GET", ca, servername: "localhost", rejectUnauthorized: true },
         (res) => {
           let body = "";
           res.on("data", (d) => { body += d; });

@@ -1,5 +1,6 @@
 "use server";
 
+import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
 import { promisify } from "util";
@@ -76,7 +77,7 @@ export async function POST(request) {
         requested.some(m => typeof m !== "string" || !m.trim()) || new Set(requested).size !== requested.length) {
       return NextResponse.json({ error: "baseUrl and distinct model names are required" }, { status: 400 });
     }
-    const url = baseUrl.trim().replace(/\/+$/, "");
+    const url = stripTrailingSlashes(baseUrl.trim());
     const destination = url.endsWith("/v1") ? url : url + "/v1";
     const settings = await readSettings() ?? {};
     const existing = settings.customModels ?? [];

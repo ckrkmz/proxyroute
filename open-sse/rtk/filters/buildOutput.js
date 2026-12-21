@@ -3,7 +3,7 @@
 // Strips: progress logs, verbose "Compiling X" lists, download logs
 
 // Cargo/rustc error continuation: " --> file:line", "  |", "N | code", "  = note: ..."
-const RE_CARGO_ERR_CONT = /^\s*(-->|\||\d+\s*\||=)/;
+const RE_CARGO_ERR_CONT = /^\s*(\||\d+\s*\||=)/;
 const DEPRECATION_KEEP = 3;
 
 export function buildOutput(input) {
@@ -24,7 +24,7 @@ export function buildOutput(input) {
     // Continuation of cargo error block: keep verbatim while in block
     if (inCargoError) {
       if (!trimmed) { inCargoError = false; continue; }
-      if (RE_CARGO_ERR_CONT.test(line)) { errors.push(line); continue; }
+      if (line.trimStart().startsWith("-->") || RE_CARGO_ERR_CONT.test(line)) { errors.push(line); continue; }
       inCargoError = false;
     }
 

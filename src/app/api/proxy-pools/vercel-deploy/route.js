@@ -33,7 +33,8 @@ export default async function handler(req) {
 async function pollDeployment(deploymentId, token, maxMs = 120000) {
   const start = Date.now();
   while (Date.now() - start < maxMs) {
-    const res = await fetch(`${VERCEL_API}/v13/deployments/${deploymentId}`, {
+    const res = await fetch(`${VERCEL_API}/v13/deployments/${encodeURIComponent(deploymentId)}`, {
+      redirect: "error",
       headers: { Authorization: `Bearer ${token}` },
     });
     const data = await res.json();
@@ -53,14 +54,15 @@ export async function POST(request) {
     const vercelToken = body.vercelToken;
     const projectName = body.projectName?.trim() || `relay-${Date.now().toString(36)}`;
 
-    if (!vercelToken) {
-      return NextResponse.json({ error: "Vercel API token is required" }, { status: 400 });
+    if (!vercelToken || !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(projectName)) {
+      return NextResponse.json({ error: "Invalid Vercel token or project name" }, { status: 400 });
     }
 
     const relaySecret = createRelaySecret();
 
     // Deploy relay function to Vercel
     const deployRes = await fetch(`${VERCEL_API}/v13/deployments`, {
+      redirect: "error",
       method: "POST",
       headers: {
         Authorization: `Bearer ${vercelToken}`,
@@ -103,7 +105,11 @@ export async function POST(request) {
 
     // Disable deployment protection (Vercel Authentication)
     const projectId = deployment.projectId || projectName;
-    await fetch(`${VERCEL_API}/v9/projects/${projectId}`, {
+    if (![projectId, deploymentId].every(id => typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id))) {
+      return NextResponse.json({ error: "Invalid deployment identity" }, { status: 502 });
+    }
+    await fetch(`${VERCEL_API}/v9/projects/${encodeURIComponent(projectId)}`, {
+      redirect: "error",
       method: "PATCH",
       headers: {
         Authorization: `Bearer ${vercelToken}`,
