@@ -1,73 +1,72 @@
 import { audit, auditActor } from "@/lib/observability/audit";
-import { NextResponse } from "next/server";
 import { exportDb, getSettings, importDb } from "@/lib/localDb";
 import { openConfiguration, validBackupPassword } from "@/lib/db/helpers/configurationBackup";
 import { exportConfigurationSummary } from "@/lib/db/repos/configurationSummary";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
+import { managementError, managementJson, withManagementRoute } from "@/lib/http/managementRoute.js";
+import { isJsonObject, readJsonObject } from "@/lib/http/requestValidation.js";
 
-const reply = (data, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
-const limit = 24 * 1024 * 1024;
+const invalidBackupRequest = "Invalid or oversized backup request.";
+const backupBodyOptions = {
+  maxBytes: 24 * 1024 * 1024,
+  requireJson: false,
+  invalidMessage: invalidBackupRequest,
+  oversizedMessage: invalidBackupRequest,
+  oversizedStatus: 400,
+};
+const invalidArchive = "Invalid backup, unsupported format or incorrect backup password.";
 
-async function readBody(request) {
-  if (Number(request.headers.get("content-length")) > limit) throw new Error();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.body) {
-    length += chunk.length;
-    if (length > limit) throw new Error();
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
+export const GET = withManagementRoute("database.get", () =>
+  managementError("Use the dashboard to export a configuration summary or encrypted backup.", 405));
 
-export async function GET() {
-  return reply({ error: "Use the dashboard to export a configuration summary or encrypted backup." }, 405);
-}
-
-async function processRequest(body) {
+async function processRequest(body, warn) {
   const { action, password, backupPassword, archive } = body;
   if (typeof password !== "string" || !(await verifyDashboardPassword(password))) {
-    return reply({ error: "Invalid dashboard password" }, 401);
+    return managementError("Invalid dashboard password", 401);
   }
   if (action === "summary") {
-    try { return reply(await exportConfigurationSummary()); }
-    catch { return reply({ error: "Cannot create the configuration summary." }, 500); }
+    try { return managementJson(await exportConfigurationSummary()); }
+    catch { return managementError("Cannot create the configuration summary.", 500); }
   }
-  if (action === "import" && archive?.format === "proxyroute-configuration-summary-v1") {
-    return reply({ error: "A configuration summary cannot be restored. Select an encrypted backup." }, 400);
+  if (action === "import" && isJsonObject(archive) && archive.format === "proxyroute-configuration-summary-v1") {
+    return managementError("A configuration summary cannot be restored. Select an encrypted backup.", 400);
   }
   if (!validBackupPassword(backupPassword) || (action === "export" && password === backupPassword)) {
-    return reply({ error: "Use a separate backup password of at least 16 characters." }, 400);
+    return managementError("Use a separate backup password of at least 16 characters.", 400);
   }
   if (action === "export") {
-    try { return reply(await exportDb(backupPassword)); }
-    catch { return reply({ error: "Cannot export configuration. Check database integrity and try again." }, 500); }
+    try { return managementJson(await exportDb(backupPassword)); }
+    catch { return managementError("Cannot export configuration. Check database integrity and try again.", 500); }
   }
-  if (action !== "import") return reply({ error: "Expected an encrypted configuration backup." }, 400);
+  if (action !== "import") return managementError("Expected an encrypted configuration backup.", 400);
+  if (!isJsonObject(archive)) return managementError(invalidArchive, 400);
 
   let payload;
   try { payload = await openConfiguration(backupPassword, archive); }
-  catch { return reply({ error: "Invalid backup, unsupported format or incorrect backup password." }, 400); }
+  catch { return managementError(invalidArchive, 400); }
   try { await importDb(payload); }
   catch (error) {
-    const message = /^(Metered|Rotated|Changed gateway) keys require a full SQLite backup/.test(error.message)
+    const message = error instanceof Error && /^(Metered|Rotated|Changed gateway) keys require a full SQLite backup/.test(error.message)
       ? "Metered keys or changes to gateway key identities or access permissions require a full SQLite restore." : "Cannot import this configuration.";
-    return reply({ error: message }, 400);
+    return managementError(message, 400);
   }
   try { applyOutboundProxyEnv(await getSettings()); }
-  catch { console.warn("[Settings] Could not apply proxy settings after import"); }
-  return reply({ success: true });
+  catch { warn("proxy_settings_after_import_failed"); }
+  return managementJson({ success: true });
 }
 
-export async function POST(request) {
+// The dashboard proxy requires an administrator credential for this prefix.
+// Retain the existing dashboard password confirmation and pre-import audit identity.
+export const POST = withManagementRoute("database.backup", async (request, { run, warn }) => {
   const identity = await auditActor(request);
-  let body, response;
-  try {
-    body = await readBody(request);
-    response = await processRequest(body);
-  } catch { response = reply({ error: "Invalid or oversized backup request." }, 400); }
-  const action = body?.action === "summary" ? "db.summary" : body?.action === "export" ? "db.export" : "db.import";
+  let action = "db.import";
+  const response = await run(async () => {
+    const body = await readJsonObject(request, backupBodyOptions);
+    if (body.action === "summary") action = "db.summary";
+    if (body.action === "export") action = "db.export";
+    return processRequest(body, warn);
+  });
   await audit(request, action, { identity, result: response.ok ? "success" : "failure" });
   return response;
-}
+});

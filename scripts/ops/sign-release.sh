@@ -48,7 +48,9 @@ git -C "$here" cat-file -e "$sha^{commit}" 2>/dev/null \
 
 gh release download "v$ver" --repo "$repo" --dir "$work" --pattern "$name" --pattern "$name.sha256" --pattern proxyroute-install.pyz
 mkdir "$work/source"
-git -C "$root" archive --format=tar "$sha" -- scripts/ops README.md README.tr.md > "$work/source.tar"
+git -C "$root" archive --format=tar "$sha" -- scripts/ops README.md README.tr.md \
+  package.json package-lock.json cli/package.json cli/package-lock.json \
+  tests/package.json tests/package-lock.json gitbook/package.json gitbook/package-lock.json > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work/source"
 python3 -I "$work/source/scripts/ops/build-installer.py" "$work/expected.pyz" --check
 cmp "$work/expected.pyz" "$work/proxyroute-install.pyz" || { echo "Unexpected installer contents" >&2; exit 1; }
@@ -57,6 +59,16 @@ printf '%s  %s\n' "$packed_digest" "$name" | cmp - "$work/$name.sha256" ||
 actual="$(sha256sum "$work/$name")"
 [[ "${actual%% *}" == "$packed_digest" ]] ||
   { echo 'Draft tarball differs from the local build; upload the assets from pack-release.sh.' >&2; exit 1; }
+if [[ -f "$work/source/scripts/ops/release-evidence.py" ]]; then
+  evidence="$manifest-$sha-$packed_digest"
+  node "$work/source/scripts/ops/lock-sbom.mjs" verify "$evidence"
+  python3 -I - "$work/source/scripts/ops/release-evidence.py" "$evidence/recovery.json" "$packed_digest" "$ver" <<'PY'
+import json, pathlib, runpy, sys
+expected = runpy.run_path(sys.argv[1])["recovery_record"](sys.argv[3], sys.argv[4])
+if json.loads(pathlib.Path(sys.argv[2]).read_bytes()) != expected:
+    sys.exit("Local recovery record does not match the draft. Repack the reviewed commit.")
+PY
+fi
 pkg_ver="$(tar -xzOf "$work/$name" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).version))')"
 [[ "$pkg_ver" == "$ver" ]] || { echo "Tarball version $pkg_ver differs from $ver" >&2; exit 1; }
 

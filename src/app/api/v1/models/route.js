@@ -25,6 +25,7 @@ import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
+import { fetchProviderUrl } from "@/lib/network/providerUrlPolicy.js";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
@@ -248,7 +249,7 @@ function inferKindFromUnknownModelId(modelId) {
 async function fetchCompatibleModelIds(connection) {
   if (!connection?.apiKey) return [];
   if (isBrokerKey(connection.apiKey)) {
-    return brokerModels(connection.apiKey, connection.providerSpecificData).catch(() => []);
+    return brokerModels(connection.apiKey, connection.providerSpecificData, { provider: connection.provider }).catch(() => []);
   }
 
   const baseUrl = typeof connection?.providerSpecificData?.baseUrl === "string"
@@ -278,7 +279,7 @@ async function fetchCompatibleModelIds(connection) {
   }
 
   try {
-    const response = await fetch(url, {
+    const response = await fetchProviderUrl(url, {
       method: "GET",
       headers: { ...headers, [INTERNAL_MODELS_FETCH_HEADER]: "1" },
       cache: "no-store",
@@ -375,7 +376,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   const skipDynamicFetch = options.skipDynamicFetch === true;
   let connections = [];
   try {
-    connections = await getProviderConnections();
+    connections = await getProviderConnections({ isActive: true });
     connections = connections.filter(c => c.isActive !== false);
   } catch (e) {
     console.log("Could not fetch providers, returning all models");
@@ -519,6 +520,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         Array.isArray(enabledModels) && enabledModels.length > 0;
       const isCompatibleProvider =
         isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+      const brokered = isBrokerKey(conn?.apiKey);
 
       // Build kind lookup for static models so we can filter even when only IDs are exposed
       const staticModelKindById = new Map();
@@ -539,7 +541,11 @@ export async function buildModelsList(kindFilter, options = {}) {
           )
         : providerModels.map((model) => model.id);
 
-      if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch) {
+      if (brokered) {
+        // The broker is authoritative; a connection edit or broker restart can
+        // change its scope before a normal provider catalog cache would expire.
+        rawModelIds = skipDynamicFetch ? [] : await fetchCompatibleModelIds(conn);
+      } else if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch) {
         rawModelIds = await discoverModels(conn, "compatible", fetchCompatibleModelIds);
       }
 
@@ -573,7 +579,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       const modelIds = rawModelIds
         .map((modelId) => {
-          if (staticModelKindById.has(modelId)) return modelId; // A vendor prefix can be part of the actual ID.
+          if (brokered || staticModelKindById.has(modelId)) return modelId; // A vendor prefix can be part of the actual ID.
           if (modelId.startsWith(`${outputAlias}/`)) {
             return modelId.slice(outputAlias.length + 1);
           }
@@ -629,7 +635,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
-      const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
+      const mergedModelIds = brokered ? modelIds : Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
 
       for (const modelId of mergedModelIds) {
         // Resolve kind: prefer custom/live metadata, then static, then ID heuristics.

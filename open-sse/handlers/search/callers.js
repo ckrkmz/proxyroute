@@ -55,30 +55,34 @@ export function getProviderSetting(params, key) {
   return readSetting(params.providerOptions, key) || readSetting(params.providerSpecificData, key);
 }
 
+export function getClientSearchBaseUrl(config, params) {
+  // A client must never select the destination of a stored credential.
+  return !params.token && (!config.authType || config.authType === "none")
+    ? readSetting(params.providerOptions, "baseUrl")
+    : undefined;
+}
+
 /**
  * Resolve base URL with optional override from providerOptions.baseUrl.
  *
  * The override is client-controlled and therefore SSRF-hardened: only public
  * http(s) URLs are accepted (internal/private/loopback/metadata addresses are
  * rejected via assertPublicUrl). The provider's own configured baseUrl is
- * trusted as-is (admin-controlled).
+ * checked by the provider origin policy before dispatch.
  *
  * @param {SearchProviderConfig} config
  * @param {SearchRequestParams} params
  * @returns {string}
  */
 export function resolveBaseUrl(config, params) {
-  // A client must never select the destination of a stored credential.
-  const override = !params.token && (!config.authType || config.authType === "none")
-    ? readSetting(params.providerOptions, "baseUrl")
-    : undefined;
+  const override = getClientSearchBaseUrl(config, params);
   if (override) {
     // SSRF guard: client-supplied base URLs must be public http(s) only.
     let parsed;
     try {
       parsed = new URL(override);
     } catch {
-      throw new Error(`Invalid baseUrl: ${override}`);
+      throw new Error("Invalid search base URL");
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error(`Invalid baseUrl protocol: ${parsed.protocol}`);

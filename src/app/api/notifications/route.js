@@ -1,17 +1,17 @@
 import { dashboardRole } from "@/dashboardGuard";
 import { getNotificationsRepo } from "@/lib/db/index.js";
-import { inRange } from "@/lib/notifications/store";
-import { adminRoute, json } from "@/lib/notifications/routes";
+import { managementError, managementJson, withManagementRoute } from "@/lib/http/managementRoute.js";
+import { optionalIntegerQuery } from "@/lib/http/requestValidation.js";
+import { notificationId } from "./requestSchema.js";
+import { notificationAdminRoute } from "./routeSupport.js";
 
-export async function GET(request) {
-  if (!await dashboardRole(request)) return json({ error: "Unauthorized" }, 401);
-  const cursor = new URL(request.url).searchParams.get("before");
-  if (cursor !== null && !inRange(Number(cursor), 1, Number.MAX_SAFE_INTEGER)) return json({ error: "Invalid cursor" }, 400);
-  return json((await getNotificationsRepo()).inbox(cursor === null ? null : Number(cursor)));
-}
-
-export const PATCH = adminRoute((repo, { id }, now) => {
-  if (!inRange(id, 1, Number.MAX_SAFE_INTEGER)) return json({ error: "Invalid notification ID" }, 400);
-  repo.markRead(id, now);
-  return json({ ok: true });
+export const GET = withManagementRoute("notifications.list", async request => {
+  if (!await dashboardRole(request)) return managementError("Unauthorized", 401);
+  const cursor = optionalIntegerQuery(request, "before", "Invalid cursor");
+  return managementJson((await getNotificationsRepo()).inbox(cursor));
 });
+
+export const PATCH = notificationAdminRoute("notifications.read", (repo, { id }, now) => {
+  repo.markRead(id, now);
+  return managementJson({ ok: true });
+}, { validate: notificationId });

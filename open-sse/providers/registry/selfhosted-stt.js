@@ -1,3 +1,5 @@
+import { LOCAL_PROVIDER_ORIGINS } from "../../config/localProviders.js";
+
 // Self-hosted, OpenAI-compatible speech-to-text (whisper.cpp, faster-whisper,
 // Speaches, vLLM-served Whisper, ...).
 //
@@ -40,7 +42,7 @@ export default {
   sttConfig: {
     // Overridden per connection by providerSpecificData.baseUrl; this default
     // only makes the provider usable out of the box on a same-host deployment.
-    baseUrl: "http://localhost:8080/v1/audio/transcriptions",
+    baseUrl: `${LOCAL_PROVIDER_ORIGINS["selfhosted-stt"]}/v1/audio/transcriptions`,
     authType: "apikey",
     authHeader: "bearer",
     format: "openai",

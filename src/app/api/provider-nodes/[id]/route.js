@@ -2,7 +2,7 @@ import { MaskedSecretError, publicProviderNode, restoreUrlUserinfo } from "@/lib
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { NextResponse } from "next/server";
 import { deleteProviderConnectionsByProvider, deleteProviderNode, getProviderConnections, getProviderNodeById, updateProviderConnection, updateProviderNode } from "@/models";
-import { assertProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { assertProviderBaseUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
 
 // PUT /api/provider-nodes/[id] - Update provider node
 async function putHandler(request, { params }) {
@@ -51,7 +51,7 @@ async function putHandler(request, { params }) {
       }
     }
 
-    await assertProviderUrl(sanitizedBaseUrl);
+    await assertProviderBaseUrl(sanitizedBaseUrl);
     const updates = {
       name: name.trim(),
       prefix: prefix.trim(),

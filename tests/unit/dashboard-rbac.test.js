@@ -24,7 +24,8 @@ let repo, guard, session, viewer, admin, jar, driver;
 const req = (path, method = "GET", token = viewer, extra = {}) =>
   new NextRequest(origin + path, { method, headers: { host: "localhost", origin, ...(token ? { cookie: "auth_token=" + token } : {}), ...extra } });
 const gate = (...args) => guard(req(...args));
-const passwordRequest = (url, body) => new NextRequest(origin + url, { method: "POST", headers: { origin }, body: JSON.stringify(body) });
+const loopback = { host: "localhost", "x-pr-peer-token": "rbac-peer", "x-pr-socket-ip": "127.0.0.1", "x-pr-real-ip": "127.0.0.1" };
+const passwordRequest = (url, body) => new NextRequest(origin + url, { method: "POST", headers: { origin, ...loopback }, body: JSON.stringify(body) });
 
 beforeAll(async () => {
   vi.stubEnv("DATA_DIR", dir); vi.stubEnv("HOME", dir); vi.stubEnv("JWT_SECRET", secret);
@@ -76,7 +77,7 @@ describe("dashboard identities", () => {
     for (const name of ["oidc_state", "oidc_nonce", "oidc_code_verifier"]) jar.set(name, "fixture");
     mocks.idToken.mockResolvedValue(claims);
     const { GET } = await import("@/app/api/auth/oidc/callback/route");
-    expect((await GET(req("/api/auth/oidc/callback?state=fixture&code=code"))).headers.get("location")).toMatch(/\/dashboard$/);
+    expect((await GET(req("/api/auth/oidc/callback?state=fixture&code=code", "GET", viewer, loopback))).headers.get("location")).toMatch(/\/dashboard$/);
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, oidc: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");
     expect(event).toMatchObject({ actorRole: role, result: "success", actor: expect.stringMatching(/^oidc:/) });
@@ -93,7 +94,7 @@ describe("dashboard identities", () => {
     mocks.samlProfile.mockResolvedValue(profile);
     const body = new FormData(); body.set("SAMLResponse", "fixture");
     const { POST } = await import("@/app/api/auth/saml/acs/route");
-    const response = await POST(new NextRequest("http://localhost/api/auth/saml/acs", { method: "POST", body }));
+    const response = await POST(new NextRequest("https://localhost/api/auth/saml/acs", { method: "POST", body }));
     expect(response.headers.get("location")).toMatch(/\/dashboard$/);
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, saml: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");

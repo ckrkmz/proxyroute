@@ -11,7 +11,10 @@ import {
   verifyOidcIdToken,
 } from "@/lib/auth/oidc";
 import { ssoRole } from "@/lib/auth/dashboardRoles";
-import { setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import {
+  completeDashboardReauthFlow, DASHBOARD_REAUTH_FLOW_COOKIE, setDashboardAuthCookie, setDashboardReauthCookie,
+  getDashboardAuthSession,
+} from "@/lib/auth/dashboardSession";
 
 function clearOidcCookies(cookieStore) {
   cookieStore.delete("oidc_state");
@@ -21,32 +24,34 @@ function clearOidcCookies(cookieStore) {
 
 async function callback(request, outcome) {
   const url = new URL(request.url);
+  const state = url.searchParams.get("state");
+  const reauth = state?.startsWith("reauth.");
+  outcome.reauth = reauth;
+  const redirect = (path) => NextResponse.redirect(new URL(path, getPublicOrigin(request)));
+  const failure = (code) => redirect(reauth ? "/api/auth/reauth/result?status=failed" : `/login?error=${encodeURIComponent(code)}`);
   const error = url.searchParams.get("error");
-  if (error) {
-    return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error)}`, getPublicOrigin(request)));
-  }
+  if (error) return failure(error);
 
   const code = url.searchParams.get("code");
-  const state = url.searchParams.get("state");
-  if (!code || !state) {
-    return NextResponse.redirect(new URL("/login?error=oidc_missing_code", getPublicOrigin(request)));
-  }
+  if (!code || !state) return failure("oidc_missing_code");
 
   const cookieStore = await cookies();
   const storedState = cookieStore.get("oidc_state")?.value;
   const storedNonce = cookieStore.get("oidc_nonce")?.value;
   const codeVerifier = cookieStore.get("oidc_code_verifier")?.value;
+  const flow = reauth ? cookieStore.get(DASHBOARD_REAUTH_FLOW_COOKIE)?.value : null;
+  if (flow) cookieStore.set(DASHBOARD_REAUTH_FLOW_COOKIE, "", { path: "/api/auth/oidc/callback", maxAge: 0 });
 
-  if (!storedState || !storedNonce || !codeVerifier || storedState !== state) {
+  if (!storedState || !storedNonce || !codeVerifier || storedState !== state || (reauth && !flow)) {
     clearOidcCookies(cookieStore);
-    return NextResponse.redirect(new URL("/login?error=oidc_invalid_state", getPublicOrigin(request)));
+    return failure("oidc_invalid_state");
   }
 
   try {
     const config = await getOidcRuntimeConfig();
     if (!config) {
       clearOidcCookies(cookieStore);
-      return NextResponse.redirect(new URL("/login?error=oidc_not_configured", getPublicOrigin(request)));
+      return failure("oidc_not_configured");
     }
 
     const discovery = await fetchOidcDiscovery(config.issuerUrl);
@@ -80,14 +85,26 @@ async function callback(request, outcome) {
       oidcSub: payload.sub || null,
       oidcEmail: pickOidcEmail(payload) || null,
       oidcName: pickOidcDisplayName(payload),
+      authTime: Number.isSafeInteger(payload.auth_time) ? payload.auth_time : null,
     };
+    if (reauth) {
+      const current = await getDashboardAuthSession(cookieStore.get("auth_token")?.value);
+      if (!current) return failure("oidc_reauth_invalid");
+      const sid = await completeDashboardReauthFlow({
+        token: flow, method: "oidc", state, subject: claims.oidcSub, role: claims.role, authTime: claims.authTime, settings: config,
+      });
+      if (sid !== current.jti) return failure("oidc_reauth_invalid");
+      await setDashboardReauthCookie(cookieStore, request, sid, claims.authTime);
+      outcome.identity = sessionActor(claims);
+      return redirect("/api/auth/reauth/result?status=verified");
+    }
     await setDashboardAuthCookie(cookieStore, request, claims, config);
     outcome.identity = sessionActor(claims);
 
-    return NextResponse.redirect(new URL("/dashboard", getPublicOrigin(request)));
+    return redirect("/dashboard");
   } catch (error) {
     clearOidcCookies(cookieStore);
-    return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error.message || "oidc_callback_failed")}`, getPublicOrigin(request)));
+    return failure(error.message || "oidc_callback_failed");
   }
 }
 
@@ -95,7 +112,7 @@ export async function GET(request) {
   const outcome = {};
   try { return await callback(request, outcome); }
   finally {
-    await audit(request, "login", { identity: outcome.identity ?? { actor: "oidc", actorRole: "anonymous" },
+    await audit(request, outcome.reauth ? "session.reauth" : "login", { identity: outcome.identity ?? { actor: "oidc", actorRole: "anonymous" },
       result: outcome.identity ? "success" : "failure" });
   }
 }

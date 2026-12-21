@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.6
+
+- Sign in again after updating. Browser sessions expire on inactivity and have a fixed maximum lifetime. Sensitive gateway key operations and public API policy changes need recent verification. Key lists hide secrets.
+- Review [upgrade requirements](docs/architecture/security-center.md) before upgrading: use HTTPS or a direct loopback connection for dashboard login. Replace broad private network access with explicit provider and proxy origins. Inference limits remain optional.
+- Add administrator checks and alerts for security events, full backups, archive verification and recovery drills in Profile → Security.
+- Expand credential broker support, classify route access, validate management requests, and redact additional logs.
+- Harden Docker and systemd deployment. Link release and container builds to dependency inventories and recovery records.
+
 ## 1.1.5
 
 - Simplify Devin CLI tool-call streaming so CodeQL can analyze the entire executor without changing the OpenAI event format.

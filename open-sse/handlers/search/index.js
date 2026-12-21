@@ -7,10 +7,11 @@
  *   provider.searchViaChat   → wrap chat-completions (chatSearch.js)
  */
 
-import { buildSearchRequest } from "./callers.js";
+import { buildSearchRequest, getClientSearchBaseUrl } from "./callers.js";
 import { normalizeSearchResponse } from "./normalizers.js";
 import { handleChatSearch } from "./chatSearch.js";
 import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
+import { builtinLoopbackProvider, fetchProviderUrl } from "../../../src/lib/network/providerUrlPolicy.js";
 
 const GLOBAL_TIMEOUT_MS = 15000;
 const NON_RETRIABLE = new Set([400, 401, 403, 404]);
@@ -103,10 +104,16 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   log?.info?.("SEARCH", `${provider.id} | "${params.query.slice(0, 80)}" | type=${params.searchType}`);
 
   try {
-    const resp = await fetchPublic(url, {
+    const requestOverride = getClientSearchBaseUrl(providerConfig, params);
+    const builtinLoopback = requestOverride ? undefined : builtinLoopbackProvider(provider.id, params.providerSpecificData);
+    const usesConfiguredUrl = requestOverride || params.providerSpecificData?.baseUrl || provider.id === "searxng";
+    const options = {
       ...init, headers: sanitizeHeaders(init.headers), signal: controller.signal,
       ...(token && { redirect: "error" }),
-    });
+    };
+    const resp = usesConfiguredUrl
+      ? await fetchProviderUrl(url, options, { builtinLoopback, publicOnly: Boolean(requestOverride) })
+      : await fetchPublic(url, options);
     clearTimeout(timer);
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");

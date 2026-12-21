@@ -1,5 +1,5 @@
-import { statfs, readFile } from "node:fs/promises";
-import path from "node:path";
+import { statfs } from "node:fs/promises";
+import { recoveryEvidence } from "../observability/recoveryEvidence.js";
 import { DATA_DIR } from "../dataDir.js";
 import { connectionStates } from "../observability/providerHealth.js";
 import { requestQuotaSummary } from "../../shared/utils/requestWindows.js";
@@ -7,7 +7,7 @@ import { connectionSubject } from "./rules.js";
 
 export async function readProbes({ directory = DATA_DIR, fetcher = fetch, disk = statfs } = {}) {
   const port = Number(process.env.PORT || 20128);
-  const [healthy, diskPercent, backup] = await Promise.all([
+  const [healthy, diskPercent, recovery] = await Promise.all([
     (async () => {
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/api/health`, {
@@ -17,12 +17,9 @@ export async function readProbes({ directory = DATA_DIR, fetcher = fetch, disk =
       } catch { return false; }
     })(),
     disk(directory).then(({ blocks, bavail }) => blocks > 0 ? 100 * (blocks - bavail) / blocks : null).catch(() => null),
-    readFile(path.join(directory, "backup-status.json"), "utf8").then(raw => {
-      const { status } = JSON.parse(raw);
-      return ["ok", "failed"].includes(status) ? status : null;
-    }).catch(() => null),
+    recoveryEvidence(directory),
   ]);
-  return { healthy, diskPercent, backup };
+  return { healthy, diskPercent, backup: recovery.backup?.status ?? null, recovery };
 }
 
 export function readSources(repo, now) {

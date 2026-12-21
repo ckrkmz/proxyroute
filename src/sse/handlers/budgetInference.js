@@ -1,4 +1,4 @@
-import { brokerFetch, isBrokerKey } from "open-sse/utils/credentialBroker.js";
+import { brokerFetch, brokerTarget, isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
 import { chatBodyLimit, publicOutputPolicy } from "@/sse/config/publicRequests.js";
 import { providerUrlPolicyError } from "@/lib/network/providerUrlPolicy.js";
@@ -116,14 +116,16 @@ async function dispatchBudget(request, endpoint) {
       while (true) {
         signal.throwIfAborted();
         const opts = creds.providerSpecificData;
-        const url = exec.buildUrl(model, !!body.stream, 0, creds);
-        const headers = { ...exec.buildHeaders(creds, !!body.stream, url, model, outbound), ...settings.providerOverrides?.[provider]?.headers };
         noteAttempt(provider, model, creds.connectionId);
-        upstream = isBrokerKey(creds.apiKey)
-          ? await brokerFetch(creds.apiKey, url, JSON.stringify(outbound), signal)
-          : await proxyAwareFetch(url, { method: "POST", body: JSON.stringify(outbound),
-          headers, signal, singleAttempt: true, redirect: "error", cache: "no-store" },
+        if (isBrokerKey(creds.apiKey)) {
+          upstream = await brokerFetch(creds.apiKey, brokerTarget(opts, provider), JSON.stringify(outbound), signal);
+        } else {
+          const url = exec.buildUrl(model, !!body.stream, 0, creds);
+          const headers = { ...exec.buildHeaders(creds, !!body.stream, url, model, outbound), ...settings.providerOverrides?.[provider]?.headers };
+          upstream = await proxyAwareFetch(url, { method: "POST", body: JSON.stringify(outbound),
+            headers, signal, singleAttempt: true, redirect: "error", cache: "no-store" },
           { ...opts, relaySecret: creds.relaySecret, proxyPoolId: opts.connectionProxyPoolId });
+        }
         if (upstream.ok) break;
 
         const message = await errorPreview(upstream.body);

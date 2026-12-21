@@ -1,5 +1,5 @@
 import { audit } from "@/lib/observability/audit";
-import { requireDashboardAdmin } from "@/dashboardGuard";
+import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 import { rotateApiKey } from "@/lib/db/repos/apiKeysRepo.js";
 
 const errors = {
@@ -16,8 +16,8 @@ const reply = (status, body = { error: errors[status] }) =>
 
 export async function POST(request, { params }) {
   try {
-    const denied = await requireDashboardAdmin(request, { requireCredential: true });
-    if (denied) return reply(denied.status);
+    const denied = await requireSensitiveKeyAccess(request);
+    if (denied) return denied;
     const body = await request.json().catch(() => null);
     if (!Number.isSafeInteger(body?.keyVersion) || body.keyVersion < 1) return reply(400);
     const { id } = await params;

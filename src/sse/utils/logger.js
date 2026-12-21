@@ -1,4 +1,4 @@
-import { redactLogValue } from "../../lib/observability/logPrivacy.js";
+import { logText } from "../../lib/observability/logPrivacy.js";
 import { currentInference } from "../../lib/observability/requestContext.js";
 // Logger utility for cloud
 
@@ -39,12 +39,12 @@ export function tagForSession(seed) {
 // Print one correlated line: [time] tag symbol message
 export function line(tag, symbol, message) {
   if (LEVEL > LOG_LEVELS.INFO) return;
-  console.log(`[${formatTime()}] ${tag} ${symbol} ${redactLogValue(message)}`);
+  console.log(`[${formatTime()}] ${logText(tag)} ${logText(symbol)} ${logText(message)}`);
 }
 
 // Like line() but always printed regardless of LOG_LEVEL (errors must never be hidden)
 export function errorLine(tag, symbol, message) {
-  console.log(`[${formatTime()}] ${tag} ${symbol} ${redactLogValue(message)}`);
+  console.log(`[${formatTime()}] ${logText(tag)} ${logText(symbol)} ${logText(message)}`);
 }
 
 // Format thinking intent for the request line ("high(10k)" / "off" / "auto")
@@ -60,62 +60,50 @@ export function fmtThink(intent) {
   return null;
 }
 
-function formatData(data) {
-  if (!data) return "";
-  if (typeof data === "string") return redactLogValue(data);
-  try {
-    return JSON.stringify(redactLogValue(data));
-  } catch {
-    return String(data);
-  }
+function formatEntry(message, data) {
+  const text = typeof message === "string" ? message : logText(message);
+  if (typeof data === "string") return logText(`${text} ${data}`);
+  return logText(text) + (data == null ? "" : ` ${logText(data)}`);
 }
 
 export function debug(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.DEBUG) {
-    const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] 🔍 [${tag}] ${redactLogValue(message)}${dataStr}`);
+    console.log(`[${formatTime()}] 🔍 [${logText(tag)}] ${formatEntry(message, data)}`);
   }
 }
 
 export function info(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.INFO) {
-    const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] ℹ️  [${tag}] ${redactLogValue(message)}${dataStr}`);
+    console.log(`[${formatTime()}] ℹ️  [${logText(tag)}] ${formatEntry(message, data)}`);
   }
 }
 
 export function warn(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.WARN) {
-    const dataStr = data ? ` ${formatData(data)}` : "";
-    console.warn(`[${formatTime()}] ⚠️  [${tag}] ${redactLogValue(message)}${dataStr}`);
+    console.warn(`[${formatTime()}] ⚠️  [${logText(tag)}] ${formatEntry(message, data)}`);
   }
 }
 
 export function error(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.ERROR) {
-    const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] ❌ [${tag}] ${redactLogValue(message)}${dataStr}`);
+    console.log(`[${formatTime()}] ❌ [${logText(tag)}] ${formatEntry(message, data)}`);
   }
 }
 
 export function request(method, path, extra) {
-  const dataStr = extra ? ` ${formatData(extra)}` : "";
-  console.log(`\x1b[36m[${formatTime()}] 📥 ${method} ${path}${dataStr}\x1b[0m`);
+  console.log(`\x1b[36m[${formatTime()}] 📥 ${logText(method)} ${formatEntry(path, extra)}\x1b[0m`);
 }
 
 export function response(status, duration, extra) {
   const icon = status < 400 ? "📤" : "💥";
-  const dataStr = extra ? ` ${formatData(extra)}` : "";
-  console.log(`[${formatTime()}] ${icon} ${status} (${duration}ms)${dataStr}`);
+  console.log(`[${formatTime()}] ${icon} ${formatEntry(`${logText(status)} (${logText(duration)}ms)`, extra)}`);
 }
 
 export function stream(event, data) {
-  const dataStr = data ? ` ${formatData(data)}` : "";
-  console.log(`[${formatTime()}] 🌊 [STREAM] ${event}${dataStr}`);
+  console.log(`[${formatTime()}] 🌊 [STREAM] ${formatEntry(event, data)}`);
 }
 
 // Mask sensitive data
-export function maskKey(key) {
-  if (!key || key.length < 8) return "***";
-  return `${key.slice(0, 4)}...${key.slice(-4)}`;
+export function maskKey() {
+  return "[REDACTED]";
 }

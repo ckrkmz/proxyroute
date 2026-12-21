@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
+import { useDashboardKeyAuth } from "@/shared/components/DashboardKeyAuth";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import {
   TUNNEL_BENEFITS,
@@ -35,21 +36,6 @@ async function fetchKeys() {
   const data = await res.json();
   if (!Array.isArray(data.keys)) throw new Error("Invalid key list");
   return data.keys;
-}
-
-async function loadKeys() {
-  const existing = await fetchKeys();
-  if (existing.length) return existing;
-  // Auto-provision the first key so a new endpoint works out of the box.
-  try {
-    const response = await fetch("/api/keys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Default Key" }),
-    });
-    if (response.ok) return await fetchKeys();
-  } catch { /* Keep the empty state if provisioning fails. */ }
-  return existing;
 }
 
 export default function APIPageClient({ machineId }) {
@@ -117,8 +103,7 @@ export default function APIPageClient({ machineId }) {
   const [tunnelEverReachable, setTunnelEverReachable] = useState(false);
   const [tsEverReachable, setTsEverReachable] = useState(false);
 
-  // API key visibility toggle state
-  const [visibleKeys, setVisibleKeys] = useState(new Set());
+  const withStepUp = useDashboardKeyAuth();
 
   const { copied, copy } = useCopyToClipboard();
 
@@ -252,7 +237,7 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  const fetchData = useCallback(() => loadKeys()
+  const fetchData = useCallback(() => fetchKeys()
     .then(setKeys)
     .catch(error => console.log("Error fetching data:", error))
     .finally(() => setLoading(false)), []);
@@ -630,16 +615,16 @@ export default function APIPageClient({ machineId }) {
       onConfirm: async () => {
         if (rotationPending.current) return;
         rotationPending.current = true;
+        setConfirmState(null);
         setRotating(true);
         setRotationError("");
         try {
-          const res = await fetch(`/api/keys/${encodeURIComponent(id)}/rotate`, {
+          const res = await withStepUp(() => fetch(`/api/keys/${encodeURIComponent(id)}/rotate`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ keyVersion }),
-          });
+          }));
           if (res.status === 409) {
-            setVisibleKeys(new Set());
             try {
               setKeys(await fetchKeys());
               setRotationError("This key changed elsewhere. Try again.");
@@ -653,8 +638,7 @@ export default function APIPageClient({ machineId }) {
             setRotationError(data.error || "Failed to rotate key");
             return;
           }
-          setVisibleKeys(new Set());
-          setKeys(list => list.map(k => k.id === id ? { ...k, key: data.key, keyVersion: data.keyVersion } : k));
+          setKeys(list => list.map(k => k.id === id ? { ...k, keyVersion: data.keyVersion } : k));
           setRotatedKey(data.key);
         } catch {
           setRotationError("Failed to rotate key");
@@ -674,14 +658,12 @@ export default function APIPageClient({ machineId }) {
       onConfirm: async () => {
         setConfirmState(null);
         try {
-          const res = await fetch(`/api/keys/${id}`, { method: "DELETE" });
+          const res = await withStepUp(() => fetch(`/api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }));
           if (res.ok) {
             setKeys(list => list.filter(k => k.id !== id));
-            setVisibleKeys(prev => {
-              const next = new Set(prev);
-              next.delete(id);
-              return next;
-            });
+          } else {
+            const data = await res.json().catch(() => ({}));
+            setRotationError(data.error || "Failed to delete key");
           }
         } catch (error) {
           console.log("Error deleting key:", error);
@@ -747,15 +729,6 @@ export default function APIPageClient({ machineId }) {
         setConfirmState(null);
         handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] });
       }
-    });
-  };
-
-  const toggleKeyVisibility = (keyId) => {
-    setVisibleKeys(prev => {
-      const next = new Set(prev);
-      if (next.has(keyId)) next.delete(keyId);
-      else next.add(keyId);
-      return next;
     });
   };
 
@@ -1033,8 +1006,6 @@ export default function APIPageClient({ machineId }) {
         rotating={rotating}
         connections={connections}
         reloadConnections={reloadConnections}
-        visibleKeys={visibleKeys}
-        toggleKeyVisibility={toggleKeyVisibility}
         copied={copied}
         copy={copy}
         onSaved={(id, fields) => setKeys(list => list.map(key => key.id === id ? { ...key, ...fields } : key))}
@@ -1071,6 +1042,7 @@ export default function APIPageClient({ machineId }) {
             <p className="text-sm text-warning">
               Store this key securely. You can view or copy it later from the API Keys list.
             </p>
+            <p className="text-sm text-warning">You may be asked to verify your identity first.</p>
           </div>
           <div className="flex gap-2">
             <Input

@@ -1,20 +1,23 @@
 import { SignJWT, jwtVerify } from "jose";
-import bcrypt from "bcryptjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { DATA_DIR } from "@/lib/dataDir";
 import { getSettings } from "@/lib/localDb";
-import { isDashboardSessionRevoked, revokeDashboardSessionId } from "@/lib/db/repos/revokedSessionsRepo.js";
+import { getDashboardSessionPolicy } from "./dashboardSessionPolicy.js";
+import { isLiveSession, registerSession, removeSession, touchSession } from "./dashboardSessionStore.js";
 
 import { ADMIN, VIEWER, sessionEpoch } from "./dashboardRoles.js";
 import { matchesDashboardPassword, usesDefaultPassword } from "./dashboardPassword.js";
-import { shouldUseSecureCookie } from "./cookieTransport.js";
+import { dashboardCookieTransport } from "./cookieTransport.js";
 import startupConfig from "../../../startup-config.cjs";
 
 export { shouldUseSecureCookie } from "./cookieTransport.js";
 
-const SESSION_MAX_AGE_SEC = 24 * 60 * 60;
+export const DASHBOARD_REAUTH_COOKIE = "pr_dashboard_reauth";
+const REAUTH_AUDIENCE = "proxyroute:dashboard-reauth";
+const REAUTH_FLOW_AUDIENCE = "proxyroute:dashboard-reauth-flow";
+const nowSec = () => Math.floor(Date.now() / 1000);
 
 function loadJwtSecret() {
   if (startupConfig.hasConfiguredJwtSecret(process.env.JWT_SECRET)) return process.env.JWT_SECRET;
@@ -30,14 +33,21 @@ function loadJwtSecret() {
 
 const SECRET = new TextEncoder().encode(loadJwtSecret());
 
-export async function createDashboardAuthToken(claims, settings = null) {
+export async function createDashboardAuthToken(claims, settings = null, policy = getDashboardSessionPolicy()) {
   if (![ADMIN, VIEWER].includes(claims?.role)) throw new Error("Invalid dashboard role");
-  return new SignJWT({ ...claims, authenticated: true, sessionEpoch: sessionEpoch(settings ?? await getSettings()) })
+  const now = nowSec();
+  const id = crypto.randomUUID();
+  // Password sign-in has verified the configured MFA factor, if any. An IdP login
+  // can be silent, so it must supply its own verified authentication time.
+  const authTime = claims.oidc || claims.saml ? claims.authTime ?? null : now;
+  const token = await new SignJWT({ ...claims, authTime, authenticated: true, sessionEpoch: sessionEpoch(settings ?? await getSettings()) })
     .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setJti(crypto.randomUUID())
-    .setExpirationTime("24h")
+    .setIssuedAt(now)
+    .setJti(id)
+    .setExpirationTime(now + policy.absoluteSeconds)
     .sign(SECRET);
+  await registerSession(id, now, policy);
+  return token;
 }
 
 export async function verifyDashboardAuthToken(token) {
@@ -76,9 +86,8 @@ export async function verifyProviderCallbackProof(request, proof, flow) {
 export async function getDashboardAuthSession(token) {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"], requiredClaims: ["exp", "jti"] });
+    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"], requiredClaims: ["exp", "iat", "jti"] });
     if (payload.authenticated !== true || ![ADMIN, VIEWER].includes(payload.role)) return null;
-    if (await isDashboardSessionRevoked(payload.jti)) return null;
     const settings = await getSettings();
     if (payload.sessionEpoch !== sessionEpoch(settings)) return null;
     if (payload.role === ADMIN && !payload.oidc && !payload.saml) {
@@ -87,37 +96,96 @@ export async function getDashboardAuthSession(token) {
       if ((payload.mustChangePassword === true) !== await usesDefaultPassword(settings)) return null;
       if (payload.mustChangePassword && payload.passwordSetup !== true) return null;
     }
-    return payload;
+    return await isLiveSession(payload.jti, nowSec(), getDashboardSessionPolicy()) ? payload : null;
   } catch {
     return null;
   }
 }
 
 export async function setDashboardAuthCookie(cookieStore, request, claims, settings) {
-  const token = await createDashboardAuthToken(claims, settings);
-  cookieStore.set("auth_token", token, {
-    httpOnly: true,
-    secure: shouldUseSecureCookie(request),
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SEC,
-  });
+  const policy = getDashboardSessionPolicy();
+  const options = dashboardCookieOptions(request, policy.absoluteSeconds);
+  const previous = cookieStore.get("auth_token")?.value;
+  const token = await createDashboardAuthToken(claims, settings, policy);
+  if (previous) await revokeDashboardAuthToken(previous);
+  cookieStore.set("auth_token", token, options);
+  cookieStore.delete(DASHBOARD_REAUTH_COOKIE);
 }
 
 export function clearDashboardAuthCookie(cookieStore) {
   cookieStore.delete("auth_token");
+  cookieStore.delete(DASHBOARD_REAUTH_COOKIE);
 }
 
 // Sign out this one session server-side, so a copied cookie stops working too.
 export async function revokeDashboardAuthToken(token) {
   if (!token) return false;
+  let payload;
   try {
-    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"], requiredClaims: ["exp", "jti"] });
-    await revokeDashboardSessionId(payload.jti, payload.exp);
-    return true;
+    ({ payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"], requiredClaims: ["exp", "jti"] }));
   } catch {
     return false;
   }
+  return payload.authenticated === true && await removeSession(payload.jti);
+}
+
+export function dashboardCookieOptions(request, maxAge, extra = {}) {
+  const transport = dashboardCookieTransport(request);
+  if (!transport) throw new Error("Dashboard sign-in requires HTTPS or a direct localhost connection.");
+  return { httpOnly: true, secure: transport === "https", sameSite: "lax", path: "/", maxAge, ...extra };
+}
+
+export function touchDashboardAuthSession(session) {
+  return touchSession(session.jti, nowSec(), getDashboardSessionPolicy());
+}
+
+export function freshAuthenticationTime(value, since = nowSec() - getDashboardSessionPolicy().reauthSeconds + 1) {
+  const now = nowSec();
+  return Number.isSafeInteger(value) && value >= since && value <= now + 5;
+}
+
+function signedReauth(payload, audience, now, seconds) {
+  return new SignJWT(payload).setProtectedHeader({ alg: "HS256" }).setAudience(audience)
+    .setIssuedAt(now).setExpirationTime(now + seconds).sign(SECRET);
+}
+
+async function readReauth(token, audience) {
+  if (!token) return null;
+  try {
+    return (await jwtVerify(token, SECRET, { algorithms: ["HS256"], audience, requiredClaims: ["exp", "iat"] })).payload;
+  } catch { return null; }
+}
+
+export async function hasFreshDashboardAuth(request, session) {
+  if (freshAuthenticationTime(session.authTime)) return true;
+  const proof = await readReauth(request.cookies?.get(DASHBOARD_REAUTH_COOKIE)?.value, REAUTH_AUDIENCE);
+  return proof?.sid === session.jti && freshAuthenticationTime(proof.authTime);
+}
+
+export async function setDashboardReauthCookie(cookieStore, request, sid, authTime = nowSec()) {
+  const seconds = getDashboardSessionPolicy().reauthSeconds;
+  const options = dashboardCookieOptions(request, seconds);
+  const proof = await signedReauth({ sid, authTime }, REAUTH_AUDIENCE, nowSec(), seconds);
+  cookieStore.set(DASHBOARD_REAUTH_COOKIE, proof, options);
+}
+
+export const DASHBOARD_REAUTH_FLOW_SECONDS = 600;
+export const DASHBOARD_REAUTH_FLOW_COOKIE = "pr_dashboard_reauth_flow";
+
+export function createDashboardReauthFlow(session, method, state) {
+  const subject = method === "oidc" && session.oidc ? session.oidcSub : method === "saml" && session.saml ? session.samlSubject : null;
+  if (!subject) throw new Error("This SSO session has no subject. Sign in again.");
+  return signedReauth({ sid: session.jti, epoch: session.sessionEpoch, method, state, subject },
+    REAUTH_FLOW_AUDIENCE, nowSec(), DASHBOARD_REAUTH_FLOW_SECONDS);
+}
+
+export async function completeDashboardReauthFlow({ token, method, state, subject, role, authTime, settings }) {
+  const flow = await readReauth(token, REAUTH_FLOW_AUDIENCE);
+  if (!flow || flow.method !== method || flow.state !== state || !subject || flow.subject !== subject ||
+      role !== ADMIN || flow.epoch !== sessionEpoch(settings) ||
+      !freshAuthenticationTime(authTime, Math.max(flow.iat - 5, nowSec() - getDashboardSessionPolicy().reauthSeconds + 1)) ||
+      !await touchSession(flow.sid, nowSec(), getDashboardSessionPolicy())) return null;
+  return flow.sid;
 }
 
 // Verify the current dashboard password (re-auth for sensitive actions).

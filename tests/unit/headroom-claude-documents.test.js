@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
 
 const options = {
-  enabled: true, url: "http://headroom:8787", model: "claude-sonnet-4-5", format: "claude",
+  enabled: true, url: "https://headroom.example:8787", model: "claude-sonnet-4-5", format: "claude",
 };
 afterEach(() => vi.unstubAllGlobals());
 

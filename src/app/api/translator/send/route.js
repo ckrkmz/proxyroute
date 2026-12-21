@@ -1,5 +1,6 @@
 import { getProviderConnections, updateProviderConnection } from "@/lib/localDb.js";
 import { getExecutor } from "open-sse/index.js";
+import { isBrokerKey } from "open-sse/utils/credentialBroker.js";
 
 async function persistRefreshedCredentials(connection, newCredentials) {
   const updateData = {};
@@ -40,7 +41,7 @@ export async function POST(request) {
       return Response.json({ success: false, error: "provider, model, and body required" }, { status: 400 });
     }
 
-    const connections = await getProviderConnections({ provider });
+    const connections = await getProviderConnections({ provider, isActive: true });
     const connection = connections.find(c => c.isActive !== false);
     if (!connection) {
       return Response.json({ success: false, error: `No active connection for provider: ${provider}` }, { status: 400 });
@@ -65,7 +66,7 @@ export async function POST(request) {
     let { response } = await executor.execute({ model, body, stream, credentials });
 
     // Auto-refresh token on 401/403 and retry (same as chatCore.js)
-    if (response.status === 401 || response.status === 403) {
+    if (!isBrokerKey(credentials.apiKey) && (response.status === 401 || response.status === 403)) {
       const newCredentials = await executor.refreshCredentials(credentials, console);
       if (newCredentials?.accessToken || newCredentials?.copilotToken) {
         Object.assign(credentials, newCredentials);

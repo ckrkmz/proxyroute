@@ -223,7 +223,9 @@ it("rolls back a failure after credential replacement without leaking exception 
   expect(db.all("SELECT * FROM retiredKeyFingerprints")).toHaveLength(0);
 });
 
-it("returns the current full key record to legacy clients before and after rotation", async () => {
+it("returns the current full key record to authenticated host CLI clients before and after rotation", async () => {
+  const { getConsistentMachineId } = await import("@/shared/utils/machineId");
+  const cli = { "x-pr-cli-token": await getConsistentMachineId("pr-cli-auth") };
   const created = await repo.createApiKey("Legacy client", "machine", policy);
   const read = async response => {
     expect(response.status).toBe(200);
@@ -233,7 +235,7 @@ it("returns the current full key record to legacy clients before and after rotat
     expect(body).not.toContain(row(created.id).key_verifier);
     return JSON.parse(body);
   };
-  const list = async () => read(await keys.GET(request("/api/keys", "GET")));
+  const list = async () => read(await keys.GET(request("/api/keys", "GET", undefined, cli)));
   const before = await list();
   expect(before).toEqual({ keys: [{ ...created, keyVersion: 1 }] });
   const response = await rotateRequest(created.id, before.keys[0].keyVersion);
@@ -242,9 +244,11 @@ it("returns the current full key record to legacy clients before and after rotat
   expect(rotated.key).not.toBe(created.key);
   const current = { ...created, key: rotated.key, keyVersion: before.keys[0].keyVersion + 1 };
   expect(await list()).toEqual({ keys: [current] });
-  expect(await read(await item.GET(null, ctx(created.id)))).toEqual({ key: current });
+  expect(await read(await item.GET(request("/api/keys/" + created.id, "GET", undefined, cli), ctx(created.id)))).toEqual({ key: current });
   const edited = await item.PUT(request("/api/keys/" + created.id, "PUT", { isActive: false }), ctx(created.id));
-  expect(await read(edited)).toEqual({ key: { ...current, isActive: false } });
+  const { key: secret, ...metadata } = current;
+  expect(await read(edited)).toEqual({ key: { ...metadata, isActive: false } });
+  expect(secret).toBe(rotated.key);
   expect(await repo.validateApiKey(rotated.key)).toBe(false);
 });
 

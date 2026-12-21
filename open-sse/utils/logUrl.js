@@ -1,8 +1,10 @@
+import { logTarget } from "./logRedaction.cjs";
+
 /** Render an upstream URL without userinfo, query, or fragment. */
 export function logUrl(input) {
   try {
-    const { origin, protocol, host, pathname } = new URL(input);
-    if (host) return (origin === "null" ? `${protocol}//${host}` : origin) + pathname;
+    const url = new URL(input);
+    if (url.host) return logTarget(url.href);
   } catch {
     // Invalid input can itself contain a credential.
   }

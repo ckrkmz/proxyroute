@@ -36,11 +36,13 @@ jobs:
       archive: ${{ steps.hashes.outputs.archive }}
       installer: ${{ steps.hashes.outputs.installer }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      evidence: ${{ steps.evidence.outputs.artifact-id }}
     env:
       SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Require successful main checks for this exact commit
         id: gate
@@ -93,7 +95,15 @@ jobs:
             echo "Tarball contains files that must not ship" >&2; exit 1
           fi
           bash scripts/ops/test-update.sh "$tgz"
-          python3 -I scripts/ops/test-upgrade.py "$tgz"
+      - if: steps.version.outputs.skip != 'true'
+        name: Verify and record encrypted recovery on the release tarball
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dir="$RUNNER_TEMP/release-evidence"
+          mkdir -p "$dir"
+          python3 -I scripts/ops/release-evidence.py record-recovery \
+            "dist/proxyroute-$VERSION.tgz" "$VERSION" "$dir/recovery.json"
       - if: steps.version.outputs.skip != 'true'
         name: Verify upgrade from the last signed stable release
         env:
@@ -104,6 +114,25 @@ jobs:
       - if: steps.version.outputs.skip != 'true'
         name: Package verified first-install helpers
         run: python3 -I scripts/ops/build-installer.py dist/proxyroute-install.pyz --check
+      - if: steps.version.outputs.skip != 'true'
+        name: Bind the verified package, installer and four SBOMs to this commit
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CHECKS: ${{ steps.gate.outputs.checks }}
+        run: |
+          dir="$RUNNER_TEMP/release-evidence"
+          node scripts/ops/lock-sbom.mjs generate "$dir"
+          python3 -I scripts/ops/release-evidence.py record-release \
+            "$SHA" "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$dir" dist "$VERSION" "$CHECKS"
+      - if: steps.version.outputs.skip != 'true'
+        name: Upload release evidence separately from the draft assets
+        id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 90
       - if: steps.version.outputs.skip != 'true'
         name: Record the tested release hashes outside the artifact
         id: hashes
@@ -148,11 +177,13 @@ jobs:
           CHECKS: ${{ needs.build.outputs.checks }}
           ARCHIVE: ${{ needs.build.outputs.archive }}
           INSTALLER: ${{ needs.build.outputs.installer }}
+          EVIDENCE: ${{ needs.build.outputs.evidence }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$CHECKS" =~ ^[1-9][0-9]*:[1-9][0-9]*$ && "$SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$ARCHIVE" =~ ^[a-f0-9]{64}$ && "$INSTALLER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$EVIDENCE" =~ ^[1-9][0-9]*$ ]]
           tags="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name')"
           if grep -qxF "v$VERSION" <<< "$tags"; then exit 0; fi
           cd dist
@@ -166,4 +197,6 @@ jobs:
           gh release create "v$VERSION" "$name" "$name.sha256" proxyroute-install.pyz \
             --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft \
             --title "v$VERSION" \
-            --notes "Build of commit $SHA. Draft until signed with scripts/ops/sign-release.sh. Install with \`update\` on the host or from the dashboard."
+            --notes "Build of commit $SHA. Draft until signed with scripts/ops/sign-release.sh. Install with \`update\` on the host or from the dashboard.
+
+          [Build inventories and recovery evidence]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$EVIDENCE) (CI artifact; expires)."

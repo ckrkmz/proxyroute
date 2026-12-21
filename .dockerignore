@@ -15,6 +15,7 @@ cli/app
 .next
 **/.next
 **/*.tgz
+**/*.zip
 **/*.sqlite*
 **/*.pyz
 **/provider-keys

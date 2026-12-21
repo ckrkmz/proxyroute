@@ -123,6 +123,6 @@ if __name__ == "__main__":
     if not __debug__ or Path(__file__).resolve() != SEED / "upgrade.py":
         raise SystemExit("Run scripts/ops/test-systemd.py --upgrade in a disposable VM")
     provider = runpy.run_path(str(SEED / "http-smoke.py"))["Provider"]
-    with ThreadingHTTPServer(("127.0.0.1", 0), provider) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 28089), provider) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         rehearsal(server)

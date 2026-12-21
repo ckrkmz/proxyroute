@@ -1,0 +1,6 @@
+# Load after docker-compose.yml, with a verified version and manifest digest.
+services:
+  proxyroute:
+    image: "ghcr.io/ckrkmz/proxyroute:${PROXYROUTE_RELEASE_VERSION:?set the verified release version}@sha256:${PROXYROUTE_RELEASE_SHA256:?set the verified manifest digest without the sha256 prefix}"
+    build: !reset null
+    pull_policy: missing

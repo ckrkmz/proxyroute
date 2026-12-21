@@ -18,7 +18,7 @@ const usage = [
 ];
 function render(extra = {}) {
   return renderToStaticMarkup(createElement(KeyDetail, {
-    apiKey, now, windows, usage, connections: [], visibleKeys: new Set(), ...extra,
+    apiKey, now, windows, usage, connections: [], ...extra,
   }));
 }
 
@@ -39,7 +39,9 @@ it("shows real quota meters and an inline expiry summary without disclosing the 
   expect(html).toContain("Unlimited");
   expect(html).toContain("12 days left");
   expect(html).not.toContain("<details");
-  expect(html).toContain("sk-7d6…57be");
+  expect(html).toContain("••••••••");
+  expect(html).toContain('aria-label="Show key"');
+  expect(html).toContain('aria-label="Copy"');
   expect(html).not.toContain(apiKey.key);
-  expect(render({ visibleKeys: new Set([apiKey.id]) })).toContain(apiKey.key);
+  expect(html).not.toContain("57be");
 });

@@ -14,8 +14,8 @@ vi.mock("next/headers", () => ({ cookies: async () => ({
 const dir = mkdtempSync(join(tmpdir(), "log-privacy-"));
 const password = "fixture-admin-credential";
 let db, repo, admin, viewer, token, debug, auditList;
-const req = (path, method, data, cookie = admin, headers = {}) => new NextRequest("http://localhost/api/" + path, {
-  method, headers: { cookie: "auth_token=" + cookie, "x-forwarded-for": "192.0.2.33", ...headers },
+const req = (path, method, data, cookie = admin, headers = {}) => new NextRequest("https://localhost/api/" + path, {
+  method, headers: { cookie: "auth_token=" + cookie, "content-type": "application/json", "x-forwarded-for": "192.0.2.33", ...headers },
   ...(data !== undefined && { body: JSON.stringify(data) }),
 });
 beforeAll(async () => {
@@ -25,7 +25,7 @@ beforeAll(async () => {
   repo = await import("@/lib/db/index.js");
   db = await (await import("@/lib/db/driver")).getAdapter();
   ({ createDashboardAuthToken: token } = await import("@/lib/auth/dashboardSession"));
-  admin = await token({ role: "admin", oidc: true, oidcEmail: "operator@example.invalid" });
+  admin = await token({ role: "admin", oidc: true, oidcEmail: "operator@example.invalid", authTime: Math.floor(Date.now() / 1000) });
   viewer = await token({ role: "viewer" });
   await repo.updateSettings({ observabilityBatchSize: 1 });
   debug = await import("@/app/api/settings/debug-logging/route");
@@ -140,9 +140,10 @@ describe("request log storage boundary", () => {
 describe("audit trail at management routes", () => {
   it("records authenticated actions, results and masked identity; never values or forged IPs", async () => {
     const login = await import("@/app/api/auth/login/route");
-    const valid = { "x-pr-peer-token":"fixture-peer","x-pr-socket-ip":"127.0.0.1" };
+    const valid = { host: "localhost", "x-pr-peer-token":"fixture-peer","x-pr-socket-ip":"127.0.0.1","x-pr-real-ip":"127.0.0.1" };
     expect((await login.POST(req("auth/login","POST",{ password:"wrong-fixture" }))).status).toBe(401);
-    expect((await login.POST(req("auth/login","POST",{ password },admin,valid))).status).toBe(200);
+    const signedIn = await login.POST(req("auth/login","POST",{ password },admin,valid));
+    expect(signedIn.status, (await signedIn.json()).error).toBe(200);
     await (await import("@/app/api/auth/logout/route")).POST(req("auth/logout","POST"));
     const keys = await import("@/app/api/keys/route"), key = await import("@/app/api/keys/[id]/route");
     const created = await (await keys.POST(req("keys","POST",{ name:"private-project" }))).json();

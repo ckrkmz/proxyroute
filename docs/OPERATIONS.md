@@ -194,7 +194,7 @@ Check `systemctl status proxyroute.service`, `journalctl -u proxyroute.service`,
 
 Review `scripts/ops/harden-service.sh` in its default dry-run mode before root runs it with `--apply`; `--revert` restores its recorded configuration. Restrict the data directory and environment file, configure TLS at the proxy, and trust only actual proxy hops with `TRUSTED_PROXIES`. The proxy must overwrite incoming forwarding headers or append the actual peer as appropriate. Preserve the public `Host`, or overwrite forwarded host and protocol; session-authenticated dashboard writes are origin checked. Audit IPs identify the verified TCP peer, which may be the proxy. Disabling tunnel dashboard access also blocks proxied dashboard access; health and separately keyed inference remain available.
 
-Private provider probes are blocked by default. `ALLOW_PRIVATE_PROVIDER_URLS=true` allows intentionally private provider destinations, but still blocks link-local and unspecified addresses. Enable only when administrators are trusted to reach private networks.
+Private provider and proxy destinations are blocked by default. Add exact operator exceptions for intended private services before upgrading; see the [outbound URL policy](architecture/outbound-url-policy.md).
 
 ## Password and key rotation
 
@@ -226,7 +226,7 @@ For nginx, appending the actual peer with `proxy_set_header X-Forwarded-For $pro
 
 For session-authenticated dashboard writes, the request origin must match the public host or configured `NEXT_PUBLIC_BASE_URL`. Preserve the public `Host`, or replace `X-Forwarded-Host` and `X-Forwarded-Proto` with the correct values. Configure secure cookies for HTTPS. SAML requires HTTPS outside localhost development; send its start and assertion requests to the same server process. SAML request IDs expire after ten minutes and are lost when that process restarts.
 
-Provider discovery, custom-node registration and HTTP relay tests connect directly to validate destinations. To permit an intentional private provider, set `ALLOW_PRIVATE_PROVIDER_URLS=true` and restart; link-local and unspecified addresses remain blocked. A standard proxy pool can use a private proxy without this opt-in: its test uses a fixed public HTTPS destination and does not follow redirects.
+Provider discovery, custom node registration, and proxy probes apply the [outbound URL policy](architecture/outbound-url-policy.md). A forward proxy test uses a fixed public HTTPS destination by default and never follows redirects.
 
 ## Update checklist
 

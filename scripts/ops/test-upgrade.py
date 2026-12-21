@@ -173,14 +173,19 @@ def restore_fixture(root, package, env, version):
     assert config.read_bytes() not in archive.read_bytes()
     keys = root / "recovery-keys"
     keys.mkdir(mode=0o700)
+    assert json.loads((root / "data/backup-status.json").read_text())["status"] == "ok"
     verify = [sys.executable, "-I", OPS / "backup.py", "--verify", dest, "--passphrase-file", password,
+              "--report-verification", "--data", root / "data",
               "--provider-key-dir", keys]
     independent = keys / "v1.key"
     independent.write_bytes(secrets.token_bytes(32))
     independent.chmod(0o600)
     assert subprocess.run(verify, capture_output=True).returncode == 1
+    assert json.loads((root / "data/backup-verification.json").read_text())["status"] == "failed"
     shutil.copy(root / "data/provider-keys/v1.key", independent)
     subprocess.run(verify, check=True)
+    assert json.loads((root / "data/backup-verification.json").read_text())["status"] == "ok"
+    assert not (root / "data/recovery-drill.json").exists()
     original = archive.read_bytes()
     archive.write_bytes(original[:-32])
     assert subprocess.run(verify, capture_output=True).returncode == 1
@@ -227,6 +232,7 @@ def fixture(root, archives):
                PROXYROUTE_UPDATE_CACHE=str(root / "cache"), DATA_DIR=str(root / "data"),
                NODE_ENV="production", HOSTNAME="127.0.0.1", MODEL_CATALOG_SYNC="off",
                MODEL_DISCOVERY="off", ALLOW_PRIVATE_PROVIDER_URLS="true",
+               PROXYROUTE_PRIVATE_PROVIDER_ORIGINS=f"http://127.0.0.1:{mock.server_port}",
                API_KEY_SECRET=secrets.token_hex(), JWT_SECRET=secrets.token_hex(),
                MACHINE_ID_SALT=secrets.token_hex(), NEXT_TELEMETRY_DISABLED="1")
     for name in ("data", "bin"):
@@ -349,6 +355,14 @@ esac'''
                 assert b"fixture-ok" in stream and b"[DONE]" in stream
                 if i == len(archives) - 1:
                     current = Path(env["DATA_DIR"])
+                    headers, overview = call("GET", "/api/settings/security/overview", headers=admin)
+                    assert "no-store" in headers["Cache-Control"]
+                    checks = {entry["name"]: entry["state"] for entry in json.loads(overview)["checks"]}
+                    assert checks["Gateway encryption metadata"] == checks["Provider encryption metadata"] == "ok"
+                    _, listing = call("GET", "/api/keys", headers=admin)
+                    assert len(json.loads(listing)["keys"]) == 2
+                    assert all(value.encode() not in overview + listing for value in (
+                        provider_secret, disabled["key"], auth["Authorization"].split()[1], password))
                     with sqlite3.connect(f"file:{current}/db/data.sqlite?mode=ro", uri=True) as db:
                         stored = db.execute("SELECT data FROM providerConnections").fetchone()[0]
                         assert provider_secret not in stored and json.loads(stored)["sealed"].startswith("v1:")
@@ -402,6 +416,9 @@ esac'''
                     assert (root / "recovery-keys/v2.key").is_file()
                     assert (root / "recovery-keys/v1.key").read_bytes() == (root / "data/provider-keys/v1.key").read_bytes()
                     print("PASS: restored provider keys rotated to v2; v1 retained for archived data")
+                    subprocess.run([sys.executable, "-I", OPS / "backup.py", "--record-drill", "ok",
+                                    "--data", root / "data"], check=True)
+                    assert json.loads((root / "data/recovery-drill.json").read_text()) == {"status": "ok"}
             finally:
                 proc.terminate()
                 proc.wait(timeout=15)

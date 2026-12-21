@@ -99,7 +99,7 @@ def run(root, cleanup):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), DATA_DIR=str(root / "data"), PORT=str(backend),
                HOSTNAME="127.0.0.1", NODE_ENV="production", JWT_SECRET=secrets.token_hex(),
                API_KEY_SECRET=secrets.token_hex(), INITIAL_PASSWORD=password, MODEL_DISCOVERY="off",
-               MODEL_CATALOG_SYNC="off", NEXT_TELEMETRY_DISABLED="1", ALLOW_PRIVATE_PROVIDER_URLS="true")
+               MODEL_CATALOG_SYNC="off", NEXT_TELEMETRY_DISABLED="1", PROXYROUTE_PRIVATE_PROVIDER_ORIGINS=f"http://127.0.0.1:{provider.server_port}")
     log = cleanup.enter_context((root / "server.log").open("wb"))
 
     def call(method, path, expected, headers=None, body=None, public=False):
@@ -177,6 +177,10 @@ def run(root, cleanup):
     msg = {"model": "fixture/fixture", "messages": [{"role": "user", "content": "test"}], "stream": True, "max_tokens": 20}
     security = "/api/settings/security"
     call("GET", security, 404, admin, public=True)
+    call("GET", security + "/overview", 404, admin, public=True)
+    invalid, _ = call("POST", security, 400, admin, {"action": "setup", "password": []})
+    assert invalid["X-Request-Id"] and "no-store" in invalid["Cache-Control"]
+    call("POST", security, 413, admin, {"action": "policy", "policy": "x" * 17000})
     _, data = call("GET", security, 200, admin)
     defaults = json.loads(data)["policy"]
     assert defaults["enabled"] and all(v == 0 for k, v in defaults.items() if k != "enabled")

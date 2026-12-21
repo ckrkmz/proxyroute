@@ -3,11 +3,11 @@ import { resolveBaseUrl } from "../../open-sse/handlers/search/callers.js";
 import { handleSearchCore } from "../../open-sse/handlers/search/index.js";
 
 vi.mock("node:dns", () => ({
-  default: { promises: { lookup: async () => [{ address: [203, 0, 113, 1].join("."), family: 4 }] } },
+  default: { promises: { lookup: async (host) => [{ address: host === "search.internal" ? "10.1.2.3" : "93.184.216.34", family: 4 }] } },
 }));
 
 const CONFIG = { id: "searxng", baseUrl: "https://searxng.example.com" };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("resolveBaseUrl SSRF guard", () => {
   it("uses provider default when no override", () => {
@@ -76,6 +76,28 @@ describe("credentialed web search destinations", () => {
     expect(result).toMatchObject({ success: false, status: 502 });
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith("https://saved.example.com/search",
       expect.objectContaining({ headers: expect.objectContaining({ "X-API-Key": "stored-key" }), redirect: "manual" }));
+  });
+
+  it("allows a private saved search origin without granting it to a request override", async () => {
+    const origin = "https://search.internal";
+    vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", origin);
+    const fetchMock = vi.fn(async () => Response.json({ organic: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const args = {
+      body: { query: "test" },
+      provider: { id: "serper" },
+      providerConfig: { authType: "apikey", baseUrl: "https://default.example.com" },
+      credentials: { apiKey: "stored-key", providerSpecificData: { baseUrl: origin } },
+    };
+    expect((await handleSearchCore(args)).success).toBe(true);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(origin + "/search", expect.any(Object));
+    const noAuthRequest = {
+      body: { query: "test", provider_options: { baseUrl: origin } },
+      provider: { id: "searxng" },
+      providerConfig: { authType: "none", baseUrl: "https://default.example.com" },
+    };
+    expect((await handleSearchCore(noAuthRequest)).success).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("sets the same redirect policy for chat based search with a custom credential header", async () => {

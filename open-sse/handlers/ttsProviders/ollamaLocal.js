@@ -1,5 +1,7 @@
 import { resolveOllamaLocalHost } from "../../config/providers.js";
 import { responseToBase64, throwUpstreamError } from "./_base.js";
+import { builtinLoopbackProvider, fetchProviderUrl } from "../../../src/lib/network/providerUrlPolicy.js";
+import { FETCH_CONNECT_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 
 const DEFAULT_MODEL = "phonon:multilingual";
 const DEFAULT_VOICE = "default";
@@ -8,6 +10,10 @@ const KNOWN_PHONON_VOICES = new Set(["default", "zoey", "easton", "freya"]);
 export default {
   async synthesize(text, model, credentials, responseFormat = "mp3") {
     const rawHost = resolveOllamaLocalHost(credentials);
+    const builtinLoopback = builtinLoopbackProvider("ollama-local", credentials?.providerSpecificData);
+    const fetchUpstream = (url, options) => fetchProviderUrl(url, {
+      ...options, signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS),
+    }, { builtinLoopback });
     const host = String(rawHost)
       .replace(/\/+$/, "")
       .replace(/\/v1\/audio\/speech$/, "")
@@ -54,7 +60,7 @@ export default {
 
     let res;
     try {
-      res = await fetch(`${host}/v1/audio/speech`, {
+      res = await fetchUpstream(`${host}/v1/audio/speech`, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
@@ -64,7 +70,7 @@ export default {
       if (!res.ok && res.status === 404 && ttsModel.startsWith("phonon")) {
         let altModel = null;
         try {
-          const tagsRes = await fetch(`${host}/api/tags`).catch(() => null);
+          const tagsRes = await fetchUpstream(`${host}/api/tags`).catch(() => null);
           if (tagsRes && tagsRes.ok) {
             const data = await tagsRes.json().catch(() => ({}));
             const installedModels = (data.models || []).map((m) => m.name || m.model).filter(Boolean);
@@ -78,7 +84,7 @@ export default {
         }
 
         if (altModel) {
-          const retryModelRes = await fetch(`${host}/v1/audio/speech`, {
+          const retryModelRes = await fetchUpstream(`${host}/v1/audio/speech`, {
             method: "POST",
             headers,
             body: JSON.stringify({ ...payload, model: altModel }),
@@ -96,7 +102,7 @@ export default {
       if (!res.ok && res.status === 400 && voice !== DEFAULT_VOICE) {
         const errText = await res.clone().text().catch(() => "");
         if (errText.includes("voice") && errText.includes("not found")) {
-          const retryVoiceRes = await fetch(`${host}/v1/audio/speech`, {
+          const retryVoiceRes = await fetchUpstream(`${host}/v1/audio/speech`, {
             method: "POST",
             headers,
             body: JSON.stringify({ ...payload, model: ttsModel, voice: DEFAULT_VOICE }),

@@ -88,19 +88,19 @@ describe("headroom detect", () => {
     });
     mocks.execFileSync.mockImplementation(() => { throw new Error("pip unavailable"); });
 
-    const status = await getHeadroomStatus("http://headroom:8787");
+    const status = await getHeadroomStatus("https://headroom.example:8787");
 
     expect(status.installed).toBe(false);
     expect(status.running).toBe(true);
     expect(status.localUrl).toBe(false);
     expect(status.canStart).toBe(false);
-    expect(global.fetch).toHaveBeenCalledWith("http://headroom:8787/health", expect.any(Object));
+    expect(global.fetch).toHaveBeenCalledWith("https://headroom.example:8787/health", expect.any(Object));
   });
 
   it("recognizes loopback URLs for managed local mode", () => {
     expect(isLoopbackHeadroomUrl("http://localhost:8787")).toBe(true);
     expect(isLoopbackHeadroomUrl("http://127.0.0.1:8787")).toBe(true);
-    expect(isLoopbackHeadroomUrl("http://headroom:8787")).toBe(false);
+    expect(isLoopbackHeadroomUrl("https://headroom.example:8787")).toBe(false);
     expect(isLoopbackHeadroomUrl("not-a-url")).toBe(false);
   });
 });

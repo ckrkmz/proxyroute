@@ -1,8 +1,8 @@
 // Barrel: PROVIDERS now built from providers/registry (transport co-located with models)
 import { PROVIDERS } from "../providers/index.js";
+import { OLLAMA_LOCAL_DEFAULT_HOST } from "./localProviders.js";
 export { PROVIDERS, PROVIDER_OAUTH } from "../providers/index.js";
-
-export const OLLAMA_LOCAL_DEFAULT_HOST = "http://localhost:11434";
+export { OLLAMA_LOCAL_DEFAULT_HOST } from "./localProviders.js";
 
 export function resolveOllamaLocalHost(credentials) {
   const raw = credentials?.providerSpecificData?.baseUrl?.trim();

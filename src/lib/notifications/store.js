@@ -28,7 +28,11 @@ export function addMute(repo, { type, target, minutes }, now) {
 
 export function reconcile(repo, snapshot, now) {
   repo.reconcile(now, () => evaluate(snapshot, now, thresholds(repo)), type =>
-    (type === "backup.failed" && snapshot.backup == null) || (type === "disk.critical" && snapshot.diskPercent == null));
+    (type === "backup.failed" && snapshot.backup == null) ||
+    (type === "backup.overdue" && snapshot.recovery?.overdue == null) ||
+    (type === "backup.verification" && !snapshot.recovery?.verification) ||
+    (type === "backup.drill" && !snapshot.recovery?.drill) ||
+    (type === "disk.critical" && snapshot.diskPercent == null));
 }
 
 async function dispatch(repo, channel, payload, transport) {

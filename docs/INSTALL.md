@@ -17,7 +17,7 @@ The service runs as `proxyroute`, listens on `127.0.0.1:20128`, and keeps applic
 - **Manual CLI:** verify the new archive as in Path A, stop the service, install offline in the same npm prefix and restart with the original environment.
 - **Docker:** follow the [Compose upgrade steps](../DOCKER.md#compose). **Source:** check out the reviewed revision, run `npm ci` and rebuild before restarting. Preserve the original data directory and secret files.
 
-Back up first using [the correct paths for your installation](OPERATIONS.md#backup-and-restore). Check health, access restrictions and provider connectivity after the upgrade.
+Back up first using [the correct paths for your installation](OPERATIONS.md#backup-and-restore). Before updating to 1.1.6, review [dashboard transport and private origin changes](architecture/security-center.md). Check health, access restrictions and provider connectivity after the upgrade.
 
 ## Requirements
 

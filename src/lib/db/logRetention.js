@@ -1,4 +1,5 @@
 import { getDiskLevel } from "../diskSpace.js";
+import { cleanMitmLogs } from "../../mitm/logFiles.cjs";
 import { BODY_FIELDS } from "../observability/logPrivacy.js";
 import {
   LOG_RETENTION_CEILING_LIMIT_DAYS, LOG_RETENTION_INTERVAL_MS, MAX_LOG_RETENTION_DAYS, MIN_LOG_RETENTION_DAYS,
@@ -9,6 +10,8 @@ export const DAY_MS = 86400000;
 const BATCH_SIZE = 5000;
 const SAVE_IF_CHANGED = { saveOnlyIfChanged: true };
 const BODY_PATHS = BODY_FIELDS.map(field => `$.${field}`);
+const BODY_REMOVAL = `data=CASE WHEN json_valid(data) THEN json_remove(data,${BODY_PATHS.map(() => "?").join(",")})
+  ELSE '{}' END, bodyExpiresAt=NULL`;
 const LOG_TABLES = [
   ["usageHistory", "timestamp"], ["usageDaily", "dateKey"],
   ["requestDetails", "timestamp"], ["auditLog", "timestamp"],
@@ -53,7 +56,7 @@ export function endCaptureWindow(db, now = Date.now()) {
     [new Date(now + DAY_MS).toISOString(), new Date(Date.parse(old) + DAY_MS).toISOString()]);
 }
 
-export function cleanLogs(db, now = Date.now()) {
+export function cleanLogs(db, now = Date.now(), dataDir) {
   const settings = parseJson(db.get("SELECT data FROM settings WHERE id=1")?.data, null);
   const cutoff = new Date(now - logRetentionDays(settings?.auditRetentionDays) * DAY_MS);
   const timestamp = cutoff.toISOString();
@@ -69,15 +72,29 @@ export function cleanLogs(db, now = Date.now()) {
   let critical = false;
   try { critical = getDiskLevel() === "critical"; } catch { /* run normal expiry if space is unknown */ }
   const bodyFilter = critical ? "bodyExpiresAt IS NOT NULL" : "bodyExpiresAt <= ?";
-  db.run(`UPDATE requestDetails SET data=json_remove(data,${BODY_PATHS.map(() => "?").join(",")}),
-    bodyExpiresAt=NULL WHERE rowid IN (
+  db.run(`UPDATE requestDetails SET ${BODY_REMOVAL} WHERE rowid IN (
       SELECT rowid FROM requestDetails WHERE ${bodyFilter} ORDER BY bodyExpiresAt LIMIT ?
     )`, [...BODY_PATHS, ...(critical ? [] : [new Date(now).toISOString()]), BATCH_SIZE], SAVE_IF_CHANGED);
+
+  // An invalid or absent expiry never authorizes payload retention. Keep the
+  // ordinary expiry query indexable, and isolate invalid JSON from valid rows.
+  db.run(`UPDATE requestDetails SET ${BODY_REMOVAL} WHERE rowid IN (
+    SELECT rowid FROM requestDetails WHERE CASE
+      WHEN NOT json_valid(data) THEN 1
+      WHEN bodyExpiresAt IS NULL THEN ${BODY_PATHS.map(() => "json_type(data, ?) IS NOT NULL").join(" OR ")}
+      ELSE strftime('%Y-%m-%dT%H:%M:%fZ',bodyExpiresAt) IS NOT bodyExpiresAt
+    END ORDER BY rowid LIMIT ?
+  )`, [...BODY_PATHS, ...BODY_PATHS, BATCH_SIZE], SAVE_IF_CHANGED);
+
+  if (dataDir) {
+    try { cleanMitmLogs(dataDir, { now, clear: critical }); }
+    catch { console.warn("[logs] MITM diagnostic cleanup failed"); }
+  }
 }
 
-export function startLogMaintenance(db) {
+export function startLogMaintenance(db, dataDir) {
   const run = () => {
-    try { cleanLogs(db); } catch { console.warn("[logs] Retention cleanup failed"); }
+    try { cleanLogs(db, Date.now(), dataDir); } catch { console.warn("[logs] Retention cleanup failed"); }
   };
   run();
   const timer = setInterval(run, LOG_RETENTION_INTERVAL_MS);

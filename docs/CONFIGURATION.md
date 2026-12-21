@@ -91,14 +91,13 @@ Do not point an existing encrypted database at an empty key directory. Copy its 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Unset | No | Outbound proxy settings; lowercase equivalents are supported. URLs may contain sensitive credentials. |
-| `ALLOW_PRIVATE_PROVIDER_URLS` | Disabled | No | `true` permits private provider probe destinations; link-local and unspecified addresses remain blocked. Security-sensitive. |
+| `PROXYROUTE_ALLOWED_PROVIDER_ORIGINS`, `PROXYROUTE_ALLOWED_PROXY_ORIGINS` | Unset | No | Optional comma separated exact origins for configurable providers and proxies. |
+| `PROXYROUTE_PRIVATE_PROVIDER_ORIGINS`, `PROXYROUTE_PRIVATE_PROXY_ORIGINS` | Unset | No | Explicit origin exceptions for intended private services and proxies. |
 | `PROXYROUTE_MCP_PROBE_URLS` | Empty | No | Comma-separated exact MCP URLs approved by the operator in addition to the marketplace registry. Local servers need an explicit entry and a local caller. Do not include credentials. Other targets must resolve to public addresses. Redirects are never followed. |
 | `ALLOW_INSECURE_TLS_FALLBACK` | Disabled | No | `1` permits insecure TLS fallback; can expose provider credentials. Security-sensitive. |
 | `SEARXNG_URL` | `http://localhost:8888/search` | No | SearXNG search endpoint. |
 
-Guarded provider URLs sent through an HTTP(S) forward proxy use a locally validated IP for CONNECT. TLS and the HTTP Host header still identify the original upstream. Guarded requests via SOCKS require all local DNS answers to be public and repeat the check immediately before dispatch. The SOCKS proxy can still resolve the name independently, so use an HTTP(S) proxy for guarded destinations when the proxy's DNS cannot be trusted. Direct connections and built-in local Ollama retain their existing policies.
-
-Unsigned Vercel, Cloudflare, Deno and Netlify relays cannot carry guarded provider URLs. Deploy a new signed relay, move its connections, then delete the old deployment at the hosting platform. Existing built-in provider connections can continue using an unsigned relay until migrated.
+See the [outbound URL policy](architecture/outbound-url-policy.md) for private origin exceptions, TLS rules, and support for forward proxies and relays.
 
 ## Inference JSON body limits
 
@@ -168,7 +167,6 @@ The following source-indexed inventory includes runtime, provider, CLI, framewor
 | `all_proxy` * | See source | Conditional | Read in [open-sse/utils/proxyFetch.js](../open-sse/utils/proxyFetch.js). |
 | `ALL_PROXY` | See source | Conditional | Read in [open-sse/utils/proxyFetch.js](../open-sse/utils/proxyFetch.js). |
 | `ALLOW_INSECURE_TLS_FALLBACK` | See source | Conditional | Read in [open-sse/utils/proxyFetch.js](../open-sse/utils/proxyFetch.js). |
-| `ALLOW_PRIVATE_PROVIDER_URLS` | See source | Conditional | Read in [src/lib/network/providerUrlPolicy.js](../src/lib/network/providerUrlPolicy.js). |
 | `ALLOW_SQLJS` | See source | Conditional | Read in [src/lib/db/driver.js](../src/lib/db/driver.js). |
 | `API_KEY_SECRET` | See source | Conditional | Read in [src/shared/utils/apiKey.js](../src/shared/utils/apiKey.js). |
 | `APPDATA` * | See source | Conditional | Read in [cli/src/cli/api/client.js](../cli/src/cli/api/client.js). |

@@ -7,7 +7,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 
 vi.mock("../../package.json", () => ({ default: fixtures.pkg }));
-vi.mock("@/lib/db/paths.js", () => ({ ensureDirs: vi.fn(), DATA_FILE: "/not-used.sqlite" }));
+vi.mock("@/lib/db/paths.js", () => ({ ensureDirs: vi.fn(), DATA_FILE: "/not-used.sqlite", DATA_DIR: "/not-used" }));
 vi.mock("@/lib/db/adapters/betterSqliteAdapter.js", () => ({ createBetterSqliteAdapter: fixtures.native }));
 vi.mock("@/lib/db/adapters/bunSqliteAdapter.js", () => ({ createBunSqliteAdapter: fixtures.native }));
 vi.mock("@/lib/db/adapters/nodeSqliteAdapter.js", () => ({ createNodeSqliteAdapter: fixtures.native }));

@@ -1,5 +1,6 @@
 import { audit } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
+import { dashboardCookieTransport } from "@/lib/auth/cookieTransport";
 import { consumeFactor } from "@/lib/auth/adminTotp.js";
 import { updateSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getSettings } from "@/lib/localDb";
@@ -44,6 +45,11 @@ async function postHandler(request) {
       if (ssoType === "oidc" && isOidcConfigured(settings)) {
         return NextResponse.json({ error: "Password login is disabled. Use OIDC sign in." }, { status: 403 });
       }
+    }
+
+    if (!dashboardCookieTransport(request)) {
+      return NextResponse.json({ error: "Dashboard sign-in requires HTTPS or a direct localhost connection." },
+        { status: 403, headers: NO_STORE_HEADERS });
     }
 
     const reservation = reserveLoginAttempt(ip);

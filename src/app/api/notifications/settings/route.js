@@ -1,8 +1,10 @@
 import { settings, saveThresholds } from "@/lib/notifications/store";
-import { adminRoute, json } from "@/lib/notifications/routes";
+import { managementJson } from "@/lib/http/managementRoute.js";
+import { thresholds } from "../requestSchema.js";
+import { notificationAdminRoute } from "../routeSupport.js";
 
-export const GET = adminRoute((repo, _, now) => json(settings(repo, now)));
-export const PATCH = adminRoute((repo, body) => {
+export const GET = notificationAdminRoute("notifications.settings.read", (repo, _, now) => managementJson(settings(repo, now)));
+export const PATCH = notificationAdminRoute("notifications.settings.write", (repo, body) => {
   saveThresholds(repo, body);
-  return json({ ok: true });
-});
+  return managementJson({ ok: true });
+}, { validate: thresholds });

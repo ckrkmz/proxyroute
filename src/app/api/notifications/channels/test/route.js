@@ -1,7 +1,9 @@
 import { testChannel } from "@/lib/notifications/store";
-import { adminRoute, json } from "@/lib/notifications/routes";
+import { managementJson } from "@/lib/http/managementRoute.js";
+import { channelId } from "../../requestSchema.js";
+import { notificationAdminRoute } from "../../routeSupport.js";
 
-export const POST = adminRoute(async (repo, { id }, now) => {
+export const POST = notificationAdminRoute("notifications.channels.test", async (repo, { id }, now) => {
   const status = await testChannel(repo, id, now);
-  return json({ ok: status === 200 }, status);
-}, "notification.channel.test");
+  return managementJson({ ok: status === 200 }, status);
+}, { validate: channelId, action: "notification.channel.test" });

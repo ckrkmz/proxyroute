@@ -1,8 +1,11 @@
 import { addMute } from "@/lib/notifications/store";
-import { adminRoute, json } from "@/lib/notifications/routes";
+import { managementJson } from "@/lib/http/managementRoute.js";
+import { mute, muteId } from "../requestSchema.js";
+import { notificationAdminRoute } from "../routeSupport.js";
 
-export const POST = adminRoute((repo, body, now) => {
+export const POST = notificationAdminRoute("notifications.mutes.add", (repo, body, now) => {
   addMute(repo, body, now);
-  return json({ ok: true }, 201);
-});
-export const DELETE = adminRoute((repo, { id }) => json({ ok: !!repo.deleteMute(id) }));
+  return managementJson({ ok: true }, 201);
+}, { validate: mute });
+export const DELETE = notificationAdminRoute("notifications.mutes.delete", (repo, { id }) =>
+  managementJson({ ok: !!repo.deleteMute(id) }), { validate: muteId });

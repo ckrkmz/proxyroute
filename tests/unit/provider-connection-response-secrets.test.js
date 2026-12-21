@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import dns from "node:dns";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, PUT } from "@/app/api/providers/[id]/route.js";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse.js";
 
@@ -111,3 +112,6 @@ describe("provider connection response secrets", () => {
     });
   });
 });
+
+beforeEach(() => { vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]); });
+afterEach(() => vi.restoreAllMocks());

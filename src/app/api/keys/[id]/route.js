@@ -1,5 +1,6 @@
 import { KeyConnectionError } from "@/lib/db/index.js";
-import { requireDashboardAdmin } from "@/dashboardGuard";
+import { hasValidCliToken, requireDashboardAdmin } from "@/dashboardGuard";
+import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 import { audit } from "@/lib/observability/audit";
 import { validateKeyPolicy } from "@/shared/utils/keyPolicy.js";
 import { NextResponse } from "next/server";
@@ -14,7 +15,9 @@ export async function GET(request, { params }) {
     if (!key) {
       return NextResponse.json({ error: "Key not found" }, { status: 404 });
     }
-    return NextResponse.json({ key }, { headers: { "Cache-Control": "no-store" } });
+    const { key: secret, ...meta } = key;
+    return NextResponse.json({ key: request && await hasValidCliToken(request) ? { ...meta, key: secret } : meta },
+      { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Failed to fetch key" }, { status: 500 });
   }
@@ -61,7 +64,8 @@ export async function PUT(request, { params }) {
     }
     const fields = Object.keys(updateData).filter(k => k !== "isActive" && k !== "allowedConnections" && k !== "blockedProviders");
     if (fields.length) await audit(request, "key.policy", { target: id, fields });
-    return NextResponse.json({ key: updated }, { headers: { "Cache-Control": "no-store" } });
+    const { key, ...meta } = updated;
+    return NextResponse.json({ key: meta }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof KeyConnectionError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -73,6 +77,8 @@ export async function PUT(request, { params }) {
 // DELETE /api/keys/[id] - Delete API key
 export async function DELETE(request, { params }) {
   try {
+    const denied = await requireSensitiveKeyAccess(request);
+    if (denied) return denied;
     const { id } = await params;
 
     const deleted = await deleteApiKey(id);
@@ -81,7 +87,7 @@ export async function DELETE(request, { params }) {
     }
 
     await audit(request, "key.delete", { target: id });
-    return NextResponse.json({ message: "Key deleted successfully" });
+    return NextResponse.json({ message: "Key deleted successfully" }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Failed to delete key" }, { status: 500 });
   }

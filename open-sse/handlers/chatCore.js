@@ -9,6 +9,7 @@ import { createStreamController } from "../utils/streamHandler.js";
 import { isUnrecoverableRefreshError, refreshWithRetry } from "../services/tokenRefresh.js";
 import { refreshRejectedCredentials } from "../services/oauthCredentialManager.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
+import { isBrokerKey } from "../utils/credentialBroker.js";
 import { logUrl } from "../utils/logUrl.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
@@ -37,7 +38,7 @@ import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { checkCompatibility, UnsupportedFeature } from "../translator/concerns/compatibility.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
-import { hasConfigurableProviderBase } from "../../src/lib/network/providerUrlPolicy.js";
+import { builtinLoopbackProvider, hasConfigurableProviderBase } from "../../src/lib/network/providerUrlPolicy.js";
 
 function classifyRefreshFailure(reason) {
   const message = [reason?.code, reason?.message, reason?.error?.code, reason?.error?.message,
@@ -410,6 +411,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
     vercelRelayUrl: credentials?.providerSpecificData?.vercelRelayUrl || "",
     ...(credentials?.relaySecret != null && { relaySecret: credentials.relaySecret }),
     guardProviderUrl: hasConfigurableProviderBase(provider, credentials?.providerSpecificData),
+    builtinLoopback: builtinLoopbackProvider(provider, credentials?.providerSpecificData),
     // Strict pools must never silently fall back to a direct connection —
     // honored on the Cursor AgentService h2 path and in proxyFetch (#4333).
     proxyPoolId: credentials?.providerSpecificData?.connectionProxyPoolId || null,
@@ -493,7 +495,8 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
 
   let refreshFailure, parsedError, failure;
   const parseError = response => parseUpstreamError(response, executor, label => { failure = label; });
-  const canRefresh = !executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN);
+  const canRefresh = !executor.noAuth && !isBrokerKey(credentials?.apiKey) &&
+    (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN);
   // Codex can reject a request even though the credential is valid.
   if (provider === "codex" && canRefresh) {
     parsedError = await parseError(providerResponse);

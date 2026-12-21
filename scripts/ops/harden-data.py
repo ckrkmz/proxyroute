@@ -59,9 +59,12 @@ def change_permissions(fd, path, kind, info, restoring, owner, originals, env_pa
     else:
         if info.st_mode & 0o6000:
             raise ValueError("DATA_DIR contains a set-ID file")
-        mode = 0o600
+        # Downloaded runtime helpers (for example cloudflared) still need to
+        # run after the service account takes ownership.
+        mode = 0o700 if info.st_mode & stat.S_IXUSR else 0o600
         if path == env_path:
             uid = gid = 0
+            mode = 0o600
 
     # O_PATH pins even an unreadable file without opening a device or FIFO.
     pinned = f"/proc/self/fd/{fd}"

@@ -469,6 +469,7 @@ export class OpenCodeExecutor extends BaseExecutor {
       method: options.method,
       headers: options.headers,
       body: options.body,
+      redirect: options.redirect,
     }, { signal: options.signal, proxyUrl });
     // wreq-js tunnels the proxy itself; adapters that cannot must stay on undici.
     directFetch.proxyCapable = true;

@@ -91,6 +91,7 @@ function loadHandler(platform, source, upstream) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("fetch", vi.fn());
+  vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -157,7 +158,6 @@ it("masks the secret in list, details and edit responses and signs proxy pool te
     await updatePool(bodyRequest({ name: "Edited" }, "PUT"), context),
   ]) expect(await res.text()).not.toContain(relaySecret);
 
-  vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "192.0.2.1", family: 4 }]);
   fetch.mockResolvedValue(new Response(null, { status: 200 }));
   expect((await testPool(new Request(router), context)).status).toBe(200);
   expect(fetch.mock.lastCall[1].headers.has("x-relay-signature")).toBe(true);

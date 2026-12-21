@@ -1,5 +1,6 @@
 "use client";
 
+import LoadStoredGatewayKey from "@/shared/components/LoadStoredGatewayKey";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { getProviderAlias, isCustomEmbeddingProvider } from "@/shared/constants/providers";
@@ -44,10 +45,6 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
@@ -164,6 +161,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 
         {/* API Key */}
         <Row label="API Key">
+          <LoadStoredGatewayKey onLoaded={key => setApiKey(key.key)} />
           <input
             type="password"
             value={apiKey}

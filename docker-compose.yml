@@ -1,18 +1,34 @@
 services:
   proxyroute:
-    image: ghcr.io/ckrkmz/proxyroute:1.1.2@sha256:1694daf0124b2e27214114a03486c2a9003e53a1dd5953f039bee674c7c8a2ed
+    image: proxyroute:local
+    build:
+      context: .
+    pull_policy: never
     container_name: proxyroute
     restart: always
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: 0
     ports:
       - "127.0.0.1:20128:20128"
     volumes:
       - proxyroute-data:/app/data
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /app/data-home:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700
+      - /app/.next/cache:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700
     env_file:
       - .env
     environment:
       DATA_DIR: /app/data
+      HOME: /app/data-home
       PORT: "20128"
       HOSTNAME: "0.0.0.0"
+      PROXYROUTE_DOCKER_LOOPBACK: "1"
       NODE_ENV: production
       HEADROOM_URL: http://127.0.0.1:8787
 
@@ -21,7 +37,14 @@ services:
     container_name: headroom
     restart: always
     network_mode: "service:proxyroute"
+    depends_on:
+      proxyroute:
+        condition: service_started
+        restart: true
     command: ["--host", "127.0.0.1", "--port", "8787"]
+    healthcheck:
+      # Test the private listener without probing a provider.
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8787/livez"]
     environment:
       HEADROOM_MCP_READ: "off"
       HEADROOM_TELEMETRY: "off"

@@ -5,7 +5,7 @@ import { openaiToCommandCodeRequest } from "../../open-sse/translator/request/op
 afterEach(() => vi.unstubAllGlobals());
 
 const options = {
-  enabled: true, url: "http://headroom:8787", model: "test-model", format: "commandcode",
+  enabled: true, url: "https://headroom.example:8787", model: "test-model", format: "commandcode",
 };
 
 function makeBody() {

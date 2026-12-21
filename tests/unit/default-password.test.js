@@ -30,6 +30,10 @@ const request = (path, { method = "GET", body, ip = "127.0.0.1", token, proxied 
       origin,
       "x-pr-real-ip": ip, "x-pr-peer-token": proof, "x-forwarded-for": "127.0.0.1",
       ...(proxied && { "x-pr-via-proxy": "1" }),
+      // Remote sign-in is served through an HTTPS-terminating trusted proxy.
+      ...(ip !== "127.0.0.1" && {
+        "x-pr-via-proxy": "1", "x-pr-socket-ip": "127.0.0.1", "x-forwarded-proto": "https",
+      }),
       ...(token && { cookie: "auth_token=" + token }),
     },
   });

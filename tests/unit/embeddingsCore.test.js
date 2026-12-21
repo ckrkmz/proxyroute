@@ -32,6 +32,16 @@ vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
 
 import { handleEmbeddingsCore } from "../../open-sse/handlers/embeddingsCore.js";
 
+vi.mock("node:dns", () => ({
+  default: { promises: { lookup: async (host) => [{ address: host === "localhost" ? "127.0.0.1" : "93.184.216.34", family: 4 }] } },
+}));
+
+beforeEach(() => {
+  vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", "http://192.168.1.100:11434,http://localhost:11434");
+});
+afterEach(() => vi.unstubAllEnvs());
+
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /** Build a minimal success Response from a provider */

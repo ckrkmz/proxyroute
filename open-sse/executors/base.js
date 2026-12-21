@@ -1,4 +1,4 @@
-import { brokerFetch, isBrokerKey } from "../utils/credentialBroker.js";
+import { brokerFetch, brokerTarget, isBrokerKey } from "../utils/credentialBroker.js";
 import { assertOutputLimit } from "../translator/concerns/compatibility.js";
 import { logUrl } from "../utils/logUrl.js";
 import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
@@ -8,7 +8,7 @@ import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { errorResponse } from "../utils/error.js";
-import { providerUrlPolicyError } from "../../src/lib/network/providerUrlPolicy.js";
+import { builtinLoopbackProvider, hasConfigurableProviderBase, providerUrlPolicyError } from "../../src/lib/network/providerUrlPolicy.js";
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -103,7 +103,14 @@ export class BaseExecutor {
   }
 
   async execute({ model, body, stream, credentials, signal, log, onRetryAttempt, publicOutputLimit, publicFormat, accessProgram, proxyOptions = null, providerOverrides = null, directFetch = null, requestContext }) {
-    const fallbackCount = this.getFallbackCount();
+    const data = credentials?.providerSpecificData;
+    const brokered = isBrokerKey(credentials?.apiKey);
+    const scopedTarget = brokered ? brokerTarget(data, this.provider) : null;
+    const builtinLoopback = builtinLoopbackProvider(this.provider, data);
+    if (builtinLoopback || hasConfigurableProviderBase(this.provider, data)) {
+      proxyOptions = { ...proxyOptions, guardProviderUrl: true, builtinLoopback };
+    }
+    const fallbackCount = brokered ? 1 : this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
     const retryAttemptsByUrl = {};
@@ -134,7 +141,7 @@ export class BaseExecutor {
     for (let urlIndex = 0; urlIndex < fallbackCount; urlIndex++) {
       let url;
       try {
-        url = this.buildUrl(model, stream, urlIndex, credentials, requestContext);
+        url = scopedTarget ?? this.buildUrl(model, stream, urlIndex, credentials, requestContext);
       } catch (error) {
         if (error.status !== HTTP_STATUS.BAD_REQUEST) throw error;
         return { response: errorResponse(error.status, error.message) };
@@ -144,9 +151,9 @@ export class BaseExecutor {
         signal?.throwIfAborted();
         assertOutputLimit(transformedBody, publicFormat, publicOutputLimit);
       }
-      const headers = this.buildHeaders(credentials, stream, url, model, transformedBody, requestContext);
+      const headers = brokered ? {} : this.buildHeaders(credentials, stream, url, model, transformedBody, requestContext);
       // User per-provider override wins over registry headers (blocked names filtered at the API)
-      if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
+      if (!brokered && providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 
@@ -165,7 +172,7 @@ export class BaseExecutor {
           : proxyOptions;
         if (dispatched) onRetryAttempt?.();
         dispatched = true;
-        const response = isBrokerKey(credentials?.apiKey)
+        const response = brokered
           ? await brokerFetch(credentials.apiKey, url, bodyStr, mergedSignal)
           : await proxyAwareFetch(url, {
           method: "POST",
@@ -182,13 +189,14 @@ export class BaseExecutor {
         dbg("FETCH", `${this.provider.toUpperCase()} ← ${response.status} | ttft=${Date.now() - fetchT0}ms | ct=${ct} | cl=${cl}`);
 
         if (await tryRetry(urlIndex, response.status, `status ${response.status}`, response)) {
+          if (brokered) await response.body?.cancel().catch(() => {});
           // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
           if (response.status === HTTP_STATUS.BAD_GATEWAY) forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;
         }
 
-        if (this.shouldRetry(response.status, urlIndex)) {
+        if (!brokered && this.shouldRetry(response.status, urlIndex)) {
           log?.debug?.("RETRY", `${response.status} on ${logUrl(url)}, trying fallback ${urlIndex + 1}`);
           lastStatus = response.status;
           continue;
@@ -197,7 +205,9 @@ export class BaseExecutor {
         return { response, url, headers, transformedBody };
       } catch (error) {
         clearTimeout(connectTimer);
-        if (providerUrlPolicyError(error)) throw error;
+        // The socket is the only transport for a broker reference. An error
+        // opening or reading it cannot use upstream socket retry policy.
+        if (brokered || providerUrlPolicyError(error)) throw error;
         lastError = error;
         const isConnectTimeout = connectCtrl.signal.aborted && error.name === "AbortError";
         dbg("FETCH", `${this.provider.toUpperCase()} ✖ ${error.name}: ${error.message}${isConnectTimeout ? " (connect timeout)" : ""}`);

@@ -13,7 +13,7 @@ afterEach(() => {
 
 it("uses the validated CONNECT address but keeps TLS and HTTP bound to the origin in Undici", async () => {
   const origin = "provider.example.test";
-  const address = "192.0.2.20";
+  const address = "93.184.216.34";
   const writes = [];
   const socket = new Duplex({
     read() {},
@@ -26,7 +26,7 @@ it("uses the validated CONNECT address but keeps TLS and HTTP bound to the origi
   socket.setKeepAlive = socket.setNoDelay = socket.ref = socket.unref = () => socket;
   socket.alpnProtocol = "http/1.1";
   vi.stubEnv("NO_PROXY", "*");
-  vi.stubEnv("ALLOW_PRIVATE_PROVIDER_URLS", "");
+  vi.stubEnv("PROXYROUTE_PRIVATE_PROVIDER_ORIGINS", undefined);
   vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address, family: 4 }]);
   const connect = vi.spyOn(Pool.prototype, "connect").mockResolvedValue({ socket, statusCode: 200 });
   const handshake = vi.spyOn(tls, "connect").mockImplementation((options) => {
@@ -43,7 +43,7 @@ it("uses the validated CONNECT address but keeps TLS and HTTP bound to the origi
     expect(connect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       path: `${address}:443`, headers: expect.objectContaining({ host: `${address}:443` }),
     }));
-    expect(handshake).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ servername: origin, host: origin }));
+    expect(handshake).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ servername: origin, host: origin, rejectUnauthorized: true }));
     expect(writes.join("")).toContain(`\r\nhost: ${origin}\r\n`);
   } finally {
     socket.destroy();

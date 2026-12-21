@@ -5,8 +5,10 @@
 // (`synthesizeViaConfig` reads `cfg.baseUrl`) and never looks at the connection,
 // which is exactly the limitation this provider exists to lift.
 import { Buffer } from "node:buffer";
+import { LOCAL_PROVIDER_ORIGINS } from "../../config/localProviders.js";
+import { FETCH_CONNECT_TIMEOUT_MS } from "../../config/runtimeConfig.js";
+import { fetchProviderUrl } from "../../../src/lib/network/providerUrlPolicy.js";
 
-const DEFAULT_BASE_URL = "http://localhost:8880";
 const DEFAULT_MODEL = "kokoro";
 const DEFAULT_VOICE = "af_heart";
 
@@ -15,7 +17,8 @@ export default {
     // Accept either providerSpecificData.baseUrl (how the custom embedding and
     // STT providers carry it) or a bare credentials.baseUrl (how the OpenAI TTS
     // adapter does), so a connection configured either way works.
-    const raw = credentials?.providerSpecificData?.baseUrl || credentials?.baseUrl || DEFAULT_BASE_URL;
+    const override = credentials?.providerSpecificData?.baseUrl || credentials?.baseUrl;
+    const raw = override || LOCAL_PROVIDER_ORIGINS["selfhosted-tts"];
     // Tolerate a baseUrl given as the full endpoint or with a trailing /v1 —
     // both are natural things to paste, and silently double-appending the path
     // would 404 with nothing pointing at the cause.
@@ -46,8 +49,9 @@ export default {
       }
     }
 
-    const res = await fetch(`${base}/v1/audio/speech`, {
+    const res = await fetchProviderUrl(`${base}/v1/audio/speech`, {
       method: "POST",
+      signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS),
       headers: {
         "Content-Type": "application/json",
         ...(credentials?.apiKey ? { Authorization: `Bearer ${credentials.apiKey}` } : {}),
@@ -58,7 +62,7 @@ export default {
         input: text,
         response_format: responseFormat,
       }),
-    });
+    }, { builtinLoopback: override ? undefined : "selfhosted-tts" });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error?.message || `Self-hosted TTS failed: ${res.status}`);

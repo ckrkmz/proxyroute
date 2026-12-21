@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
 import { generateId } from "@/shared/utils";
-import { assertProviderUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
+import { assertProviderBaseUrl, providerUrlPolicyError } from "@/lib/network/providerUrlPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +60,7 @@ export async function POST(request) {
       }
 
       const sanitizedBaseUrl = (baseUrl || OPENAI_COMPATIBLE_DEFAULTS.baseUrl).trim();
-      await assertProviderUrl(sanitizedBaseUrl);
+      await assertProviderBaseUrl(sanitizedBaseUrl);
       const node = await createProviderNode({
         id: `${OPENAI_COMPATIBLE_PREFIX}${apiType}-${generateId()}`,
         type: "openai-compatible",
@@ -79,7 +79,7 @@ export async function POST(request) {
         sanitizedBaseUrl = sanitizedBaseUrl.slice(0, -"/embeddings".length);
       }
 
-      await assertProviderUrl(sanitizedBaseUrl);
+      await assertProviderBaseUrl(sanitizedBaseUrl);
       const node = await createProviderNode({
         id: `${CUSTOM_EMBEDDING_PREFIX}${generateId()}`,
         type: "custom-embedding",
@@ -98,7 +98,7 @@ export async function POST(request) {
         sanitizedBaseUrl = sanitizedBaseUrl.slice(0, -9); // remove /messages
       }
 
-      await assertProviderUrl(sanitizedBaseUrl);
+      await assertProviderBaseUrl(sanitizedBaseUrl);
       const node = await createProviderNode({
         id: `${ANTHROPIC_COMPATIBLE_PREFIX}${generateId()}`,
         type: "anthropic-compatible",

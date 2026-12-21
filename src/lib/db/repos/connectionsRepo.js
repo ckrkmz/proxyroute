@@ -1,4 +1,5 @@
 import { getModelAccessKey, MODEL_LOCK_PREFIX } from "open-sse/services/accountFallback.js";
+import { isBrokerKey, validBrokerConnection } from "open-sse/utils/credentialBroker.js";
 import { redactLogValue } from "../../observability/logPrivacy.js";
 import { auditConnection } from "../../observability/providerAudit.js";
 import { v4 as uuidv4 } from "uuid";
@@ -99,7 +100,11 @@ export async function getProviderConnections(filter = {}) {
   if (filter.isActive !== undefined) { where.push("isActive = ?"); params.push(filter.isActive ? 1 : 0); }
   const sql = `SELECT * FROM providerConnections${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
   const rows = db.all(sql, params);
-  const list = rows.map(row => rowToConn(db, row));
+  const list = rows.map(row => rowToConn(db, row)).filter(connection =>
+    // Old databases may contain references saved on unsupported providers.
+    // Keep them visible for repair, but never offer them to runtime selection.
+    filter.isActive !== true || !isBrokerKey(connection.apiKey) || (connection.authType === "apikey" &&
+      validBrokerConnection(connection.apiKey, connection.providerSpecificData, connection.provider)));
   list.sort((a, b) => (a.priority || 999) - (b.priority || 999));
   return list;
 }

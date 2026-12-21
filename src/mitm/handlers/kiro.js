@@ -1,16 +1,8 @@
-const { err } = require("../logger");
+const { err, log } = require("../logger");
 const { IS_DEV } = require("../config");
 const { fetchRouter, pipeTransformedEventStream } = require("./base");
-const fs = require("fs");
-const path = require("path");
-
-// Debug trace log — written to data/logs/mitm/kiro-debug.log (dev only)
-const DEBUG_LOG = path.join(__dirname, "../../../data/logs/mitm/kiro-debug.log");
 function dbg(msg) {
-  if (!IS_DEV) return;
-  try {
-    fs.appendFileSync(DEBUG_LOG, `${new Date().toISOString()} ${msg}\n`);
-  } catch {}
+  if (IS_DEV) log(`[KIRO] ${msg}`);
 }
 
 // ─── CRC32 (standard, polynomial 0xEDB88320 — same as AWS EventStream) ───────
@@ -413,7 +405,7 @@ function convertOpenAIToKiro(chunk, state) {
       // Emit incremental input fragment
       if (tc.function?.arguments) {
         const init = state.toolCallInit[idx];
-        dbg(`toolUseEvent fragment: ${tc.function.arguments.slice(0, 100)}`);
+        dbg(`toolUseEvent fragment length: ${tc.function.arguments.length}`);
         frames.push(buildEventStreamFrame("toolUseEvent", {
           input: tc.function.arguments,
           name: init?.name || tc.function?.name || "",

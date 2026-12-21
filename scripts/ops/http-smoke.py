@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVER = ROOT / ".next/standalone/custom-server.js"
+SERVER = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and __name__ == "__main__" else ROOT / ".next/standalone/custom-server.js"
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -69,7 +70,7 @@ def smoke():
                    BASE_URL=f"http://127.0.0.1:{port}", HOSTNAME="127.0.0.1", NODE_ENV="production",
                    NEXT_TELEMETRY_DISABLED="1", ENABLE_REQUEST_LOGS="false", INITIAL_PASSWORD=password,
                    API_KEY_SECRET=secrets.token_hex(), JWT_SECRET=secrets.token_hex(),
-                   PROXYROUTE_INSTALL_TYPE="community-scripts", ALLOW_PRIVATE_PROVIDER_URLS="true")
+                   PROXYROUTE_INSTALL_TYPE="community-scripts", PROXYROUTE_PRIVATE_PROVIDER_ORIGINS=f"http://127.0.0.1:{mock.server_port}")
         def call(method, path, status, data=None, headers=None):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             try:

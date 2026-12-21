@@ -68,7 +68,7 @@ def data_file(directory, name, optional=False):
         yield stream
 
 
-def record_status(directory, status):
+def record_status(directory, status, name="backup-status.json"):
     # Atomic replacement: readers never mistake a partial write for recovery.
     owner = os.fstat(directory)
     tmp = ".backup-status." + uuid.uuid4().hex
@@ -81,7 +81,8 @@ def record_status(directory, status):
             if (os.geteuid(), os.getegid()) != (owner.st_uid, owner.st_gid):
                 os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
             os.fsync(stream.fileno())
-            os.replace(tmp, "backup-status.json", src_dir_fd=directory, dst_dir_fd=directory)
+            os.replace(tmp, name, src_dir_fd=directory, dst_dir_fd=directory)
+            os.fsync(directory)
     finally:
         try:
             os.unlink(tmp, dir_fd=directory)
@@ -375,12 +376,16 @@ def write_backup(directory, unit, package, dest, secrets, env_file):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path("/opt/proxyroute_data"))
+    parser.add_argument("--data", type=Path)
     parser.add_argument("--unit", type=Path, default=Path("/etc/systemd/system/proxyroute.service"))
     parser.add_argument("--package", type=Path, default=Path("/usr/lib/node_modules/proxyroute/package.json"))
     parser.add_argument("--parent", type=Path, default=Path("/var/backups"))
     parser.add_argument("--passphrase-file", type=Path, help="private GnuPG passphrase file for full backup")
     parser.add_argument("--verify", type=Path, help="verify a full archive directory without restoring it")
+    parser.add_argument("--report-verification", action="store_true",
+                        help="record the result of --verify for the dashboard in --data")
+    parser.add_argument("--record-drill", choices=("ok", "failed"),
+                        help="attest the result of a separate isolated recovery drill in --data")
     parser.add_argument("--provider-key-dir", type=Path, help="separate key directory for --verify")
     parser.add_argument("--inventory", type=Path, help="count candidate backups and keys under a dedicated directory")
     parser.add_argument("--env-file", type=Path,
@@ -389,6 +394,17 @@ if __name__ == "__main__":
                         help="write only diagnostic counts and schema version")
     args = parser.parse_args()
     os.umask(0o077)
+    if (args.record_drill or args.report_verification) and args.data is None:
+        parser.error("specify --data explicitly for dashboard reporting")
+    args.data = args.data or Path("/opt/proxyroute_data")
+    if args.record_drill:
+        if args.verify or args.inventory or args.report_verification or args.no_secrets or args.passphrase_file or args.provider_key_dir or args.env_file:
+            parser.error("--record-drill is a standalone operation")
+        with open_data_dir(args.data) as directory:
+            record_status(directory, args.record_drill, "recovery-drill.json")
+        sys.exit(0)
+    if args.report_verification and not args.verify:
+        parser.error("--report-verification requires --verify")
     if args.inventory:
         if args.verify or args.provider_key_dir or args.passphrase_file or args.no_secrets or args.env_file:
             parser.error("--inventory requires only a directory")
@@ -400,10 +416,16 @@ if __name__ == "__main__":
     if args.verify:
         if not args.passphrase_file or not args.provider_key_dir or args.no_secrets or args.env_file:
             parser.error("--verify requires --passphrase-file and --provider-key-dir")
+        verified = False
         try:
             print(verify_backup(args.verify, args.passphrase_file, args.provider_key_dir))
+            verified = True
         except Exception:
             sys.exit("Verification failed. Check the archive, manifest, marker, passphrase and separate key files.")
+        finally:
+            if args.report_verification:
+                with open_data_dir(args.data) as directory:
+                    record_status(directory, "ok" if verified else "failed", "backup-verification.json")
         sys.exit(0)
     if args.provider_key_dir:
         parser.error("--provider-key-dir requires --verify")

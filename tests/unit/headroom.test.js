@@ -26,11 +26,11 @@ describe("compressWithHeadroom", () => {
     }), { status: 200 }));
     const body = { messages: [{ role: "user", content: "long" }] };
 
-    const stats = await compressWithHeadroom(body, { enabled: true, url: "http://headroom:8787/", model: "gpt-4o" });
+    const stats = await compressWithHeadroom(body, { enabled: true, url: "https://headroom.example:8787/", model: "gpt-4o" });
 
     expect(body.messages[0].content).toBe("short");
     expect(stats.tokens_saved).toBe(80);
-    expect(global.fetch).toHaveBeenCalledWith("http://headroom:8787/v1/compress", expect.objectContaining({ method: "POST" }));
+    expect(global.fetch).toHaveBeenCalledWith("https://headroom.example:8787/v1/compress", expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({
       model: "gpt-4o",
       messages: [{ role: "user", content: "long" }],

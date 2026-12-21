@@ -1,3 +1,5 @@
+import { LOCAL_PROVIDER_ORIGINS } from "./localProviders.js";
+
 // HTTP status codes
 export const HTTP_STATUS = {
   BAD_REQUEST: 400,
@@ -47,7 +49,7 @@ function envUrl(name, def) {
 
 // SearXNG endpoint used by the unauthenticated web-search provider.
 // Configure this for a separate Docker service or remote SearXNG instance.
-export const SEARXNG_URL = envUrl("SEARXNG_URL", "http://localhost:8888/search");
+export const SEARXNG_URL = envUrl("SEARXNG_URL", `${LOCAL_PROVIDER_ORIGINS.searxng}/search`);
 
 // Inter-chunk stall timeout (once tokens are flowing). Generous headroom so
 // slow reasoning models aren't aborted mid-stream. Env: STREAM_STALL_TIMEOUT_MS.

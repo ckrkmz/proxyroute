@@ -1,6 +1,6 @@
 import { Badge, Input, Select } from "@/shared/components";
 import { ProjectBadge, ProjectFilter } from "@/shared/components/KeyProject";
-import { keyStatus, maskKey } from "@/shared/utils/apiKeyList";
+import { keyStatus } from "@/shared/utils/apiKeyList";
 import { translate } from "@/i18n/runtime";
 import { QuotaBar } from "./KeyRequestQuotas";
 import { DAYBREAK_BLUE } from "@/shared/constants/keyAccess.js";
@@ -42,7 +42,6 @@ function ListItem({ apiKey, selected, onSelect, windows, now }) {
           <span data-i18n-skip>{apiKey.owner}</span>
         </span>
       )}
-      <code className="mt-2 block text-xs text-text-muted">{maskKey(apiKey.key)}</code>
       <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-text-muted">
         <span>
           <span>Accounts</span>:{" "}

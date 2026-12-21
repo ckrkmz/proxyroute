@@ -1,105 +1,68 @@
-const fs = require("fs");
-const path = require("path");
-const zlib = require("zlib");
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { DATA_DIR } = require("./paths");
 const { LOG_BLACKLIST_URL_PARTS } = require("./config");
+const { logText, logTarget } = require("../../open-sse/utils/logRedaction.cjs");
+const { mitmLogDir, cleanMitmLogs } = require("./logFiles.cjs");
 
 function time() {
   return new Date().toLocaleTimeString("en-US", { hour12: false });
 }
 
-const log = (msg) => console.log(`[${time()}] [MITM] ${msg}`);
-const err = (msg) => console.error(`[${time()}] ❌ [MITM] ${msg}`);
+const log = msg => console.log(`[${time()}] [MITM] ${logText(msg)}`);
+const err = msg => console.error(`[${time()}] ❌ [MITM] ${logText(msg)}`);
 
-const DUMP_DIR = path.join(DATA_DIR, "logs", "mitm");
-if (!fs.existsSync(DUMP_DIR)) fs.mkdirSync(DUMP_DIR, { recursive: true });
-
-// Clear all files inside DUMP_DIR (called on MITM server start to avoid unbounded growth)
 function clearDumpDir() {
-  try {
-    if (!fs.existsSync(DUMP_DIR)) return;
-    for (const f of fs.readdirSync(DUMP_DIR)) {
-      try { fs.rmSync(path.join(DUMP_DIR, f), { recursive: true, force: true }); } catch { /* ignore */ }
-    }
-  } catch { /* ignore */ }
+  try { cleanMitmLogs(DATA_DIR, { clear: true }); } catch { /* best effort */ }
 }
 
-const EMPTY_BODY_RE = /^\s*(\{\s*\}|\[\s*\]|null)?\s*$/;
-
-function slugify(s, max = 80) {
-  return String(s).replace(/[^a-zA-Z0-9]/g, "_").substring(0, max);
+function dumpPath(url, extension) {
+  if (url && LOG_BLACKLIST_URL_PARTS.some(part => url.includes(part))) return null;
+  const dir = mitmLogDir(DATA_DIR, true);
+  return dir && path.join(dir, `meta-${randomUUID()}.${extension}`);
 }
 
-function isBlacklisted(url) {
-  if (!url) return false;
-  return LOG_BLACKLIST_URL_PARTS.some(part => url.includes(part));
+const DIAGNOSTIC_HEADERS = new Set(["content-type", "content-encoding", "content-length", "x-amz-target"]);
+function metadataHeaders(headers = {}) {
+  return Object.fromEntries(Object.entries(headers)
+    .filter(([name]) => DIAGNOSTIC_HEADERS.has(name.toLowerCase()))
+    .map(([name, value]) => [name, logText(value).slice(0, 512)]));
 }
 
-// Decode body buffer based on content-encoding header
-function decodeBody(buf, encoding) {
-  if (!buf || buf.length === 0) return buf;
-  try {
-    const enc = (encoding || "").toLowerCase();
-    if (enc.includes("gzip")) return zlib.gunzipSync(buf);
-    if (enc.includes("br")) return zlib.brotliDecompressSync(buf);
-    if (enc.includes("deflate")) return zlib.inflateSync(buf);
-  } catch { /* return raw on failure */ }
-  return buf;
-}
-
-// Save raw request: method + url + headers + body
 function dumpRequest(req, bodyBuffer, tag = "raw") {
-  if (isBlacklisted(req.url)) return null;
   try {
-    const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const slug = slugify((req.headers.host || "") + req.url);
-    const file = path.join(DUMP_DIR, `${ts}_${tag}_${slug}.req.json`);
-    let parsed = null;
-    try { parsed = JSON.parse(bodyBuffer.toString()); } catch { /* not JSON */ }
+    const file = dumpPath(req.url, "req.json");
+    if (!file) return null;
     fs.writeFileSync(file, JSON.stringify({
-      method: req.method,
-      url: req.url,
-      host: req.headers.host,
-      headers: req.headers,
-      body: parsed ?? bodyBuffer.toString("utf8")
-    }, null, 2));
+      tag: logText(tag),
+      method: logText(req.method), url: logTarget(req.url), host: logTarget(req.headers?.host),
+      headers: metadataHeaders(req.headers), bodyBytes: bodyBuffer?.byteLength ?? 0,
+    }, null, 2), { flag: "wx", mode: 0o600 });
     return file;
   } catch { return null; }
 }
 
-// Buffer-based response dumper — collects chunks then decodes + writes once on end()
-// Trade-off: holds response in RAM, but enables gzip/br decoding for readable output.
+// Keep response diagnostics without accumulating or writing intercepted content.
 function createResponseDumper(req, tag = "raw") {
-  if (isBlacklisted(req.url)) return null;
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const slug = slugify((req.headers.host || "") + req.url);
-  const file = path.join(DUMP_DIR, `${ts}_${tag}_${slug}.res.txt`);
-  let status = 0;
-  let headers = {};
-  const chunks = [];
+  let file;
+  try { file = dumpPath(req.url, "res.txt"); } catch { return null; }
+  if (!file) return null;
+  let status = 0, headers = {}, bodyBytes = 0;
   return {
-    writeHeader: (s, h) => { status = s; headers = h || {}; },
-    writeChunk: (chunk) => {
-      if (chunk == null) return;
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    writeHeader: (s, h) => { status = s; headers = metadataHeaders(h || {}); },
+    writeChunk: chunk => {
+      if (typeof chunk === "string") bodyBytes += Buffer.byteLength(chunk);
+      else if (chunk?.byteLength) bodyBytes += chunk.byteLength;
     },
     end: () => {
+      if (!bodyBytes) return;
       try {
-        const raw = Buffer.concat(chunks);
-        const enc = headers["content-encoding"] || headers["Content-Encoding"];
-        const decoded = decodeBody(raw, enc);
-        const text = decoded.toString("utf8");
-        // Skip empty / trivially-empty bodies
-        if (EMPTY_BODY_RE.test(text)) return;
-        // Strip content-encoding since body is now decoded
-        const cleanHeaders = { ...headers };
-        delete cleanHeaders["content-encoding"];
-        delete cleanHeaders["Content-Encoding"];
-        const out = `STATUS: ${status}\nHEADERS: ${JSON.stringify(cleanHeaders, null, 2)}\n---BODY---\n${text}`;
-        fs.writeFileSync(file, out);
-      } catch { /* ignore */ }
+        const out = `STATUS: ${logText(status)}\nHEADERS: ${JSON.stringify(headers, null, 2)}\nTAG: ${logText(tag)}\nBODY BYTES: ${bodyBytes}\n`;
+        fs.writeFileSync(file, out, { flag: "wx", mode: 0o600 });
+      } catch { /* best effort */ }
     },
-    file
+    file,
   };
 }
 

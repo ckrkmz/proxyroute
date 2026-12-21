@@ -145,6 +145,8 @@ const VIEWER_READ_PATHS = new Set([
 
 function viewerMayAccess(request) {
   const { pathname, searchParams } = request.nextUrl;
+  // This own-session action refreshes the idle deadline; it changes no dashboard data.
+  if (pathname === "/api/auth/activity" && request.method === "POST") return true;
   if (request.method !== "GET" && request.method !== "HEAD") return false;
   if (pathname === "/api/keys") {
     return searchParams.size === 1 && searchParams.get("view") === "summary";

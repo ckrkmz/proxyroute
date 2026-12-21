@@ -75,7 +75,7 @@ Bildirim kuralları %80 ve %100 anahtar kotası, yaklaşan anahtar sona ermesi, 
 Son [kararlı sürümde](https://github.com/ckrkmz/proxyroute/releases/latest) `proxyroute-install.pyz` varsa aşağıdaki komutu güvenilir bir README kopyasından çalıştırın. Arşiv henüz yayımlanmadıysa [kurulum rehberini](docs/INSTALL.md) izleyin.
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "45c1da5174efdbd30867327107cde7fa1e7f51c01129eea9f9d3724123cb5cee  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://127.0.0.1:20128/dashboard) açın, `sudo cat /opt/proxyroute_data/initial-password` ile ilk parolayı okuyup değiştirin. Uzak sunucuda önce kendi bilgisayarınızdan `ssh -N -L 20128:127.0.0.1:20128 KULLANICI@SUNUCU` çalıştırın. Servis başlangıçta yalnızca yerel erişime açıktır.
@@ -85,7 +85,7 @@ Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://
 **Yalnızca 1.1.1 ile herkese açık Nginx profilini kuranlar:** Eski güncelleyici Nginx'i değiştiremez. 1.1.2 yayımlandığında standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Özel ayarlar ve geri alma](docs/INSTALL.md#public-api-limits).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "45c1da5174efdbd30867327107cde7fa1e7f51c01129eea9f9d3724123cb5cee  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
 ```
 
 ### Elle kurulum

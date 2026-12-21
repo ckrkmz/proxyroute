@@ -3,6 +3,7 @@ import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.j
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
 import { generateSessionId } from "../executors/opencode-zen.js";
+import { builtinLoopbackProvider, fetchProviderUrl } from "../../src/lib/network/providerUrlPolicy.js";
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"]);
 
@@ -73,7 +74,8 @@ export async function handleSystemoneCore({
 }) {
   const { provider, model, upstreamModelId: customUpstreamModelId, payloadShape: customPayloadShape } = modelInfo;
   const cfg = PROVIDER_MEDIA[provider]?.systemoneConfig;
-  let targetUrl = buildSystemoneUrl(credentials?.providerSpecificData?.baseUrl, cfg);
+  const overrideUrl = credentials?.providerSpecificData?.baseUrl;
+  let targetUrl = buildSystemoneUrl(overrideUrl, cfg);
   if (!targetUrl) {
     return createRequestErrorResult(
       HTTP_STATUS.BAD_REQUEST,
@@ -121,14 +123,18 @@ export async function handleSystemoneCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(targetUrl, {
+    const builtinLoopback = builtinLoopbackProvider(provider, credentials?.providerSpecificData);
+    const options = {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
       ...(typeof AbortSignal?.timeout === "function"
         ? { signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }
         : {}),
-    });
+    };
+    providerResponse = overrideUrl || builtinLoopback
+      ? await fetchProviderUrl(targetUrl, options, { builtinLoopback })
+      : await fetch(targetUrl, options);
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);

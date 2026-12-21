@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
@@ -145,3 +146,6 @@ it("deduplicates a batch import without exposing the stored authenticated URL", 
   const response = await createPool(request("POST", { name: "duplicate", proxyUrl: proxy, skipDuplicate: true }));
   expect(await data(response)).toEqual({ skipped: true });
 });
+
+beforeEach(() => { vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]); });
+afterEach(() => vi.restoreAllMocks());

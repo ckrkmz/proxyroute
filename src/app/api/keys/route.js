@@ -1,5 +1,6 @@
 import { KeyConnectionError } from "@/lib/db/index.js";
-import { requireDashboardAdmin } from "@/dashboardGuard";
+import { hasValidCliToken } from "@/dashboardGuard";
+import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 import { audit } from "@/lib/observability/audit";
 import { validateKeyPolicy } from "@/shared/utils/keyPolicy.js";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
@@ -13,9 +14,13 @@ export const dynamic = "force-dynamic";
 export async function GET(request) {
   try {
     const view = new URL(request.url).searchParams.get("view");
-    if (view !== null && view !== "summary") return NextResponse.json({ error: "Unknown key view" }, { status: 400 });
+    if (view !== null && view !== "summary") {
+      return NextResponse.json({ error: "Unknown key view" }, { status: 400 });
+    }
+    const cli = view === null && await hasValidCliToken(request);
     const keys = view === "summary" ? await getApiKeySummaries() : await getApiKeys();
-    return NextResponse.json({ keys }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ keys: cli ? keys : keys.map(({ key, ...meta }) => meta) },
+      { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Failed to fetch keys" }, { status: 500 });
   }
@@ -24,11 +29,9 @@ export async function GET(request) {
 // POST /api/keys - Create new API key
 export async function POST(request) {
   try {
+    const denied = await requireSensitiveKeyAccess(request);
+    if (denied) return denied;
     const body = await request.json();
-    if (body?.allowedConnections !== undefined || body?.blockedProviders !== undefined || body?.accessProgram !== undefined) {
-      const denied = await requireDashboardAdmin(request, { requireCredential: true });
-      if (denied) return denied;
-    }
     const policy = validateKeyPolicy(body);
     if (policy.error) return NextResponse.json({ error: policy.error }, { status: 400 });
     const name = policy.value.name;

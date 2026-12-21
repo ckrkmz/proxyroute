@@ -89,10 +89,15 @@ export async function getNotificationsRepo() {
     insertOutage: (subject, since) => db.run("INSERT INTO notificationOutages VALUES(?,?)", [subject, since]),
     deleteOutage: target => db.run("DELETE FROM notificationOutages WHERE target=?", [target]),
     securityEvents: now => db.get(`SELECT
-      count(CASE WHEN action IN ('login','security.reauth') AND result='failure' THEN 1 END) AS failures,
+      count(CASE WHEN action IN ('login','security.reauth','session.reauth') AND result='failure' THEN 1 END) AS failures,
+      count(CASE WHEN action='key.reveal' AND result='success' THEN 1 END) AS reveals,
       count(CASE WHEN action='security.2fa.disable' THEN 1 END) AS disabled,
       count(CASE WHEN action='security.2fa.recovery' THEN 1 END) AS recovery,
-      count(CASE WHEN action='security.policy' THEN 1 END) AS policy
+      count(CASE WHEN action='security.policy' THEN 1 END) AS policy,
+      count(CASE WHEN action='db.export' AND result='success' THEN 1 END) AS exports,
+      count(CASE WHEN action='db.import' AND result='success' THEN 1 END) AS imports,
+      count(CASE WHEN action='key.rotate' AND result='success' THEN 1 END) AS rotations,
+      count(CASE WHEN action='debug.enable' AND result='success' THEN 1 END) AS debug
       FROM auditLog WHERE timestamp BETWEEN ? AND ?`,
       [new Date(now - 600_000).toISOString(), new Date(now).toISOString()]),
     recentUsage: now => db.get(`SELECT count(*) AS requests,coalesce(sum(${failed}),0) AS errors FROM usageHistory

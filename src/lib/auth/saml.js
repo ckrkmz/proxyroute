@@ -1,6 +1,6 @@
 import { InMemoryCacheProvider, SAML } from "@node-saml/node-saml";
 import { getSettings } from "../db/repos/settingsRepo.js";
-import { shouldUseSecureCookie } from "./cookieTransport.js";
+import { dashboardCookieTransport } from "./cookieTransport.js";
 
 export const SAML_STATE_COOKIE = "saml_state";
 export const SAML_ACS_PATH = "/api/auth/saml/acs";
@@ -14,7 +14,7 @@ function requestCache() {
 }
 
 export function samlStateCookieOptions(request) {
-  const secure = shouldUseSecureCookie(request);
+  const secure = dashboardCookieTransport(request) === "https";
   return { httpOnly: true, secure, sameSite: secure ? "none" : "lax", path: SAML_ACS_PATH, maxAge: STATE_MAX_AGE };
 }
 
@@ -104,7 +104,7 @@ export function getSamlBaseUrl(request, settings) {
   return "http://localhost:20128";
 }
 
-export function createSamlInstance(settings, origin, cacheProvider = requestCache()) {
+export function createSamlInstance(settings, origin, cacheProvider = requestCache(), forceAuthn = false) {
   const cert = formatX509Certificate(settings?.samlCert || "") || DUMMY_FALLBACK_CERT;
   const callbackUrl = `${origin}${SAML_ACS_PATH}`;
   return new SAML({
@@ -116,6 +116,7 @@ export function createSamlInstance(settings, origin, cacheProvider = requestCach
     acceptedClockSkewMs: 60000,
     wantAssertionsSigned: true,
     wantAuthnResponseSigned: true,
+    forceAuthn,
     validateInResponseTo: "always",
     requestIdExpirationPeriodMs: cacheOptions.keyExpirationPeriodMs,
     cacheProvider,
@@ -128,9 +129,9 @@ export function createSamlInstance(settings, origin, cacheProvider = requestCach
  * @param {object} settings
  * @returns {Promise<{ authorizeUrl: string, requestId: string }>}
  */
-export async function buildSamlAuthorizeUrl(request, settings) {
+export async function buildSamlAuthorizeUrl(request, settings, forceAuthn = false) {
   const origin = getSamlBaseUrl(request, settings);
-  const samlInstance = createSamlInstance(settings, origin);
+  const samlInstance = createSamlInstance(settings, origin, requestCache(), forceAuthn);
 
   const xml = await samlInstance.generateAuthorizeRequestAsync(false, false);
   const match = xml.match(/ID="([^"]+)"/);
@@ -140,6 +141,30 @@ export async function buildSamlAuthorizeUrl(request, settings) {
   const authorizeUrl = await samlInstance._requestToUrlAsync(xml, null, "authorize", {});
 
   return { authorizeUrl, requestId };
+}
+
+export function samlAuthentication(profile, settings) {
+  const assertion = profile?.getAssertion?.()?.Assertion;
+  const issuer = assertion?.Issuer?.[0]?._;
+  const nameId = assertion?.Subject?.[0]?.NameID?.[0];
+  const statements = assertion?.AuthnStatement;
+  const instant = statements?.length === 1 ? statements[0]?.$?.AuthnInstant : null;
+  const format = nameId?.$?.Format;
+  const email = samlRoleAttributes(profile, settings).email;
+  let subject = null;
+  if (typeof issuer === "string" && issuer) {
+    if (typeof nameId?._ === "string" && nameId._ && format !== "urn:oasis:names:tc:SAML:2.0:nameid-format:transient") {
+      subject = JSON.stringify([issuer, "nameId", nameId._, format, nameId.$?.NameQualifier, nameId.$?.SPNameQualifier]);
+    } else if (typeof email === "string" && /^[^@\s]+@[^@\s]+$/.test(email.trim())) {
+      // Some IdPs issue a different transient NameID for every assertion.
+      // Use their signed email attribute, never a display-name or NameID fallback.
+      subject = JSON.stringify([issuer, "email", email.trim().toLowerCase()]);
+    }
+  }
+  return {
+    subject,
+    authTime: instant ? Math.floor(Date.parse(instant) / 1000) : null,
+  };
 }
 
 /**

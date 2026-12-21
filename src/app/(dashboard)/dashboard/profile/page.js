@@ -6,6 +6,7 @@ import { Card, Button, Toggle, Input } from "@/shared/components";
 import NotificationSettings from "./NotificationSettings";
 import LogSettings from "./LogSettings";
 import SecuritySettings from "./SecuritySettings";
+import SecurityCenter from "./SecurityCenter";
 import SessionSettings from "./SessionSettings";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
@@ -27,7 +28,7 @@ function getLocaleFromCookie() {
 
 const SETTINGS_SECTIONS = [
   { id: "general", label: "General", icon: "tune", hint: "Theme, language and backups" },
-  { id: "security", label: "Security", icon: "shield", hint: "Password, panel access and sessions" },
+  { id: "security", label: "Security", icon: "shield", hint: "Security Center, password and sessions" },
   { id: "sso", label: "Single Sign-On", icon: "badge", hint: "OIDC and SAML identity providers" },
   { id: "routing", label: "Routing", icon: "alt_route", hint: "Account rotation and fallback" },
   { id: "network", label: "Network", icon: "lan", hint: "Outbound proxy" },
@@ -947,6 +948,7 @@ export default function ProfilePage() {
         </>)}
 
         {section === "security" && (<>
+        <SecurityCenter />
         {/* Security */}
         <Card>
           <div className="flex items-center gap-3 mb-4">

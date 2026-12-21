@@ -8,6 +8,7 @@ User=proxyroute
 Group=proxyroute
 EnvironmentFile=/etc/proxyroute.env
 Environment=PATH=/opt/proxyroute/bin:/usr/bin:/bin
+Environment=HOME=/opt/proxyroute_data
 StateDirectory=proxyroute-keys
 StateDirectoryMode=0700
 Environment=PROXYROUTE_PROVIDER_KEY_DIR=/var/lib/proxyroute-keys
@@ -17,16 +18,27 @@ Restart=on-failure
 RestartSec=5
 UMask=0077
 NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0
 ProtectSystem=strict
 ReadWritePaths=/opt/proxyroute_data
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictNamespaces=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
