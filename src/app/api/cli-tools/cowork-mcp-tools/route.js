@@ -2,6 +2,7 @@
 
 import { NextResponse } from "next/server";
 import { assertPublicUrlResolved, getPublicDispatcher } from "@/shared/utils/ssrfGuard.js";
+import { approvedMcpTarget } from "../coworkRegistry.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
 const TIMEOUT_MS = 8000;
@@ -90,7 +91,7 @@ async function probeMcp(url, dispatcher) {
       tools: tools.map((t) => ({ name: t.name, description: t.description || "" })),
     };
   } catch (e) {
-    return { error: e.name === "AbortError" ? "timeout" : e.message, tools: [] };
+    return { error: e.name === "AbortError" ? "timeout" : "MCP probe failed", tools: [] };
   } finally {
     clearTimeout(timer);
   }
@@ -109,7 +110,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
     }
     const local = isLocalRequest(request) && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
-    if (local && target.hostname === "localhost") target.hostname = "127.0.0.1";
+
     const remote = !local;
     if (remote) {
       try {
@@ -119,9 +120,12 @@ export async function POST(request) {
       }
     }
     // Remote callers connect only to the address the guard approved (no DNS rebinding).
-    const result = await probeMcp(target, remote ? getPublicDispatcher() : undefined);
+    const approved = await approvedMcpTarget(target, local);
+    if (!approved) return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+    if (local && approved.hostname === "localhost") approved.hostname = "127.0.0.1";
+    const result = await probeMcp(approved.href, getPublicDispatcher());
     return NextResponse.json(result);
   } catch (e) {
-    return NextResponse.json({ error: e.message, tools: [] }, { status: 500 });
+    return NextResponse.json({ error: "MCP registry unavailable", tools: [] }, { status: 500 });
   }
 }

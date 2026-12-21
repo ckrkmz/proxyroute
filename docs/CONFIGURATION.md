@@ -92,6 +92,7 @@ Do not point an existing encrypted database at an empty key directory. Copy its 
 | --- | --- | --- | --- |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Unset | No | Outbound proxy settings; lowercase equivalents are supported. URLs may contain sensitive credentials. |
 | `ALLOW_PRIVATE_PROVIDER_URLS` | Disabled | No | `true` permits private provider probe destinations; link-local and unspecified addresses remain blocked. Security-sensitive. |
+| `PROXYROUTE_MCP_PROBE_URLS` | Empty | No | Comma-separated exact MCP URLs approved by the operator in addition to the marketplace registry. Local servers need an explicit entry and a local caller. Do not include credentials. Other targets must resolve to public addresses. Redirects are never followed. |
 | `ALLOW_INSECURE_TLS_FALLBACK` | Disabled | No | `1` permits insecure TLS fallback; can expose provider credentials. Security-sensitive. |
 | `SEARXNG_URL` | `http://localhost:8888/search` | No | SearXNG search endpoint. |
 

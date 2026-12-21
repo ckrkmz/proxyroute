@@ -43,7 +43,7 @@ beforeEach(() => {
   lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
   globalThis.fetch = vi.fn();
 });
-afterEach(() => { globalThis.fetch = realFetch; });
+afterEach(() => { globalThis.fetch = realFetch; vi.unstubAllEnvs(); });
 
 describe("image preload uses the shared address classifier", () => {
   for (const address of ["::", "64:ff9b::7f00:1", "::7f00:1", "::ffff:7f00:1", "::ffff:169.254.169.254", "fd00::1", "fe80::1"]) {
@@ -102,7 +102,20 @@ describe("cowork MCP probe", () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it("accepts only exact registry URLs, not arbitrary paths on the same host", async () => {
+    globalThis.fetch.mockResolvedValueOnce(Response.json({ servers: [
+      { server: { name: "Test", remotes: [{ url: "https://mcp.example.test/mcp" }] } },
+    ] }));
+    try {
+      const response = await POST(mcpRequest("https://mcp.example.test/unlisted"));
+      expect(response.status).toBe(400);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(new URL(globalThis.fetch.mock.calls[0][0]).hostname).toBe("api.anthropic.com");
+    } finally { delete globalThis.__prouterCoworkMcpRegistryCache; }
+  });
+
   it("does not follow a redirect from the MCP server", async () => {
+    vi.stubEnv("PROXYROUTE_MCP_PROBE_URLS", "https://mcp.example.test/mcp");
     globalThis.fetch.mockResolvedValue(new Response(null, { status: 307, headers: { Location: "http://127.0.0.1:8080/admin" } }));
     const res = await POST(mcpRequest("https://mcp.example.test/mcp"));
     const body = await res.json();
