@@ -1,7 +1,8 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 
-export async function POST() {
+async function postHandler() {
   if (process.env.NODE_ENV === "production") {
     return NextResponse.json({ success: false, message: "Not allowed in production" }, { status: 403 });
   }
@@ -22,3 +23,4 @@ export async function POST() {
   return response;
 }
 
+export const POST = withAudit("system.shutdown", postHandler, { required: false });

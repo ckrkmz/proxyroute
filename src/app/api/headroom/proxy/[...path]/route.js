@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import { fetchHeadroom, validateHeadroomUrl } from "@/lib/headroom/transport";
@@ -89,9 +90,9 @@ async function proxy(request, { params }) {
 }
 
 export const GET = proxy;
-export const POST = proxy;
-export const PUT = proxy;
-export const PATCH = proxy;
-export const DELETE = proxy;
+export const POST = withAudit("headroom.proxy", proxy);
+export const PUT = withAudit("headroom.proxy", proxy);
+export const PATCH = withAudit("headroom.proxy", proxy);
+export const DELETE = withAudit("headroom.proxy", proxy);
 export const HEAD = proxy;
 export const OPTIONS = proxy;

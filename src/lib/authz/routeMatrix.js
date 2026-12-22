@@ -2,7 +2,7 @@
 // [Next path template, HTTP methods, proxy admission, extra handler requirement?]
 // See docs/architecture/rbac.md for the policies and the CI coverage check.
 export const routeMatrix = [
-  ["/api/audit-log", "GET", "admin", "credential"],
+  ["/api/audit-log", "GET PATCH", "admin", "credential"],
   ["/api/auth/activity", "POST", "viewer-activity"],
   ["/api/auth/change-password", "POST", "admin", "initial-password"],
   ["/api/auth/login", "POST", "public"],

@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { codexListingFilter } from "@/lib/codexListingCatalog";
 import { NextResponse } from "next/server";
 import { getModelAliases, setModelAlias, getCustomModels } from "@/models";
@@ -100,7 +102,7 @@ export async function GET() {
 }
 
 // PUT /api/models - Update model alias
-export async function PUT(request) {
+async function putHandler(request) {
   try {
     const body = await request.json();
     const { model, alias } = body;
@@ -121,6 +123,7 @@ export async function PUT(request) {
     }
 
     // Update alias
+    describeAudit(request, { target: alias });
     await setModelAlias(model, alias);
 
     return NextResponse.json({ success: true, model, alias });
@@ -129,3 +132,5 @@ export async function PUT(request) {
     return NextResponse.json({ error: "Failed to update alias" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("model.alias.set", putHandler);

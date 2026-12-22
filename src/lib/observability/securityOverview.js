@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { recoveryEvidence } from "./recoveryEvidence.js";
 import { getDashboardSessionPolicy } from "../auth/dashboardSessionPolicy.js";
-import { logRetentionDays } from "../db/logRetention.js";
+import { auditRetention, logRetentionDays } from "../db/logRetention.js";
 import ingress from "../../../public-ingress.cjs";
 
 async function privatePath(file, directory) {
@@ -62,14 +62,17 @@ export async function securityOverview({ db, settings, directory, transport, env
     gateway.total ? "Review legacy or incomplete gateway key records." : "No gateway keys stored.");
   check("Provider encryption metadata", providers.total ? !!version && providers.complete === providers.total : null,
     providers.total ? "Check the provider key version and migration status." : "No provider connections stored.");
-  const activity = db.get(`SELECT
+  const { unfinished, ...activity } = db.get(`SELECT
     count(CASE WHEN action IN ('login','security.reauth','session.reauth') AND result='failure' THEN 1 END) AS failures,
     count(CASE WHEN action='key.rotate' AND result='success' THEN 1 END) AS rotations,
-    count(CASE WHEN action IN ('db.export','db.import') AND result='success' THEN 1 END) AS transfers
-    FROM auditLog WHERE timestamp BETWEEN ? AND ?`, [new Date(now - 86400000).toISOString(), new Date(now).toISOString()]);
+    count(CASE WHEN action IN ('db.export','db.import') AND result='success' THEN 1 END) AS transfers,
+    count(CASE WHEN result='started' AND timestamp < ? THEN 1 END) AS unfinished
+    FROM auditLog WHERE timestamp BETWEEN ? AND ?`, [new Date(now - 900_000).toISOString(), new Date(now - 86400000).toISOString(), new Date(now).toISOString()]);
+  check("Audit records", !unfinished,
+    unfinished ? "Some operations in the last 24 hours have no recorded outcome. Filter the audit log and verify them." : "Every operation in the last 24 hours has a recorded outcome.");
   return {
     checkedAt: now, checks, activity, recovery, session: getDashboardSessionPolicy(env),
-    retentionDays: logRetentionDays(settings.auditRetentionDays),
+    retentionDays: logRetentionDays(settings.auditRetentionDays), auditRetentionDays: auditRetention(db).days,
     providerVersion: version, providerMode: vault ? "Vault" : "File",
     brokerConfigured: Boolean(env.PROXYROUTE_BROKER_SOCKET),
     publicMode, transport: ["https","loopback"].includes(transport) ? transport : "unknown",

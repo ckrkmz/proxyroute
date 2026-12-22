@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicToolConfig } from "../publicToolConfig.js";
 import { NextResponse } from "next/server";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
@@ -98,7 +99,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, model, contextWindow, subagentModels } = await request.json();
     const selectedModel = typeof model === "string" ? model.trim() : "";
@@ -132,7 +133,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const configPath = getGrokConfigPath();
     let toml;
@@ -155,3 +156,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset grok-build settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "grok-build" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "grok-build" });

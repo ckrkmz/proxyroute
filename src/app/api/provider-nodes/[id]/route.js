@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { MaskedSecretError, publicProviderNode, restoreUrlUserinfo } from "@/lib/secretMasking.js";
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { NextResponse } from "next/server";
@@ -62,6 +64,7 @@ async function putHandler(request, { params }) {
       updates.apiType = apiType;
     }
 
+    describeAudit(request, { fields: Object.keys(updates) });
     const updated = await updateProviderNode(id, updates);
 
     const connections = await getProviderConnections({ provider: id });
@@ -107,5 +110,5 @@ async function deleteHandler(request, { params }) {
   }
 }
 
-export const PUT = withProviderAudit(putHandler);
-export const DELETE = withProviderAudit(deleteHandler);
+export const PUT = withAudit("provider-node.update", withProviderAudit(putHandler));
+export const DELETE = withAudit("provider-node.delete", withProviderAudit(deleteHandler));

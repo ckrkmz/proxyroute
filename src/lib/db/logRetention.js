@@ -2,7 +2,8 @@ import { getDiskLevel } from "../diskSpace.js";
 import { cleanMitmLogs } from "../../mitm/logFiles.cjs";
 import { BODY_FIELDS } from "../observability/logPrivacy.js";
 import {
-  LOG_RETENTION_CEILING_LIMIT_DAYS, LOG_RETENTION_INTERVAL_MS, MAX_LOG_RETENTION_DAYS, MIN_LOG_RETENTION_DAYS,
+  DEFAULT_AUDIT_RETENTION_DAYS, LOG_RETENTION_CEILING_LIMIT_DAYS, LOG_RETENTION_INTERVAL_MS, MAX_LOG_RETENTION_DAYS,
+  MIN_AUDIT_RETENTION_DAYS, MIN_LOG_RETENTION_DAYS,
 } from "../../shared/constants/logStorage.js";
 import { parseJson } from "./helpers/jsonCol.js";
 
@@ -14,7 +15,7 @@ const BODY_REMOVAL = `data=CASE WHEN json_valid(data) THEN json_remove(data,${BO
   ELSE '{}' END, bodyExpiresAt=NULL`;
 const LOG_TABLES = [
   ["usageHistory", "timestamp"], ["usageDaily", "dateKey"],
-  ["requestDetails", "timestamp"], ["auditLog", "timestamp"],
+  ["requestDetails", "timestamp"],
 ];
 
 let warnedCeiling = null;
@@ -44,6 +45,32 @@ export function logRetentionDays(days) {
     : Math.min(MAX_LOG_RETENTION_DAYS, max);
 }
 
+// Kept in _meta, outside the portable settings: a configuration import must not shorten it.
+export const AUDIT_RETENTION_KEY = "auditLogRetentionDays";
+
+// An operator-set LOG_RETENTION_MAX_DAYS also caps the audit log, even below the usual floor.
+export function auditRetentionBounds(env = process.env) {
+  const max = env.LOG_RETENTION_MAX_DAYS?.trim() ? maxLogRetentionDays(env) : LOG_RETENTION_CEILING_LIMIT_DAYS;
+  return { min: Math.min(MIN_AUDIT_RETENTION_DAYS, max), max };
+}
+
+export function validAuditRetention(days) {
+  const { min, max } = auditRetentionBounds();
+  return Number.isSafeInteger(days) && days >= min && days <= max;
+}
+
+export function auditRetention(db) {
+  const { min, max } = auditRetentionBounds();
+  const stored = Number(db.get("SELECT value FROM _meta WHERE key=?", [AUDIT_RETENTION_KEY])?.value);
+  let days = Number.isSafeInteger(stored) && stored > 0 ? stored : DEFAULT_AUDIT_RETENTION_DAYS;
+  if (days !== stored) {
+    // Earlier releases had one setting for all logs. Respect a shorter period chosen there.
+    const shared = parseJson(db.get("SELECT data FROM settings WHERE id=1")?.data, null)?.auditRetentionDays;
+    if (Number.isSafeInteger(shared) && shared < MAX_LOG_RETENTION_DAYS) days = shared;
+  }
+  return { days: Math.min(max, Math.max(min, days)), min, max };
+}
+
 export function activeDebugUntil(db, now = Date.now()) {
   const until = db.get("SELECT json_extract(data, '$.debugBodyLoggingUntil') AS until FROM settings WHERE id=1")?.until;
   return typeof until === "string" && Date.parse(until) > now ? until : null;
@@ -68,6 +95,11 @@ export function cleanLogs(db, now = Date.now(), dataDir) {
       SELECT rowid FROM ${table} WHERE ${column} < ? ORDER BY ${column} LIMIT ?
     )`, [column === "dateKey" ? dateKey : timestamp, BATCH_SIZE], SAVE_IF_CHANGED);
   }
+
+  const auditCutoff = new Date(now - auditRetention(db).days * DAY_MS).toISOString();
+  db.run(`DELETE FROM auditLog WHERE rowid IN (
+    SELECT rowid FROM auditLog WHERE timestamp < ? ORDER BY timestamp LIMIT ?
+  )`, [auditCutoff, BATCH_SIZE], SAVE_IF_CHANGED);
 
   let critical = false;
   try { critical = getDiskLevel() === "critical"; } catch { /* run normal expiry if space is unknown */ }

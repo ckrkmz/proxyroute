@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { MaskedSecretError, restoreUrlUserinfo } from "@/lib/secretMasking.js";
 import { NextResponse } from "next/server";
 import {
@@ -70,7 +72,7 @@ export async function GET(request, { params }) {
 }
 
 // PUT /api/proxy-pools/[id] - Update proxy pool
-export async function PUT(request, { params }) {
+async function putHandler(request, { params }) {
   try {
     const { id } = await params;
     const existing = await getProxyPoolById(id);
@@ -95,6 +97,7 @@ export async function PUT(request, { params }) {
         relay: RELAY_POOL_TYPES.has(normalized.updates.type ?? existing.type), requireResolution: false,
       });
     }
+    describeAudit(request, { fields: Object.keys(normalized.updates) });
     const updated = await updateProxyPool(id, normalized.updates);
     return NextResponse.json({ proxyPool: toProxyPoolResponse(updated) });
   } catch (error) {
@@ -107,7 +110,7 @@ export async function PUT(request, { params }) {
 }
 
 // DELETE /api/proxy-pools/[id] - Delete proxy pool
-export async function DELETE(request, { params }) {
+async function deleteHandler(request, { params }) {
   try {
     const { id } = await params;
     const existing = await getProxyPoolById(id);
@@ -136,3 +139,6 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({ error: "Failed to delete proxy pool" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("proxy-pool.update", putHandler);
+export const DELETE = withAudit("proxy-pool.delete", deleteHandler);

@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicToolConfig } from "../publicToolConfig.js";
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
@@ -309,7 +310,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, models, plugins, localPlugins, customPlugins } = await request.json();
 
@@ -369,7 +370,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const meta = await readJson(await getMetaPath());
     if (!meta?.appliedId) {
@@ -386,3 +387,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset cowork settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "cowork" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "cowork" });

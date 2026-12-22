@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { clearConsoleLogs, getConsoleLogs, initConsoleLogCapture } from "@/lib/consoleLogBuffer";
 
@@ -13,7 +14,7 @@ export async function GET() {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     clearConsoleLogs();
     return NextResponse.json({ success: true });
@@ -22,3 +23,5 @@ export async function DELETE() {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }
+
+export const DELETE = withAudit("console-log.clear", deleteHandler);

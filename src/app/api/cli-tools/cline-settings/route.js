@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
@@ -78,7 +79,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, model } = await request.json();
     if (typeof baseUrl !== "string" || !baseUrl.trim() || !model) {
@@ -117,7 +118,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const globalState = await readJson(getGlobalStatePath());
     if (!globalState) {
@@ -143,3 +144,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset cline settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "cline" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "cline" });

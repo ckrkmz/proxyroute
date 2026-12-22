@@ -1,6 +1,7 @@
 import { getAdapter } from "../driver.js";
 import { makeKv } from "../helpers/kvStore.js";
-import { writeAuditEntry } from "./auditRepo.js";
+import { streamAuditEntry } from "../../observability/auditStream.js";
+import { createAuditRow, writeAuditEntry } from "./auditRepo.js";
 import { writeInboxNotice } from "./notificationsRepo.js";
 import { redactLogValue } from "../../observability/logPrivacy.js";
 
@@ -29,10 +30,12 @@ export function recordDiscoveredModel(db, { provider, providerAlias, id, at }) {
 
   const recent = discoveryKv.read(db, "recentAdditions", []);
   discoveryKv.write(db, "recentAdditions", [{ provider, id, at }, ...recent].slice(0, 200));
-  writeAuditEntry(db, {
+  const event = createAuditRow({
     actorRole: "system", actor: "system", action: "model.discovery.add", target: redactLogValue(`${providerAlias}/${id}`),
     result: "success", ip: null, detail: { provider },
   });
+  writeAuditEntry(db, event);
+  streamAuditEntry(event);
 }
 
 export async function recordDiscoveryFlood(provider, ids, at) {

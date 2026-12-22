@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import {
   getProviderConnections,
@@ -63,7 +64,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { action, provider, model } = await request.json();
 
@@ -101,3 +102,5 @@ export async function POST(request) {
     );
   }
 }
+
+export const POST = withAudit("model.availability.clear", postHandler);

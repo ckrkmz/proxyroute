@@ -186,7 +186,7 @@ Migration backups under `DATA_DIR/db/backups/` omit request details. Pre-migrati
 
 ## Logs and health
 
-Request details capture metadata by default; body capture requires a privileged, time-limited debug session and is redacted. Disabling capture does not erase historical backups. Usage, request details and audit retention default to 90 days, subject to the `LOG_RETENTION_MAX_DAYS` ceiling. See [log privacy](architecture/log-privacy.md).
+Request details capture metadata by default; body capture requires a privileged, time-limited debug session and is redacted. Disabling capture does not erase historical backups. Usage and request details are kept for 90 days by default and the audit log for 365 days, subject to the `LOG_RETENTION_MAX_DAYS` ceiling. See [log privacy](architecture/log-privacy.md).
 
 Check `systemctl status proxyroute.service`, `journalctl -u proxyroute.service`, disk capacity, and `GET /api/health` locally and through the proxy. Verify `/v1/models` using a valid key and confirm an invalid key is rejected when API-key enforcement is enabled. Keep credentials out of shell history and logs.
 
@@ -272,7 +272,7 @@ The script configures a dedicated service user, adjusts data ownership, preserve
 
 If startup fails, inspect the journal, ensure the service can access its configured data directory and matching key material, and check the SQLite driver. If proxied dashboard writes fail, inspect the public origin, forwarded headers, and trusted hops. If sign-in fails after a restore, check whether secrets and the database came from the same backup. If health succeeds but key calls fail, check key enforcement, expiry, model permissions and the recovery-time revocation list.
 
-Request-detail metadata and audit records, SQLite files and backups are sensitive. The default retention is 90 days, capped by `LOG_RETENTION_MAX_DAYS` (default 90; accepted range 1–3650). Retention covers usage history, daily aggregates, request details and audit entries. Disabling logging does not erase historical files or external backups. Consult [log privacy](architecture/log-privacy.md) for expiry, cleanup and limitations.
+Request-detail metadata and audit records, SQLite files and backups are sensitive. Usage history, daily aggregates and request details are kept for 90 days by default, capped by `LOG_RETENTION_MAX_DAYS` (default 90; accepted range 1–3650). Audit entries are kept for 365 days unless changed separately. If the database cannot store an audit entry, for example on a full disk, dashboard changes return `503` until space is freed. Set `AUDIT_LOG_STDOUT=true` to forward audit events to a separate system. Disabling logging does not erase historical files or external backups. Consult [log privacy](architecture/log-privacy.md) for expiry, cleanup and limitations.
 
 From a development checkout, `scripts/ops/check.sh` runs the focused regression suite with isolated temporary home and data directories. Do not use production data or credentials for tests.
 

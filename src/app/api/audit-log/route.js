@@ -1,5 +1,9 @@
 import { requireDashboardAdmin } from "@/dashboardGuard";
-import { listAuditEntries } from "@/lib/db/index.js";
+import { getAuditRetention, listAuditEntries, setAuditRetention } from "@/lib/db/index.js";
+import { validAuditRetention } from "@/lib/db/logRetention.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
+
+const noStore = { "Cache-Control": "no-store" };
 
 export async function GET(request) {
   const denied = await requireDashboardAdmin(request, { requireCredential: true });
@@ -16,7 +20,22 @@ export async function GET(request) {
     if (!Number.isFinite(at)) return Response.json({ error: "Invalid date" }, { status: 400 });
     dates[name] = new Date(at).toISOString();
   }
-  const rows = await listAuditEntries({ ...dates, action: params.get("action"), page, pageSize });
+  const rows = await listAuditEntries({ ...dates, action: params.get("action"), actor: params.get("actor"), page, pageSize });
   return Response.json({ entries: rows.slice(0, pageSize).map(r => ({ ...r, detail: JSON.parse(r.detail) })),
-    page, hasNext: rows.length > pageSize }, { headers: { "Cache-Control": "no-store" } });
+    page, hasNext: rows.length > pageSize, retention: await getAuditRetention() }, { headers: noStore });
 }
+
+// Retention has its own route: general settings and configuration imports cannot change it.
+async function patchHandler(request) {
+  const denied = await requireDashboardAdmin(request, { requireCredential: true });
+  if (denied) return denied;
+  const days = (await request.json().catch(() => null))?.retentionDays;
+  if (!validAuditRetention(days)) {
+    const { min, max } = await getAuditRetention();
+    return Response.json({ error: `retentionDays must be an integer from ${min} to ${max}` }, { status: 400 });
+  }
+  await setAuditRetention(days);
+  return Response.json({ retention: await getAuditRetention() }, { headers: noStore });
+}
+
+export const PATCH = withAudit("audit.retention", patchHandler);

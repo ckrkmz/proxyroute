@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { validModelLimit } from "@/lib/modelCatalogCaps";
 import { NextResponse } from "next/server";
 import { getCustomModels, addCustomModel, deleteCustomModel } from "@/models";
@@ -47,7 +49,7 @@ export async function GET() {
 }
 
 // POST /api/models/custom - Add custom model
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { providerAlias, id, type, name, caps, transport, upstreamModelId } = await request.json();
     if (!providerAlias || !id) {
@@ -56,6 +58,7 @@ export async function POST(request) {
     const cleanCaps = sanitizeCaps(caps);
     const cleanTransport = sanitizeTransport(transport, type || "llm");
     const cleanUpstreamModelId = sanitizeUpstreamModelId(upstreamModelId);
+    describeAudit(request, { target: `${providerAlias}/${id}` });
     const added = await addCustomModel({
       providerAlias,
       id,
@@ -73,7 +76,7 @@ export async function POST(request) {
 }
 
 // DELETE /api/models/custom?providerAlias=xxx&id=yyy&type=zzz
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const { searchParams } = new URL(request.url);
     const providerAlias = searchParams.get("providerAlias");
@@ -82,6 +85,7 @@ export async function DELETE(request) {
     if (!providerAlias || !id) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
     }
+    describeAudit(request, { target: `${providerAlias}/${id}` });
     await deleteCustomModel({ providerAlias, id, type });
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -89,3 +93,6 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to delete custom model" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("model.custom.add", postHandler);
+export const DELETE = withAudit("model.custom.delete", deleteHandler);

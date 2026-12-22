@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getComboByName } from "@/lib/localDb";
 
@@ -21,7 +23,7 @@ export async function GET() {
 }
 
 // POST /api/combos - Create new combo
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const { name, models, kind } = body;
@@ -43,9 +45,12 @@ export async function POST(request) {
 
     const combo = await createCombo({ name, models: models || [], kind: kind || null });
 
+    describeAudit(request, { target: combo.id, name: combo.name, fields: Object.keys(body) });
     return NextResponse.json(combo, { status: 201 });
   } catch (error) {
     console.log("Error creating combo:", error);
     return NextResponse.json({ error: "Failed to create combo" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("combo.create", postHandler);
