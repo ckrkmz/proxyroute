@@ -1098,6 +1098,10 @@ export default function ProfilePage() {
                 </div>
               </div>
 
+              <p className="text-[13px] text-text-muted">
+                Choose who can sign in with SSO under Security, in Dashboard access.
+              </p>
+
               {/* Auth Mode selection */}
               <div className="flex flex-col gap-2">
                 <label className="font-medium text-[13px] sm:text-[13px]">Auth Mode</label>

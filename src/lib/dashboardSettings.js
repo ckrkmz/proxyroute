@@ -4,7 +4,7 @@ import { maskSettingsMetadata, publicScalars as fields } from "./secretMasking.j
 const scalarFields = [
   "cloudEnabled", "tunnelEnabled", "tunnelProvider", "tunnelUrl", "tailscaleEnabled", "tailscaleUrl",
   "tunnelDashboardAccess", "requireLogin", "requireApiKey", "generatedPasswordPending",
-  "authMode", "ssoType", "oidcIssuerUrl", "oidcClientId", "oidcScopes", "oidcLoginLabel",
+  "authMode", "ssoType", "ssoAccess", "oidcIssuerUrl", "oidcClientId", "oidcScopes", "oidcLoginLabel",
   "samlEntryPoint", "samlIssuer", "samlCert", "samlLoginLabel", "samlAttributeEmail",
   "samlAttributeName", "samlAttributeGroups", "enableObservability", "auditRetentionDays",
   "debugBodyLoggingUntil", "observabilityMaxRecords", "observabilityBatchSize",
@@ -27,7 +27,7 @@ export function dashboardSettings(settings) {
   const result = fields(settings, scalarFields);
   result.publicApiHost = process.env.PROXYROUTE_PUBLIC_HOST || null;
   result.oidcConfigured = !!(result.oidcIssuerUrl && result.oidcClientId && settings.oidcClientSecret);
-  for (const name of ["ssoAdminEmails", "ssoAdminGroups"]) result[name] = strings(settings[name]);
+  for (const name of ["ssoAdminEmails", "ssoAdminGroups", "ssoAllowedEmails", "ssoAllowedDomains", "ssoAllowedGroups"]) result[name] = strings(settings[name]);
   result.providerOverrides = entries(settings.providerOverrides, item => ({ headers: item.headers }));
   result.providerStrategies = entries(settings.providerStrategies, item =>
     fields(item, ["fallbackStrategy", "stickyRoundRobinLimit"]));

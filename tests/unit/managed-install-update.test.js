@@ -8,6 +8,7 @@ vi.mock("@/lib/releaseUpdate", async (importOriginal) => ({
   isUpdaterInstalled: () => release.installed,
   requestUpdate: release.requestUpdate,
 }));
+vi.mock("@/lib/observability/audit.js", () => ({ audit: vi.fn(), beginAudit: async () => ({}), finishAudit: async () => {} }));
 import { POST as update } from "@/app/api/version/update/route";
 import { POST as shutdown } from "@/app/api/version/shutdown/route";
 

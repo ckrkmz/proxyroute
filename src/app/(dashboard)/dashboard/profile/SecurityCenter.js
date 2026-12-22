@@ -90,7 +90,7 @@ export default function SecurityCenter() {
       <div className="space-y-1 text-xs text-text-muted">
         <p>Provider keys: {data.providerMode} {data.providerVersion ? "v" + data.providerVersion : "(version unknown)"} · Credential broker: {data.brokerConfigured ? "configured" : "not configured"}</p>
         <p>Sessions: {data.session.absoluteSeconds / 60} min maximum · {data.session.idleSeconds / 60} min idle · {data.session.reauthSeconds}s for sensitive actions</p>
-        <p>Request and audit retention: {data.retentionDays} days · External TLS and firewall rules require independent verification.</p>
+        <p>Usage retention: {data.retentionDays} days · Audit retention: {data.auditRetentionDays} days · External TLS and firewall rules require independent verification.</p>
       </div>
     </div>}
   </SettingsCard>;

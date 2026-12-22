@@ -65,6 +65,14 @@ it("does not return settings, key fingerprints, paths, OAuth credentials or arbi
   expect(JSON.stringify(report)).not.toMatch(/private-|pr-overview-/);
 });
 
+it.each([
+  [{ authMode: "password" }, "ok"], [{ authMode: "both", ssoType: "oidc", ssoAccess: "restricted" }, "ok"],
+  [{ authMode: "both", ssoType: "oidc", ssoAccess: "anyone" }, "review"],
+])("reports whether SSO access is limited: %j", async (settings, state) => {
+  const report = await securityOverview({ directory: await createDir(), settings, env: {}, db: { get: () => ({}) } });
+  expect(report.checks).toContainEqual(expect.objectContaining({ name: "SSO access", state }));
+});
+
 it("emits security and recovery events without exposing raw detail", () => {
   const events = evaluate({ keys: [], providers: [], requests: 0,
     recovery: { overdue: true, verification: { status: "failed" }, drill: { status: "failed" } },
@@ -81,7 +89,8 @@ vi.mock("@/lib/auth/dashboardSession", () => ({
 vi.mock("@/dashboardGuard", () => ({ requireDashboardAdmin: mocks.guard }));
 vi.mock("@/lib/db/driver", () => ({ getAdapter: mocks.adapter }));
 vi.mock("@/lib/db/repos/settingsRepo", () => ({ getSettings: async () => ({}), updateSettings: mocks.save }));
-vi.mock("@/lib/observability/audit", () => ({ sessionActor: () => ({}), audit: vi.fn() }));
+vi.mock("@/lib/observability/audit", () => ({ sessionActor: () => ({}), audit: vi.fn(),
+  beginAudit: async () => ({}), finishAudit: async () => {} }));
 vi.mock("@/lib/db/paths", () => ({ DATA_DIR: "unused" }));
 it.each([[null,401],[{role:"viewer"},403],[{role:"admin",mustChangePassword:true},403]])
   ("requires a full administrator session: %j", async (session, expected) => {

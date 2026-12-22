@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { getAdapter } from "@/lib/db/driver.js";
 import { pendingReset } from "@/lib/db/repos/resetClaims.js";
 import { getProviderConnections, getSettings, updateSettings } from "@/lib/db/index.js";
@@ -44,7 +45,7 @@ export async function GET() {
 }
 
 // Accepts any subset of { enabled, leadMinutes, connections: { [id]: boolean } }.
-export async function PATCH(request) {
+async function patchHandler(request) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return Response.json({ error: "Invalid request body" }, { status: 400 });
@@ -87,3 +88,5 @@ export async function PATCH(request) {
     return Response.json({ error: "Failed to save auto-reset settings" }, { status: 500 });
   }
 }
+
+export const PATCH = withAudit("settings.update", patchHandler);

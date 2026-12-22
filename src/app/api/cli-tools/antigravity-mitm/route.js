@@ -1,5 +1,6 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { stripTrailingSlashes } from "../normalizeEndpoint.js";
-import { audit } from "@/lib/observability/audit";
+import { audit, describeAudit } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
 import {
   getMitmStatus,
@@ -93,7 +94,7 @@ export async function GET() {
 }
 
 // POST - Start MITM server (cert + server, no DNS)
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { apiKey, sudoPassword, mitmRouterBaseUrl, forceKillPort443 } = await request.json();
     const pwd = getPassword(sudoPassword) || await loadEncryptedPassword() || "";
@@ -142,7 +143,7 @@ export async function POST(request) {
 }
 
 // DELETE - Stop MITM server (removes all DNS first, then kills server)
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const body = await request.json().catch(() => ({}));
     const { sudoPassword } = body;
@@ -163,7 +164,7 @@ export async function DELETE(request) {
 }
 
 // PATCH - Toggle DNS for a specific tool (enable/disable)
-export async function PATCH(request) {
+async function patchHandler(request) {
   try {
     const { tool, action, sudoPassword } = await request.json();
     const pwd = getPassword(sudoPassword) || await loadEncryptedPassword() || "";
@@ -181,6 +182,7 @@ export async function PATCH(request) {
       );
     }
 
+    describeAudit(request, { target: `${tool}:${action}` });
     if (action === "enable") {
       await enableToolDNS(tool, pwd);
     } else if (action === "disable") {
@@ -203,3 +205,7 @@ export async function PATCH(request) {
     return NextResponse.json({ error: error.message || "Failed to toggle DNS" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("mitm.start", postHandler);
+export const DELETE = withAudit("mitm.stop", deleteHandler, { required: false });
+export const PATCH = withAudit("mitm.dns", patchHandler);

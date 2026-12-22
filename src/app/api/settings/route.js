@@ -1,13 +1,15 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { dashboardSettings } from "@/lib/dashboardSettings.js";
 import { hasMaskedSettingsMetadata, MaskedSecretError, restoreSettingsMetadata } from "@/lib/secretMasking.js";
 import { isCompressionProfile } from "open-sse/config/compressionProfiles.js";
 import { validateHeadroomUrl } from "@/lib/headroom/transport.js";
 import { audit, auditActor } from "@/lib/observability/audit";
 import { ACCOUNT_STRATEGIES } from "@/shared/constants/accountRouting";
-import { normalizeRoleList } from "@/lib/auth/dashboardRoles";
+import { normalizeDomainList, normalizeEmailList, normalizeRoleList, SSO_ANYONE, SSO_RESTRICTED } from "@/lib/auth/dashboardRoles";
 import { getInitialPassword, matchesDashboardPassword, removeInitialPasswordFile, validateNewPassword } from "@/lib/auth/dashboardPassword";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
+import { getAuditRetention, setAuditRetention } from "@/lib/db/index.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { requireDashboardAdmin } from "@/dashboardGuard";
@@ -45,7 +47,7 @@ export async function GET(request) {
   }
 }
 
-export async function PATCH(request) {
+async function patchHandler(request) {
   try {
     let body = await request.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -70,6 +72,19 @@ export async function PATCH(request) {
       if (!Object.hasOwn(body, key)) continue;
       const list = normalizeRoleList(body[key], key === "ssoAdminEmails");
       if (!list) return NextResponse.json({ error: key + " must be a list of strings" }, { status: 400 });
+      body[key] = list;
+    }
+
+    if (Object.hasOwn(body, "ssoAccess") && ![SSO_RESTRICTED, SSO_ANYONE].includes(body.ssoAccess))
+      return NextResponse.json({ error: "Invalid SSO access setting" }, { status: 400 });
+    for (const [key, normalize, problem] of [
+      ["ssoAllowedEmails", normalizeEmailList, "Enter full email addresses for allowed SSO users"],
+      ["ssoAllowedDomains", normalizeDomainList, "Enter allowed SSO domains such as example.com"],
+      ["ssoAllowedGroups", normalizeRoleList, "ssoAllowedGroups must be a list of strings"],
+    ]) {
+      if (!Object.hasOwn(body, key)) continue;
+      const list = normalize(body[key]);
+      if (!list) return NextResponse.json({ error: problem }, { status: 400 });
       body[key] = list;
     }
 
@@ -121,6 +136,9 @@ export async function PATCH(request) {
     }
     if ("auditRetentionDays" in updates && !validRetention(updates.auditRetentionDays))
       return NextResponse.json({ error: `auditRetentionDays must be an integer from ${MIN_LOG_RETENTION_DAYS} to ${maxLogRetentionDays()}` }, { status: 400 });
+    // Until it is set separately, audit retention follows an old short shared period. Keep what
+    // applies now, so changing usage retention does not also shorten the audit log.
+    if ("auditRetentionDays" in updates) await setAuditRetention((await getAuditRetention()).days);
     const identity = await auditActor(request);
     const settings = await updateSettings(updates, { providerRouting });
 
@@ -162,8 +180,11 @@ export async function PATCH(request) {
 
     return NextResponse.json(dashboardSettings(settings), { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
+    if (error.code === "SSO_POLICY") return NextResponse.json({ error: error.message }, { status: 400 });
     if (error.code === "PUBLIC_API_POLICY") return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof MaskedSecretError) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: "Cannot update settings" }, { status: 500 });
   }
 }
+
+export const PATCH = withAudit("settings.update", patchHandler);

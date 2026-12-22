@@ -10,7 +10,7 @@ import {
   pickOidcEmail,
   verifyOidcIdToken,
 } from "@/lib/auth/oidc";
-import { ssoRole } from "@/lib/auth/dashboardRoles";
+import { SSO_ACCESS_DENIED, ssoRole } from "@/lib/auth/dashboardRoles";
 import {
   completeDashboardReauthFlow, DASHBOARD_REAUTH_FLOW_COOKIE, setDashboardAuthCookie, setDashboardReauthCookie,
   getDashboardAuthSession,
@@ -79,11 +79,14 @@ async function callback(request, outcome) {
     });
 
     clearOidcCookies(cookieStore);
+    const role = ssoRole(config, payload.email_verified === true ? payload.email : null, payload.groups);
+    if (!role) return failure(SSO_ACCESS_DENIED);
     const claims = {
-      role: ssoRole(config, payload.email_verified === true ? payload.email : null, payload.groups),
+      role,
       oidc: true,
       oidcSub: payload.sub || null,
       oidcEmail: pickOidcEmail(payload) || null,
+      oidcEmailVerified: payload.email_verified === true,
       oidcName: pickOidcDisplayName(payload),
       authTime: Number.isSafeInteger(payload.auth_time) ? payload.auth_time : null,
     };

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Card, ConfirmModal, Input } from "@/shared/components";
+import { Button, Card, ConfirmModal, Input, Select } from "@/shared/components";
 
 const list = (text) =>
   text
@@ -28,6 +28,10 @@ export function SettingsCard({ icon, title, heading: Heading = "h3", children })
 export default function SessionSettings({ settings }) {
   const [emails, setEmails] = useState(() => settings.ssoAdminEmails.join(", "));
   const [groups, setGroups] = useState(() => settings.ssoAdminGroups.join(", "));
+  const [access, setAccess] = useState(() => settings.ssoAccess);
+  const [allowedEmails, setAllowedEmails] = useState(() => settings.ssoAllowedEmails.join(", "));
+  const [allowedDomains, setAllowedDomains] = useState(() => settings.ssoAllowedDomains.join(", "));
+  const [allowedGroups, setAllowedGroups] = useState(() => settings.ssoAllowedGroups.join(", "));
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -39,12 +43,19 @@ export default function SessionSettings({ settings }) {
       const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ssoAdminEmails: list(emails), ssoAdminGroups: list(groups) }),
+        body: JSON.stringify({
+          ssoAdminEmails: list(emails), ssoAdminGroups: list(groups), ssoAccess: access,
+          ssoAllowedEmails: list(allowedEmails), ssoAllowedDomains: list(allowedDomains), ssoAllowedGroups: list(allowedGroups),
+        }),
       });
-      if (!res.ok) throw new Error();
-      setMessage("SSO administrator lists saved.");
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setMessage(data?.error || "Could not save SSO access rules.");
+        return;
+      }
+      setMessage("SSO access rules saved. If they changed, everyone needs to sign in again.");
     } catch {
-      setMessage("Could not save SSO administrator lists.");
+      setMessage("Could not save SSO access rules.");
     } finally {
       setBusy(false);
     }
@@ -67,8 +78,13 @@ export default function SessionSettings({ settings }) {
   return (
     <SettingsCard icon="admin_panel_settings" title="Dashboard access">
       <p className="my-3 text-[13px] text-text-muted">
-        Other SSO users have read-only access. Separate entries with commas.
+        SSO administrators can always sign in. Other allowed SSO users have read-only access. Separate entries with commas.
       </p>
+      {access === "anyone" && (
+        <p className="mb-3 text-[13px] text-amber-700 dark:text-amber-400">
+          Anyone your identity provider authenticates can read this dashboard. Add the people who need access, then switch to listed users only.
+        </p>
+      )}
       <form onSubmit={save} className="grid items-end gap-4 sm:grid-cols-2">
         <Input
           id="sso-admin-emails"
@@ -81,6 +97,37 @@ export default function SessionSettings({ settings }) {
           label="SSO administrator groups"
           value={groups}
           onChange={(e) => setGroups(e.target.value)}
+        />
+        <Select
+          id="sso-access"
+          aria-label="Who can sign in with SSO"
+          label="Who can sign in with SSO"
+          className="sm:col-span-2"
+          value={access}
+          onChange={(e) => setAccess(e.target.value)}
+          options={[
+            { value: "restricted", label: "Only administrators and listed users" },
+            { value: "anyone", label: "Anyone from the identity provider" },
+          ]}
+        />
+        <Input
+          id="sso-allowed-emails"
+          label="Allowed emails"
+          value={allowedEmails}
+          onChange={(e) => setAllowedEmails(e.target.value)}
+        />
+        <Input
+          id="sso-allowed-domains"
+          label="Allowed email domains"
+          placeholder="example.com"
+          value={allowedDomains}
+          onChange={(e) => setAllowedDomains(e.target.value)}
+        />
+        <Input
+          id="sso-allowed-groups"
+          label="Allowed groups"
+          value={allowedGroups}
+          onChange={(e) => setAllowedGroups(e.target.value)}
         />
         <Button type="submit" className="justify-self-start sm:col-span-2" disabled={busy}>
           Save access rules

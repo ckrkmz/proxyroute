@@ -39,7 +39,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await repo.updateSettings({ requireLogin: true, authMode: "password", ssoType: "oidc", password: null,
-    ssoAdminEmails: ["Admin@Example.org"], ssoAdminGroups: ["Operators"],
+    ssoAdminEmails: ["Admin@Example.org"], ssoAdminGroups: ["Operators"], ssoAccess: "restricted",
     oidcIssuerUrl: "https://idp.test", oidcClientId: "fixture", oidcClientSecret: "fixture-secret",
     samlCert: "fixture", samlEntryPoint: "https://idp.test/saml" });
   viewer = await session.createDashboardAuthToken({ role: "viewer" });
@@ -73,7 +73,7 @@ describe("dashboard identities", () => {
     [{ email: "admin@example.org" }, "viewer"],
     [{ groups: ["Operators"] }, "admin"], [{ groups: ["operators"] }, "viewer"],
   ])("maps verified OIDC claims %j to %s", async (claims, role) => {
-    await repo.updateSettings({ authMode: "both" });
+    await repo.updateSettings({ authMode: "both", ssoAccess: "anyone" });
     for (const name of ["oidc_state", "oidc_nonce", "oidc_code_verifier"]) jar.set(name, "fixture");
     mocks.idToken.mockResolvedValue(claims);
     const { GET } = await import("@/app/api/auth/oidc/callback/route");
@@ -81,7 +81,8 @@ describe("dashboard identities", () => {
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, oidc: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");
     expect(event).toMatchObject({ actorRole: role, result: "success", actor: expect.stringMatching(/^oidc:/) });
-    expect(event.actor).not.toContain("example.org");
+    // An email the identity provider has not verified must not pass for that person.
+    if (claims.email) expect(event.actor).toBe(`oidc:${claims.email.trim()}${claims.email_verified ? "" : " (unverified)"}`);
   });
 
   it.each([
@@ -89,7 +90,7 @@ describe("dashboard identities", () => {
     [{ groups: "Operators" }, "admin"], [{ nameID: "admin@example.org" }, "viewer"],
     [{ attributes: { email: " ADMIN@example.org " } }, "admin"],
   ])("maps signed SAML profile %j to %s", async (profile, role) => {
-    await repo.updateSettings({ authMode: "both", ssoType: "saml" });
+    await repo.updateSettings({ authMode: "both", ssoType: "saml", ssoAccess: "anyone" });
     jar.set("saml_state", "request-id");
     mocks.samlProfile.mockResolvedValue(profile);
     const body = new FormData(); body.set("SAMLResponse", "fixture");
@@ -99,7 +100,6 @@ describe("dashboard identities", () => {
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, saml: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");
     expect(event).toMatchObject({ actorRole: role, result: "success", actor: expect.stringMatching(/^saml:/) });
-    expect(event.actor).not.toContain("example.org");
   });
 });
 
@@ -117,6 +117,7 @@ it("revokes existing SSO sessions for role changes but not normalized no-op save
 
 it.each([
   { ssoAdminGroups: ["operators"] }, { samlAttributeGroups: "customGroups" }, { samlAttributeEmail: "customEmail" },
+  { ssoAccess: "anyone" }, { ssoAllowedEmails: ["a@example.org"] }, { ssoAllowedDomains: ["example.org"] }, { ssoAllowedGroups: ["Staff"] },
   { authMode: "both" }, { ssoType: "saml" }, { samlCert: "" }, { oidcIssuerUrl: "" },
 ])("revokes sessions when this SSO policy changes: %j", async update => {
   const { sessionEpoch } = await repo.getSettings();
@@ -163,7 +164,10 @@ describe("dashboard policy", () => {
     expect((await test.POST(write({ id: "missing" }))).status).toBe(404);
     expect((await channels.DELETE(write({ id }, "DELETE"))).status).toBe(200);
     const audit = driver.all("SELECT * FROM auditLog WHERE action LIKE 'notification.channel.%'");
-    expect(audit.map(e => e.action)).toEqual(["notification.channel.add","notification.channel.test","notification.channel.delete"]);
+    // The first two are the viewer's attempts, refused by the handler.
+    expect(audit.map(e => [e.action.split(".").at(-1), e.actorRole, e.result])).toEqual([
+      ["add", "viewer", "failure"], ["delete", "viewer", "failure"],
+      ["add", "admin", "success"], ["test", "admin", "failure"], ["delete", "admin", "success"]]);
     expect(JSON.stringify([audit,inbox])).not.toContain(token);
   });
   it("rejects viewer at the health handler too", async () => {

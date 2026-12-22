@@ -58,7 +58,7 @@ Live Routes is process-local rather than a cluster-wide view. It records request
 
 ### Administration and security
 
-- Admin and viewer roles limit dashboard capabilities. SAML and OIDC are supported alongside password authentication; relevant SSO configuration changes revoke existing sessions.
+- Admin and viewer roles limit dashboard capabilities. SAML and OIDC are supported alongside password authentication. By default only SSO administrators and listed users, domains or groups can sign in; relevant SSO configuration changes revoke existing sessions.
 - Administrative actions are audited. Request-body capture is off by default and requires a time-limited debug session; logs retain only upstream URL origins and paths, not query strings. See [log privacy](docs/architecture/log-privacy.md).
 - Notifications include quota, expiry, provider health and operational alerts, with dashboard, webhook and Telegram delivery. See [notifications](docs/architecture/notifications.md).
 - Client IP handling trusts forwarding headers only from trusted proxy hops. Sensitive provider/media fetches have SSRF protections.

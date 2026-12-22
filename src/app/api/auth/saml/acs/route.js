@@ -13,7 +13,7 @@ import {
   samlStateCookieOptions,
   validateSamlResponse,
 } from "@/lib/auth/saml.js";
-import { ssoRole } from "@/lib/auth/dashboardRoles";
+import { SSO_ACCESS_DENIED, ssoRole } from "@/lib/auth/dashboardRoles";
 import { activeSsoType } from "@/lib/auth/activeSsoType.js";
 import { completeDashboardReauthFlow, DASHBOARD_REAUTH_FLOW_COOKIE, setDashboardAuthCookie, setDashboardReauthCookie } from "@/lib/auth/dashboardSession";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
@@ -63,8 +63,11 @@ async function callback(request, outcome) {
 
     const authentication = samlAuthentication(profile, settings);
     const { email, groups } = samlRoleAttributes(profile, settings);
+    const role = ssoRole(settings, email, groups);
+    // The assertion is valid, so this does not count towards the sign-in lockout.
+    if (!role) return failure(SSO_ACCESS_DENIED);
     const claims = {
-      role: ssoRole(settings, email, groups),
+      role,
       saml: true,
       samlEmail,
       samlName,

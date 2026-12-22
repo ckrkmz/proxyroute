@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import ingress from "../../../../../public-ingress.cjs";
@@ -45,7 +46,7 @@ const inputs = {
   disable: { password: string(4096, 1), code: string(64, 1) },
 };
 
-export const POST = withManagementRoute("security.change", async request => {
+const postHandler = withManagementRoute("security.change", async request => {
   const session = await admin(request);
   if (!session) return denied();
   const identity = sessionActor(session);
@@ -107,3 +108,5 @@ export const POST = withManagementRoute("security.change", async request => {
     attempt.release();
   }
 });
+
+export const POST = withAudit("security.change", postHandler);
