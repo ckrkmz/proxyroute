@@ -94,7 +94,10 @@ function trustsAnyone(value = "") {
   return value.split(",").map(s => s.trim()).filter(Boolean).some(entry => {
     const [ip, prefix] = entry.split("/");
     const family = isIP(ip);
-    return Boolean(family) && prefix !== undefined && Number(prefix) < (family === 4 ? 8 : 16);
+    if (!family || prefix === undefined) return false;
+    // A mapped IPv4 subnet names IPv4 peers, as in parseTrustedProxies.
+    const mapped = family === 6 && Number(prefix) >= 96 && isIP(normalizeIp(ip) ?? "") === 4;
+    return mapped ? Number(prefix) - 96 < 8 : Number(prefix) < (family === 4 ? 8 : 16);
   });
 }
 

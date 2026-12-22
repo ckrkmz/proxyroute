@@ -24,8 +24,8 @@ describe("proxy evidence", () => {
   });
 
   it("recognizes lists that trust most of the internet", () => {
-    for (const list of ["0.0.0.0/0", "10.0.0.1, ::/0", "128.0.0.0/1"]) expect(proxies.trustsAnyone(list)).toBe(true);
-    for (const list of ["", "10.0.0.0/8", "104.16.0.0/13, 2606:4700::/32", "::1"]) expect(proxies.trustsAnyone(list)).toBe(false);
+    for (const list of ["0.0.0.0/0", "10.0.0.1, ::/0", "128.0.0.0/1", "::ffff:0.0.0.0/96"]) expect(proxies.trustsAnyone(list)).toBe(true);
+    for (const list of ["", "10.0.0.0/8", "104.16.0.0/13, 2606:4700::/32", "::1", "::ffff:10.0.0.0/104"]) expect(proxies.trustsAnyone(list)).toBe(false);
   });
 });
 
