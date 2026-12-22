@@ -1,8 +1,16 @@
 const { isLoopbackIp, normalizeIp } = require("./trusted-proxies.cjs");
-const defaults = Object.freeze({
+// 0 turns a limit off. This is also the policy of public installations that predate the defaults.
+const unlimited = Object.freeze({
   enabled: true, defaultOutput: 0, maxOutput: 0, bodyMiB: 0, seconds: 0,
   rate: 0, ipRate: 0, slots: 0, ipSlots: 0,
 });
+// Rationale for each value: docs/INSTALL.md#public-api-limits. Output stays uncapped because a
+// maximum truncates long answers and rejects smart/fusion combos; key quotas bound usage instead.
+// Keep the field names: older releases refuse to start with a policy that has unknown fields.
+const defaults = Object.freeze({
+  ...unlimited, bodyMiB: 64, seconds: 14400, rate: 100, ipRate: 20, slots: 128, ipSlots: 32,
+});
+const protections = ["bodyMiB", "seconds", "rate", "ipRate", "slots", "ipSlots"];
 const bounds = {
   defaultOutput: 2000000, maxOutput: 2000000, bodyMiB: 128,
   seconds: 86400, rate: 1000000, ipRate: 1000000, slots: 100000, ipSlots: 100000,
@@ -67,6 +75,11 @@ function capacity() {
 }
 const acquire = capacity();
 
+function missingProtections(policy, env = {}) {
+  const effective = { ...policy, seconds: Number(env.PROXYROUTE_PUBLIC_TIMEOUT_SECONDS || policy.seconds) };
+  return protections.filter(name => !effective[name]);
+}
+
 function publicTimeoutMs(env) {
   const seconds = Number(env.PROXYROUTE_PUBLIC_TIMEOUT_SECONDS || activePolicy().seconds);
   if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
@@ -127,4 +140,4 @@ function ingressDecision(host, req, forwarded) {
   return 0;
 }
 
-module.exports = { defaults, bounds, validatePolicy, activePolicy, activate, capacity, acquire, validatePublicHost, publicPolicyError, ingressDecision, publicTimeoutMs };
+module.exports = { defaults, unlimited, missingProtections, bounds, validatePolicy, activePolicy, activate, capacity, acquire, validatePublicHost, publicPolicyError, ingressDecision, publicTimeoutMs };

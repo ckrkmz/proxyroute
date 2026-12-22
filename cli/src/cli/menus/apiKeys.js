@@ -82,6 +82,10 @@ async function handleCreateKey() {
   console.log(`\nKey: ${result.data.key}`);
   console.log(`Name: ${result.data.name}`);
   console.log(`ID: ${result.data.id}`);
+  const { rpmLimit, dailyRequestLimit } = result.data;
+  if (rpmLimit || dailyRequestLimit) {
+    console.log(`Request quotas: ${rpmLimit ?? "unlimited"} per minute, ${dailyRequestLimit ?? "unlimited"} per day. Change them in the dashboard.`);
+  }
   
   const shouldCopy = await confirm("\nCopy key to clipboard?");
   if (shouldCopy) {

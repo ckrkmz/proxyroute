@@ -48,6 +48,22 @@ it("does not return settings, key fingerprints, paths, OAuth credentials or arbi
   expect(JSON.stringify(report)).not.toMatch(/private-|pr-overview-/);
 });
 
+it("flags disabled public limits and active keys without a quota or budget", async () => {
+  const directory = await createDir();
+  const { default: ingress } = await import("../../public-ingress.cjs");
+  const state = async (publicPolicy, unlimited, env = {}) => {
+    const db = { get: sql => sql.includes("apiKeys") ? { total: 2, complete: 2, active: 2, unlimited } : { failures: 0 } };
+    const { checks } = await securityOverview({ directory, db, transport: "https", settings: { publicPolicy },
+      env: { PROXYROUTE_PUBLIC_HOST: "api.example.com", ...env } });
+    return ["Public API limits", "Gateway key quotas"].map(name => checks.find(c => c.name === name).state);
+  };
+  expect(await state(ingress.defaults, 0)).toEqual(["ok", "ok"]);
+  expect(await state(ingress.unlimited, 1)).toEqual(["review", "review"]);
+  expect(await state({ ...ingress.defaults, slots: 0 }, 0)).toEqual(["review", "ok"]);
+  expect(await state(ingress.defaults, 0, { PROXYROUTE_PUBLIC_TIMEOUT_SECONDS: "0" })).toEqual(["review", "ok"]);
+  expect(await state(ingress.unlimited, 0, { PROXYROUTE_PUBLIC_HOST: "" })).toEqual(["unknown", "ok"]);
+});
+
 it("emits security and recovery events without exposing raw detail", () => {
   const events = evaluate({ keys: [], providers: [], requests: 0,
     recovery: { overdue: true, verification: { status: "failed" }, drill: { status: "failed" } },

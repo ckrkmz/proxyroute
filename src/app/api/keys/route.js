@@ -4,11 +4,18 @@ import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 import { audit } from "@/lib/observability/audit";
 import { validateKeyPolicy } from "@/shared/utils/keyPolicy.js";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
+import { NEW_KEY_LIMITS, requestLimits } from "@/shared/utils/requestWindows.js";
+import { getAdapter } from "@/lib/db/driver.js";
 import { NextResponse } from "next/server";
 import { getApiKeys, getApiKeySummaries, createApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 
 export const dynamic = "force-dynamic";
+
+// SQL.js cannot enforce quotas and rejects limited keys, so it gets no default limits.
+async function newKeyLimits() {
+  return (await getAdapter()).driver === "sql.js" ? requestLimits({}) : NEW_KEY_LIMITS;
+}
 
 // GET /api/keys - List API keys
 export async function GET(request) {
@@ -19,7 +26,8 @@ export async function GET(request) {
     }
     const cli = view === null && await hasValidCliToken(request);
     const keys = view === "summary" ? await getApiKeySummaries() : await getApiKeys();
-    return NextResponse.json({ keys: cli ? keys : keys.map(({ key, ...meta }) => meta) },
+    return NextResponse.json({ keys: cli ? keys : keys.map(({ key, ...meta }) => meta),
+      ...(view === null && !cli && { newKeyLimits: await newKeyLimits() }) },
       { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Failed to fetch keys" }, { status: 500 });
@@ -44,6 +52,9 @@ export async function POST(request) {
     if (!name) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
+
+    // An omitted limit takes the default; an explicit null stays unlimited.
+    policy.value = { ...await newKeyLimits(), ...policy.value };
 
     // Always get machineId from server
     const machineId = await getConsistentMachineId();

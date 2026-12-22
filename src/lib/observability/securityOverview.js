@@ -43,6 +43,9 @@ export async function securityOverview({ db, settings, directory, transport, env
   check("Public API profile", publicMode ? !ingress.publicPolicyError(settings) &&
     !!env.PROXYROUTE_PEER_TOKEN && !!env.PROXYROUTE_BIND_HOST && !env.TRUSTED_PROXIES?.trim() : null,
     publicMode ? "Check local TLS proxy and public API settings." : "Private profile. Verify exposure at the firewall or reverse proxy.");
+  check("Public API limits", publicMode ?
+    !ingress.missingProtections(settings.publicPolicy || ingress.defaults, env).length : null,
+    publicMode ? "Set size, duration, rate and concurrency limits under Public API." : "Applies once the public API is enabled.");
   check("TLS verification", env.NODE_TLS_REJECT_UNAUTHORIZED !== "0", "Enable outbound certificate checks.");
   check("Private destinations", env.ALLOW_PRIVATE_PROVIDER_URLS !== "true" &&
     !env.PROXYROUTE_PRIVATE_PROVIDER_ORIGINS && !env.PROXYROUTE_PRIVATE_PROXY_ORIGINS,
@@ -54,12 +57,17 @@ export async function securityOverview({ db, settings, directory, transport, env
   check("Provider key storage", version ? vault || !isInside(directory, keyDir) : null,
     "Keep versioned provider keys outside data backups. Verify independent recovery.");
   const gateway = db.get(`SELECT count(*) AS total, count(CASE WHEN key_ciphertext GLOB 'v1:*:*'
-    AND length(key_verifier)=64 THEN 1 END) AS complete FROM apiKeys`);
+    AND length(key_verifier)=64 THEN 1 END) AS complete,
+    count(CASE WHEN isActive=1 THEN 1 END) AS active,
+    count(CASE WHEN isActive=1 AND budget IS NULL AND rpmLimit IS NULL AND hourlyRequestLimit IS NULL
+      AND dailyRequestLimit IS NULL AND monthlyRequestLimit IS NULL THEN 1 END) AS unlimited FROM apiKeys`);
   const providers = db.get(`SELECT count(*) AS total, count(CASE WHEN json_valid(data) THEN
     CASE WHEN json_extract(data, '$.sealed') GLOB ? THEN 1 END END) AS complete FROM providerConnections`,
     ["v1:" + version + ":?*"]);
   check("Gateway encryption metadata", gateway.total ? gateway.complete === gateway.total : null,
     gateway.total ? "Review legacy or incomplete gateway key records." : "No gateway keys stored.");
+  check("Gateway key quotas", gateway.active ? gateway.unlimited === 0 : null,
+    gateway.active ? "Set a request quota or budget on active keys that have neither." : "No active gateway keys.");
   check("Provider encryption metadata", providers.total ? !!version && providers.complete === providers.total : null,
     providers.total ? "Check the provider key version and migration status." : "No provider connections stored.");
   const activity = db.get(`SELECT

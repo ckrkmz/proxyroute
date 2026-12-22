@@ -6,7 +6,7 @@ This guide covers gateway key policy and recovery. For signed updates, backups, 
 
 Create and manage keys in the dashboard. Keys can be activated or revoked and may carry an expiration, model access restrictions, request quotas and an optional budget. Treat displayed key material as a secret. Configure API-key enforcement in dashboard settings when inference clients must authenticate.
 
-Request quotas can limit requests per minute, hour, day and month. Limits and expiration are per key; an absent limit leaves that period unrestricted. Use native SQLite for limited requests: the SQL.js fallback cannot provide the required multi-process atomicity. See [key connections](architecture/key-connections.md) and [key rotation](architecture/key-rotation.md).
+Request quotas can limit requests per minute, hour, day and month. New keys start with [default quotas](#request-quotas). Limits and expiration are per key; a null limit leaves that period unrestricted. Use native SQLite for limited requests: the SQL.js fallback cannot provide the required multi-process atomicity. See [key connections](architecture/key-connections.md) and [key rotation](architecture/key-rotation.md).
 
 ## Budgets and concurrency
 
@@ -26,7 +26,7 @@ Schema migrations create local backups, but these omit request details and are n
 
 ## Creating and changing keys
 
-In **Endpoint → API Keys**, create a key with a name. Minute, hour, day and month request quotas and an expiration time are optional. Empty quota fields mean unlimited; an empty expiration means no expiration. A key created with a past expiration is rejected on use without consuming its quota. If a browser cannot confirm a creation response, inspect the key list before retrying to avoid inadvertently creating another key.
+In **Endpoint → API Keys**, create a key with a name. The form suggests the default minute and day quotas; change or clear them before creating the key. Hour and month quotas and an expiration time are optional. Empty quota fields mean unlimited; an empty expiration means no expiration. A key created with a past expiration is rejected on use without consuming its quota. If a browser cannot confirm a creation response, inspect the key list before retrying to avoid inadvertently creating another key.
 
 Model/combo restrictions can be selected during creation. An enabled restriction with an empty allow list grants no targets. A combo permission permits its members through that combo; direct access to a member requires separately allowing that model. The management API accepts an access object such as:
 
@@ -50,6 +50,10 @@ Create with `POST /api/keys`, or change a key with `PUT /api/keys/:id`. For exam
   "monthlyRequestLimit": 5000
 }
 ```
+
+When `POST /api/keys` omits a limit, the key gets the default: 300 requests per minute and 10,000 per day, with no hour or month limit. Send `null` to create a key without that limit. The dashboard sends the values shown in its form. Keys created by the CLI use the defaults.
+
+The defaults are estimates. 300 per minute leaves room for tens of parallel agents, and 10,000 per day is about seven requests per minute around the clock. They bound how many requests a leaked key can make, not its tokens or cost; use a [budget](#configuring-a-total-budget) for that. A key shared by a team may need a higher day limit. Existing keys, restored keys and rotated keys keep their own limits. With the SQL.js fallback, which cannot enforce quotas, new keys get no default limit.
 
 Each limit must be a positive safe integer or `null`. In a partial update, an omitted field is retained and `null` removes that limit. Changing a policy does not reset its existing counter; requests are not counted for a period while its limit is disabled. The dashboard can display and edit limits and refresh remaining capacity.
 

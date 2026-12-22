@@ -187,6 +187,19 @@ export async function updateSettings(updates, { revokeSessions = false, provider
   return next ? mergeWithDefaults(next) : null;
 }
 
+// Record the public policy once, so a later release cannot change it silently. An installation that
+// already serves the public API to existing keys keeps running without limits until an
+// administrator chooses them; every other installation starts with the protective defaults.
+export async function ensurePublicPolicy() {
+  const db = await getAdapter();
+  const saved = await updateSettings(current => {
+    if (current.publicPolicy) return null;
+    const serving = process.env.PROXYROUTE_PUBLIC_HOST && db.get("SELECT 1 AS found FROM apiKeys LIMIT 1");
+    return { publicPolicy: { ...(serving ? ingress.unlimited : ingress.defaults) } };
+  });
+  return (saved ?? await getSettings()).publicPolicy;
+}
+
 export async function isCloudEnabled() {
   const settings = await getSettings();
   return settings.cloudEnabled === true;

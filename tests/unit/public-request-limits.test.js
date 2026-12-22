@@ -18,9 +18,38 @@ beforeEach(() => {
   vi.stubEnv("PROXYROUTE_PEER_TOKEN", peer);
 });
 afterEach(() => { ingress.activate(null); vi.unstubAllEnvs(); });
-const configure = patch => ingress.activate({ ...ingress.defaults, ...patch });
+const configure = patch => ingress.activate({ ...ingress.unlimited, ...patch });
 
-it("does not impose a default cap or total deadline", () => {
+it("bounds public transport by default without capping output or ordinary requests", () => {
+  const req = request("chat/completions");
+  const body = { n: 2, max_tokens: 393216 };
+  expect(publicOutputPolicy(req, body)).toEqual({});
+  expect(publicOutputPolicy(req, {})).toEqual({});
+  expect(chatBodyLimit(req)).toBe(64 * 1024 ** 2);
+  expect(chatBodyLimit(request("chat/completions", false))).toBe(128 * 1024 ** 2);
+  expect(ingress.publicTimeoutMs({})).toBe(4 * 3600 * 1000);
+  expect(ingress.publicTimeoutMs({ PROXYROUTE_PUBLIC_TIMEOUT_SECONDS: "0" })).toBe(0);
+  expect(ingress.validatePolicy(ingress.defaults)).toEqual(ingress.defaults);
+  expect(ingress.missingProtections(ingress.defaults)).toEqual([]);
+  expect(ingress.missingProtections(ingress.defaults, { PROXYROUTE_PUBLIC_TIMEOUT_SECONDS: "0" })).toEqual(["seconds"]);
+  expect(ingress.missingProtections(ingress.unlimited)).toHaveLength(6);
+});
+
+it("admits a full burst of long streams from one client and keeps room for others", () => {
+  const acquire = ingress.capacity();
+  const open = ip => acquire(ip, ingress.defaults, 0);
+  const streams = Array.from({ length: 32 }, () => open("192.0.2.1"));
+  expect(streams.every(release => typeof release === "function")).toBe(true);
+  expect(open("192.0.2.1")).toBeNull();
+  for (const ip of ["192.0.2.2", "192.0.2.3", "192.0.2.4"])
+    for (let i = 0; i < 32; i++) expect(open(ip)).toBeTypeOf("function");
+  expect(open("192.0.2.5")).toBeNull();
+  streams[0]();
+  expect(open("192.0.2.5")).toBeTypeOf("function");
+});
+
+it("does not impose a cap or total deadline when limits are off", () => {
+  configure({});
   const req = request("chat/completions");
   for (const body of [{}, { n: 2, max_tokens: 180000 }, { background: true }]) {
     const before = { ...body };

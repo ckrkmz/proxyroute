@@ -101,18 +101,20 @@ export default function SecuritySettings() {
           Accept public requests
         </label>
         <p className="text-[13px] text-text-muted">
-          Leave fields blank to use provider limits. Individual key budgets and quotas still apply.
+          A blank field turns that limit off. Individual key budgets and quotas still apply.
           A maximum also sets the output when the client omits it and no default is set.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {Object.entries(labels).map(([key, label]) =>
             <Input key={key} id={"public-" + key} label={label} type="number" min="0" max={data.bounds[key]}
-              placeholder="No override" value={policy[key] || ""} onChange={e => change({ [key]: Number(e.target.value) })}
+              placeholder="Off" value={policy[key] || ""} onChange={e => change({ [key]: Number(e.target.value) })}
               disabled={key === "seconds" && !!data.timeoutOverride} />)}
         </div>
         {data.timeoutOverride && <p className="text-sm">Server override: PROXYROUTE_PUBLIC_TIMEOUT_SECONDS={data.timeoutOverride}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy}>Save public API settings</Button>
+          <Button type="button" variant="secondary" disabled={busy}
+            onClick={() => change({ ...data.defaults, enabled: policy.enabled })}>Use recommended limits</Button>
           <Button type="button" variant="secondary" disabled={busy}
             onClick={() => change(Object.fromEntries(Object.keys(labels).map(k => [k, 0])))}>Clear limits</Button>
         </div>

@@ -43,7 +43,7 @@ MACHINE_ID_SALT=<unique-random-value>
 | `BASE_URL`, `NEXT_PUBLIC_BASE_URL` | Context-dependent | No | Base URLs used by application components; the public value also participates in dashboard origin checks. |
 | `TRUSTED_PROXIES` | Loopback peers only | No | Comma-separated trusted proxy IPs/CIDRs. Security-sensitive; configure actual proxy hops only. |
 | `PROXYROUTE_PUBLIC_HOST` | Unset | No | Lowercase DNS name for the [single-host public API](INSTALL.md#public-api-with-private-management). Requires a loopback listener and a local HTTPS proxy. |
-| `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS` | Unset | No | Overrides Profile → Security for public traffic. 0 disables the deadline, 1–86400 sets total seconds including streaming. No deadline by default. |
+| `PROXYROUTE_PUBLIC_TIMEOUT_SECONDS` | Unset | No | Overrides Profile → Security for public traffic. 0 disables the deadline, 1–86400 sets total seconds including streaming. When unset, the saved policy applies; new installations use 14400 (4 hours). |
 | `PROXYROUTE_BROKER_SOCKET` | Unset | No | Absolute Unix socket path for [brokered credentials](CREDENTIAL_BROKER.md). |
 | `PROXYROUTE_H2C_MAX_BODY_SIZE` | `1mb` | No | Body limit for HTTP/2 cleartext upgrades, bounded by the Next.js proxy body limit; at most 16 body-bearing upgrades can buffer per process. |
 

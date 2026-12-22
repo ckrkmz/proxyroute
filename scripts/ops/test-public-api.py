@@ -183,7 +183,9 @@ def run(root, cleanup):
     call("POST", security, 413, admin, {"action": "policy", "policy": "x" * 17000})
     _, data = call("GET", security, 200, admin)
     defaults = json.loads(data)["policy"]
-    assert defaults["enabled"] and all(v == 0 for k, v in defaults.items() if k != "enabled")
+    # The app was private on first start, so publishing it must use the protective limits.
+    assert defaults == {"enabled": True, "defaultOutput": 0, "maxOutput": 0, "bodyMiB": 64, "seconds": 14400,
+                        "rate": 100, "ipRate": 20, "slots": 128, "ipSlots": 32}
 
     def configure(**settings):
         call("POST", security, 200, admin, {"action": "policy", "policy": {**defaults, **settings}})
@@ -193,6 +195,12 @@ def run(root, cleanup):
     assert Provider.last_output == 100000
     call("POST", "/v1/chat/completions", 200, auth, {k: v for k, v in msg.items() if k != "max_tokens"}, True)
     assert Provider.last_output is None
+    oversized = http.client.HTTPSConnection("127.0.0.1", edge, context=tls, timeout=5)
+    try:
+        oversized.request("POST", "/v1/chat/completions", headers={"Host": HOST, **auth, "Content-Length": str(64 * 1024**2 + 1)})
+        assert oversized.getresponse().status == 413
+    finally:
+        oversized.close()
     configure(enabled=False)
     call("GET", "/v1/models", 404, auth, public=True)
     stop(app)
@@ -276,7 +284,7 @@ def run(root, cleanup):
     login(app)
     for path in root.glob("*.log"):
         assert gateway["key"].encode() not in path.read_bytes()
-    print("PASS: private management, TLS, 2FA, key policy, provider defaults, optional body/output limits, rate, concurrency, SSE deadline and redacted logs")
+    print("PASS: private management, TLS, 2FA, key policy, default public limits, provider output defaults, body/output limits, rate, concurrency, SSE deadline and redacted logs")
 
 
 if __name__ == "__main__":

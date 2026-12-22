@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New installations limit public API traffic by default: 64 MiB per request, 4 hours in total, 20/100 requests per second and 32/128 concurrent requests (IP/total). Output tokens stay uncapped. Installations that already serve the public API keep their current behavior; review the new Security Center checks and select **Use recommended limits**. See [public API limits](docs/INSTALL.md#public-api-limits).
+- New gateway keys get 300 requests per minute and 10,000 per day unless the request sets other values. **API change:** send `null` to `POST /api/keys` for an unlimited window; omitting the field no longer means unlimited. Existing keys do not change.
+
 ## 1.1.6
 
 - Sign in again after updating. Browser sessions expire on inactivity and have a fixed maximum lifetime. Sensitive gateway key operations and public API policy changes need recent verification. Key lists hide secrets.

@@ -62,6 +62,22 @@ it("rejects invalid policies before writing the key", async () => {
   expect(await repo.getApiKeys()).toHaveLength(0);
   expect(validateKeyPolicy({ expiresAt: "2030-02-01T00:00:00Z" }).value.expiresAt).toBe("2030-02-01T00:00:00.000Z");
 });
+it("gives new keys default quotas, keeps explicit choices and leaves existing keys alone", async () => {
+  const make = async policy => (await create(await body({ name: "defaults", ...policy }))).json();
+  const limits = ({ rpmLimit, hourlyRequestLimit, dailyRequestLimit, monthlyRequestLimit }) =>
+    [rpmLimit, hourlyRequestLimit, dailyRequestLimit, monthlyRequestLimit];
+  const created = await make({});
+  expect(limits(created)).toEqual([300, null, 10000, null]);
+  expect(limits(await repo.getApiKeyById(created.id))).toEqual([300, null, 10000, null]);
+  expect(limits(await make({ rpmLimit: 5, dailyRequestLimit: null }))).toEqual([5, null, null, null]);
+  const old = await repo.createApiKey("existing", "machine");
+  await update(await body({ name: "renamed" }), { params: Promise.resolve({ id: old.id }) });
+  expect(limits(await repo.getApiKeyById(old.id))).toEqual([null, null, null, null]);
+  const driver = vi.spyOn(db, "driver", "get").mockReturnValue("sql.js");
+  try { expect(limits(await make({}))).toEqual([null, null, null, null]); }
+  finally { driver.mockRestore(); }
+  for (const { id } of await repo.getApiKeys()) await repo.deleteApiKey(id);
+});
 it("shares the API-created request limit across model discovery and inference", async () => {
   const res = await create(await body({ name: "fixture", rpmLimit: 3 }));
   expect(res.status).toBe(201);

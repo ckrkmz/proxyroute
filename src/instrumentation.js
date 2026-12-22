@@ -32,8 +32,7 @@ export async function register() {
       const { ensureInitialPassword, usesDefaultPassword } = await import("@/lib/auth/dashboardPassword");
       const initial = await ensureInitialPassword();
       if (process.env.PROXYROUTE_PUBLIC_HOST) {
-        const { default: { publicPolicyError, activate } } = await import("../public-ingress.cjs");
-        activate(initial.publicPolicy);
+        const { default: { publicPolicyError } } = await import("../public-ingress.cjs");
         const problem = !process.env.PROXYROUTE_BIND_HOST || !process.env.PROXYROUTE_PEER_TOKEN
           ? "Start public API mode with custom-server.js."
           : publicPolicyError(initial) || (await usesDefaultPassword(initial) && "Complete local password setup first.");
@@ -42,6 +41,14 @@ export async function register() {
           writeSync(2, `[startup] Public API refused: ${problem} Remove PROXYROUTE_PUBLIC_HOST to repair locally.\n`);
           process.exit(1);
         }
+      }
+      const { ensurePublicPolicy } = await import("@/lib/db/repos/settingsRepo.js");
+      const publicPolicy = await ensurePublicPolicy();
+      if (process.env.PROXYROUTE_PUBLIC_HOST) {
+        const { default: { activate, missingProtections } } = await import("../public-ingress.cjs");
+        activate(publicPolicy);
+        const missing = missingProtections(publicPolicy, process.env);
+        if (missing.length) console.warn(`[startup] Public API limits are off: ${missing.join(", ")}. Review Profile > Security > Public API.`);
       }
       const { finishUpgradeHandoff } = await import("@/lib/db/upgradeHandoff.js");
       await finishUpgradeHandoff(async () => {

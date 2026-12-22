@@ -14,6 +14,11 @@ export const REQUEST_WINDOWS = [
   },
 ];
 
+// For keys created without a choice. null means unlimited, so an administrator can opt out per window.
+export const NEW_KEY_LIMITS = Object.freeze({
+  rpmLimit: 300, hourlyRequestLimit: null, dailyRequestLimit: 10_000, monthlyRequestLimit: null,
+});
+
 export function requestLimits(row) {
   return Object.fromEntries(REQUEST_WINDOWS.map(({ limit }) => [limit, row[limit] ?? null]));
 }

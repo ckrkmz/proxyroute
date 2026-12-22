@@ -25,6 +25,7 @@ function summary(settings) {
   return {
     host: process.env.PROXYROUTE_PUBLIC_HOST || null,
     policy: settings.publicPolicy || ingress.defaults,
+    defaults: ingress.defaults,
     bounds: ingress.bounds,
     timeoutOverride: process.env.PROXYROUTE_PUBLIC_TIMEOUT_SECONDS || null,
     enabled: !!settings.adminFactor,

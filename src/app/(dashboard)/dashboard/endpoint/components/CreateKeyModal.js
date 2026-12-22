@@ -13,7 +13,7 @@ import { expiryInstant } from "@/shared/utils/keyExpiryTime";
 import { REQUEST_WINDOWS } from "@/shared/utils/requestWindows";
 import { DAYBREAK_BLUE } from "@/shared/constants/keyAccess.js";
 
-export default function CreateKeyModal({ connections, onClose, onCreated }) {
+export default function CreateKeyModal({ connections, limits, onClose, onCreated }) {
   const tf = useTf();
   const withStepUp = useDashboardKeyAuth();
   const id = useId();
@@ -69,6 +69,8 @@ export default function CreateKeyModal({ connections, onClose, onCreated }) {
       for (const { limit } of REQUEST_WINDOWS) {
         const raw = fields.get(limit);
         if (raw !== "") payload[limit] = Number(raw);
+        // The server fills omitted limits, so a cleared field must ask for unlimited.
+        else if (limits) payload[limit] = null;
       }
       if (fields.get("expiresAt")) {
         try {
@@ -197,6 +199,7 @@ export default function CreateKeyModal({ connections, onClose, onCreated }) {
                     { minute: "Per minute", hour: "Per hour", day: "Per day", month: "Per month" }[name]
                   }
                   type="number"
+                  defaultValue={limits?.[limit] ?? ""}
                   min="1"
                   max={Number.MAX_SAFE_INTEGER}
                   step="1"

@@ -35,7 +35,7 @@ async function fetchKeys() {
   if (!res.ok) throw new Error("Could not load API keys");
   const data = await res.json();
   if (!Array.isArray(data.keys)) throw new Error("Invalid key list");
-  return data.keys;
+  return data;
 }
 
 export default function APIPageClient({ machineId }) {
@@ -44,6 +44,7 @@ export default function APIPageClient({ machineId }) {
     fetchConnections().then(setConnections, () => setConnections(false)), []);
   useEffect(() => { void reloadConnections(); }, [reloadConnections]);
   const [keys, setKeys] = useState([]);
+  const [newKeyLimits, setNewKeyLimits] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [createdKey, setCreatedKey] = useState(null);
@@ -238,7 +239,7 @@ export default function APIPageClient({ machineId }) {
   };
 
   const fetchData = useCallback(() => fetchKeys()
-    .then(setKeys)
+    .then(data => { setKeys(data.keys); setNewKeyLimits(data.newKeyLimits ?? null); })
     .catch(error => console.log("Error fetching data:", error))
     .finally(() => setLoading(false)), []);
 
@@ -626,7 +627,7 @@ export default function APIPageClient({ machineId }) {
           }));
           if (res.status === 409) {
             try {
-              setKeys(await fetchKeys());
+              setKeys((await fetchKeys()).keys);
               setRotationError("This key changed elsewhere. Try again.");
             } catch {
               setRotationError("This key changed elsewhere. Reload the page and try again.");
@@ -1019,6 +1020,7 @@ export default function APIPageClient({ machineId }) {
       {showAddModal && (
         <CreateKeyModal
           connections={connections}
+          limits={newKeyLimits}
           onClose={() => setShowAddModal(false)}
           onCreated={key => {
             setShowAddModal(false);

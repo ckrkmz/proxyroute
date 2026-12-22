@@ -331,20 +331,53 @@ reach the public API, with no query string or trailing slash:
 
 ### Public API limits
 
-By default ProxyRoute adds no public request rate, concurrency, output token
-or total generation deadline. Client parameters, provider limits, explicit
-key budgets, quotas, expiry and access rules still apply. A budgeted request
-must specify its output limit for the reservation. Translations to protocols
-that require a token count use the model capacity when known, otherwise a
-compatibility default. The JSON parser still has a memory safety limit
-(128 MiB for chat by default). GET requests cannot have a body. Network
-connection and idle timers remain, including Nginx's one hour between reads.
+A new installation bounds what public traffic can take from the host. Local and
+private traffic is not affected. The values leave room for long streams and
+large contexts:
 
-In **Profile → Security → Public API**, enter only the limits you intend to
-apply. Blank or 0 means off. Save to apply to new public requests without
-restarting. **Clear limits** then **Save** keeps key policies unchanged.
+| Setting | Default | Why this value |
+| --- | --- | --- |
+| Request size | 64 MiB | Fits OpenAI's documented 50 MB of files per request after base64 encoding (about 67 MB), and a one-million-token text prompt is far smaller (estimated 4 to 12 MB). It halves the parser's 128 MiB ceiling. The native Claude API accepts up to 128 MB; raise the value if clients send such requests. |
+| Total duration | 14400 s (4 hours) | Reclaims slots from streams that never end. *Estimate:* 384,000 output tokens at 27 tokens per second take about 4 hours. Stalled streams already end earlier through the idle timers. |
+| Requests / second per IP | 20 | *Estimate.* With the two-second burst, one address can open 40 requests at once, so the concurrency limit binds first for an agent fan-out. |
+| Requests / second | 100 | *Estimate.* Five addresses at their full rate. |
+| Concurrent requests per IP | 32 | *Estimate.* An office or application server behind one address with many parallel agents. |
+| Concurrent requests | 128 | *Estimate.* One address can hold at most a quarter of the capacity. Check memory and file descriptors under your own load. |
+| Default and maximum output | Off | A maximum truncates long answers and disables smart and fusion combos. Use key quotas or budgets to bound usage. |
+
+Estimates are not measurements of your traffic. Review 429 and 413 responses after
+opening the API. If one server sends requests for many users, raise the per-IP
+values first. Sources: [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs)
+and [Claude request size limits](https://platform.claude.com/docs/en/api/errors#request-size-limits),
+checked December 2026.
+
+New gateway keys also start with [default request quotas](ADMINISTRATION.md#request-quotas).
+Client parameters, provider limits, explicit key budgets, quotas, expiry and access
+rules still apply. A budgeted request must specify its output limit for the
+reservation. Translations to protocols that require a token count use the model
+capacity when known, otherwise a compatibility default. The JSON parser keeps its
+own memory safety limit (128 MiB for chat by default); `PROXYROUTE_CHAT_MAX_BODY_SIZE`
+changes it and the lower of the two limits applies. GET requests cannot have a body.
+Network connection and idle timers remain, including Nginx's one hour between reads.
+
+Change any value in **Profile → Security → Public API**. Blank or 0 turns a limit
+off. Save to apply to new public requests without restarting. **Use recommended
+limits** then **Save** restores the table above. **Clear limits** then **Save**
+turns every limit off and keeps key policies unchanged.
 Uncheck **Accept public requests** and save to pause new external requests;
 this does not change DNS, TLS, existing streams or private management.
+
+**Upgrading an existing installation:** the first start after the upgrade records
+the policy once, and later starts do not change it.
+
+| Before the upgrade | After the upgrade |
+| --- | --- |
+| Public API settings were saved in the dashboard | Unchanged, including limits set to 0 |
+| Public API active with at least one gateway key, settings never saved | Limits stay off so clients keep working. Startup logs a warning and Security Center shows **Public API limits** as **Review**. Select **Use recommended limits** when ready. |
+| Private installation, or no gateway keys | The defaults are recorded and apply once `PROXYROUTE_PUBLIC_HOST` is set |
+
+Existing gateway keys keep their quotas. Security Center flags active keys that
+have neither a quota nor a budget.
 
 - Rates use a token bucket with a two-second burst. Rates and concurrency
   apply across the four public routes in one process. Excess returns 429.

@@ -10,7 +10,7 @@ headers, and private keys. Do not test against other people's deployments.
 
 Keep the dashboard private. Use a loopback bind and SSH forwarding or a
 private management network. Expose only the required inference endpoints
-through TLS, enforce client keys, configure optional quotas as needed, and verify
+through TLS, enforce client keys, review the default public limits and key quotas, and verify
 both allowed and rejected requests. Use a single application process per
 SQLite data directory. See [installation](docs/INSTALL.md) and
 [configuration](docs/CONFIGURATION.md).

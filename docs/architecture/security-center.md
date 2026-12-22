@@ -29,9 +29,12 @@ alone does not prove the broker is healthy.
 Require dashboard login and gateway keys, enable MFA for password accounts
 and require equivalent protection at the identity provider. Keep the public
 API behind the [documented private management boundary](../INSTALL.md).
-Never publish the dashboard port. Unlimited inference is the intentional
-default; activate public limits or individual key budgets only by operator
-choice. Check upstream quotas, memory, CPU and file descriptors under expected
+Never publish the dashboard port. New installations limit public request size,
+duration, rate and concurrency, and new keys have request quotas. Installations
+that were already public before these defaults keep their limits off until an
+administrator [turns them on](../INSTALL.md#public-api-limits); the overview marks
+them for review. Output tokens and cost stay unlimited unless the operator sets
+a maximum or a key budget. Check upstream quotas, memory, CPU and file descriptors under expected
 load. A private dashboard does not prevent abuse of a stolen inference key.
 
 | Boundary | Owner and review | Evidence |
