@@ -6,6 +6,7 @@ import { auditRetention, logRetentionDays } from "../db/logRetention.js";
 import { activeSsoType } from "../auth/activeSsoType.js";
 import { SSO_RESTRICTED } from "../auth/dashboardRoles.js";
 import ingress from "../../../public-ingress.cjs";
+import trustedProxies from "../../../trusted-proxies.cjs";
 
 async function privatePath(file, directory) {
   if (process.platform === "win32") return null;
@@ -28,7 +29,8 @@ async function updaterKeepsDatabase(file) {
 
 // Return only enumerated states, counts and timestamps. In particular never pass through
 // settings, key references, hostnames, identity claims, audit targets or raw errors.
-export async function securityOverview({ db, settings, directory, transport, env = process.env, now = Date.now(), updater = "/usr/bin/update" }) {
+export async function securityOverview({ db, settings, directory, transport, env = process.env, now = Date.now(), updater = "/usr/bin/update",
+  proxies = trustedProxies.proxyEvidence() }) {
   const publicMode = Boolean(env.PROXYROUTE_PUBLIC_HOST);
   const keyDir = env.PROXYROUTE_PROVIDER_KEY_DIR || path.join(directory, "provider-keys");
   const ref = db.get("SELECT value FROM _meta WHERE key='providerKek'")?.value ?? "";
@@ -54,6 +56,21 @@ export async function securityOverview({ db, settings, directory, transport, env
     "Anyone your identity provider authenticates can read the dashboard. Limit access under Dashboard access.");
   check("Dashboard connection", transport === "https" || transport === "loopback",
     "Use HTTPS or a private loopback connection through SSH.");
+  const recent = seen => seen?.at > now - 86_400_000;
+  const missingTrust = recent(proxies.untrusted);
+  check("Reverse proxy", missingTrust || recent(proxies.headerless) ? false : transport === "https" ? true : null,
+    missingTrust ? (proxies.untrusted.ip
+      ? `Forwarding headers from ${proxies.untrusted.ip} were ignored in the last 24 hours. If this is your reverse proxy, add it to TRUSTED_PROXIES and restart. Otherwise block its access to the application port.`
+      : "Forwarding headers from a public address were ignored in the last 24 hours. Block direct access to the application port. If this is your reverse proxy, find its address in the server log.")
+    : recent(proxies.headerless) ? "A local reverse proxy hides the original host and client. Set the Host, X-Forwarded-For and X-Forwarded-Proto headers."
+    : "Open the dashboard through its public HTTPS address to check the proxy.");
+  const proxyList = env.TRUSTED_PROXIES?.trim();
+  check("Trusted proxies", !proxyList || (!trustedProxies.trustsAnyone(proxyList) &&
+    !trustedProxies.parseTrustedProxies(proxyList).invalid.length),
+    "TRUSTED_PROXIES has an invalid or very wide entry. List only the addresses of your reverse proxies.");
+  check("Direct access", trustedProxies.isLoopbackIp(env.PROXYROUTE_BIND_HOST) ? true : recent(proxies.direct) ? false : null,
+    recent(proxies.direct) ? "A public address reached the application port without the reverse proxy in the last 24 hours. Close the port in the firewall or listen on 127.0.0.1."
+    : "The application may listen beyond this machine. Allow only the reverse proxy to reach its port.");
   check("Public API profile", publicMode ? !ingress.publicPolicyError(settings) &&
     !!env.PROXYROUTE_PEER_TOKEN && !!env.PROXYROUTE_BIND_HOST && !env.TRUSTED_PROXIES?.trim() : null,
     publicMode ? "Check local TLS proxy and public API settings." : "Private profile. Verify exposure at the firewall or reverse proxy.");

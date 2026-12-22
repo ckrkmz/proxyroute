@@ -3,7 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { pathToFileURL } = require("url");
-const { parseTrustedProxies, resolveClientIp, stripUntrustedForwarding } = require("./trusted-proxies.cjs");
+const { observePeer, parseTrustedProxies, resolveClientIp, stripUntrustedForwarding } = require("./trusted-proxies.cjs");
 const { validateDashboardStartup, validateSqliteRuntime, resolveH2cBodyLimit } = require("./startup-config.cjs");
 const { validatePublicHost, ingressDecision, publicTimeoutMs, activePolicy, acquire } = require("./public-ingress.cjs");
 
@@ -120,6 +120,7 @@ http.createServer = (...args) => {
         }
       }
     }
+    observePeer(socketIp, viaProxy, getTrustedProxies());
     const ip = resolveClientIp(socketIp, xff, getTrustedProxies(), {
       realIp: req.headers["x-real-ip"],
       hasForwarding: viaProxy,

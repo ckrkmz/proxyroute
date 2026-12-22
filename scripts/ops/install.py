@@ -1,13 +1,22 @@
-"""Install on Linux/systemd. Use --upgrade to update a managed installation and refresh an unchanged stock unit."""
+"""Install ProxyRoute on Linux with systemd.
+
+Usage: sudo python3 -I <installer> [--publish HOST | --upgrade]
+
+--publish HOST  Also serve the dashboard and API at https://HOST, a DNS name or the
+                server's public IPv4 address. Works on an existing managed installation.
+--upgrade       Update a managed installation and refresh its unchanged stock files.
+"""
 from contextlib import ExitStack
 import fcntl
 import grp
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import platform
 import pwd
+import re
 import secrets
 import shutil
 import socket
@@ -34,6 +43,12 @@ UPDATE_LOCK = Path("/run/proxyroute-update.lock")
 PACKAGE = APP / "lib/node_modules/proxyroute"
 NODE = "v24.22.1"
 NODE_SHA256 = "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
+NET = Path("/proc/net")
+WEB_APP = Path("/opt/proxyroute-web")
+WEB_CONFIG = Path("/etc/proxyroute-web/Caddyfile")
+WEB_UNIT = UNIT.with_name("proxyroute-web.service")
+CADDY = "2.11.9"
+CADDY_SHA256 = "5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb"
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # The stock unit installed by releases 1.1.1–1.1.5. Custom units are never replaced.
 PREVIOUS_UNIT_SHA256 = "a5148b95e7ea3bf556b8aee5fef637ac15d8f224cf40bd98ceb7791fc4f35f9a"
@@ -109,6 +124,204 @@ def fetch_node(work):
         "--file", archive, "--directory", APP)
 
 
+def public_host(value):
+    """Return the validated host and whether it is an IP address."""
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(value) > 253 or not re.fullmatch(rf"(?:{label}\.)+(?:[a-z]{{2,63}}|xn--[a-z0-9-]{{1,59}})", value):
+            raise RuntimeError("--publish needs a lowercase DNS name or a public IPv4 address, "
+                               "without a scheme, port or path.") from None
+        return value, False
+    if address.version != 4 or not address.is_global or address.is_multicast:
+        raise RuntimeError("--publish accepts a public IPv4 address. Use a DNS name for IPv6 or private networks.")
+    return str(address), True
+
+
+def listening_ports():
+    """Return TCP ports in the LISTEN state (0A) on any address."""
+    rows = [line.split() for name in ("tcp", "tcp6") if (NET / name).exists()
+            for line in (NET / name).read_text().splitlines()[1:]]
+    return {int(row[1].rpartition(":")[2], 16) for row in rows if row[3] == "0A"}
+
+
+def check_publish(host, is_ip):
+    if not is_ip:
+        try:
+            socket.getaddrinfo(host, 443)
+        except socket.gaierror:
+            raise RuntimeError(f"{host} has no DNS record yet. Point it to this server first. Nothing changed.") from None
+    if ENV.exists():
+        if not (APP / ".installed").is_file():
+            raise RuntimeError("Not a managed installation. Nothing changed. See docs/TEAM_SERVER.md.")
+        settings = dict(line.split("=", 1) for line in ENV.read_text().splitlines()
+                        if "=" in line and not line.lstrip().startswith("#"))
+        if settings.get("PROXYROUTE_PUBLIC_HOST"):
+            raise RuntimeError("PROXYROUTE_PUBLIC_HOST is set: this server publishes the API only. Nothing changed.")
+        if settings.get("HOSTNAME") != "127.0.0.1" or settings.get("PORT") != "20128":
+            raise RuntimeError("Custom HOSTNAME or PORT in /etc/proxyroute.env. Nothing changed. See docs/INSTALL.md.")
+    if WEB_UNIT.exists():
+        if (WEB_CONFIG.lstat().st_uid != os.geteuid() or WEB_CONFIG.is_symlink()
+                or not WEB_CONFIG.read_text().startswith(WEB_MARKER)):
+            raise RuntimeError(f"{WEB_CONFIG} has local changes. Nothing changed.")
+        return
+    for path in (WEB_APP, WEB_CONFIG.parent):
+        if os.path.lexists(path):
+            raise RuntimeError(f"{path} already exists. Nothing changed.")
+    for port in (80, 443):
+        if port in listening_ports():
+            raise RuntimeError(f"Another service uses port {port}. Nothing changed. "
+                               "Use that web server instead: docs/TEAM_SERVER.md.")
+
+
+WEB_MARKER = "# Managed by the ProxyRoute installer. Replace this line to keep your own changes.\n"
+
+
+def web_config(host, is_ip):
+    # Let's Encrypt issues IP address certificates only with its short-lived
+    # profile. Clients do not name an IP address in the TLS handshake.
+    sni = f"\n\tdefault_sni {host}" if is_ip else ""
+    tls = """
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}""" if is_ip else """
+	header Strict-Transport-Security max-age=31536000"""
+    # Requests can carry keys in headers or the query string, so errors omit both.
+    # Caddy replaces forwarding headers from clients and streams without a deadline.
+    return WEB_MARKER + f"""{{
+	admin off
+	persist_config off
+	storage file_system /var/lib/proxyroute-web{sni}
+	servers {{
+		protocols h1 h2
+		timeouts {{
+			read_header 10s
+		}}
+	}}
+	log {{
+		format filter {{
+			request>uri delete
+			request>headers delete
+		}}
+	}}
+}}
+
+{host} {{{tls}
+	reverse_proxy 127.0.0.1:20128 {{
+		flush_interval -1
+		header_up -Forwarded
+		header_up -X-Forwarded-Port
+		header_up -X-Real-IP
+	}}
+}}
+"""
+
+
+def fetch_caddy(work):
+    archive = work / "caddy.tar.gz"
+    run("curl", "-qfsSL", "--proto", "=https", "--max-time", "300", "--max-filesize", "75000000", "-o", archive,
+        f"https://github.com/caddyserver/caddy/releases/download/v{CADDY}/caddy_{CADDY}_linux_amd64.tar.gz")
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != CADDY_SHA256:
+        raise RuntimeError("Caddy checksum mismatch.")
+    run("tar", "--extract", "--gzip", "--no-same-owner", "--file", archive, "--directory", work, "caddy")
+    return (work / "caddy").read_bytes()
+
+
+def install_web(config, activate=True):
+    """Install or refresh the HTTPS entry point. Restores the previous files if it cannot start.
+
+    Without activate, a service that the administrator stopped or disabled stays that way.
+    """
+    active, enabled = (subprocess.run(["systemctl", query, "--quiet", WEB_UNIT.name]).returncode == 0
+                       for query in ("is-active", "is-enabled"))
+    files = {WEB_CONFIG: (config.encode(), 0o644), WEB_UNIT: (asset("systemd/web.service"), 0o644)}
+    with tempfile.TemporaryDirectory() as tmp:
+        files[WEB_APP / "caddy"] = (fetch_caddy(Path(tmp)), 0o755)
+    previous = {path: path.read_bytes() if path.exists() else None for path in files}
+    for path, (content, mode) in files.items():
+        path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        replace_file(path, content, mode)
+    try:
+        run(WEB_APP / "caddy", "validate", "--config", WEB_CONFIG, "--adapter", "caddyfile",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, HOME="/nonexistent"))
+        run("systemctl", "daemon-reload")
+        if activate:
+            run("systemctl", "enable", WEB_UNIT.name)
+        if activate or active:
+            run("systemctl", "restart", WEB_UNIT.name)
+    except (OSError, subprocess.CalledProcessError, KeyboardInterrupt) as error:
+        if previous[WEB_UNIT] is None:
+            subprocess.run(["systemctl", "disable", "--now", WEB_UNIT.name])
+            shutil.rmtree(WEB_APP)
+            shutil.rmtree(WEB_CONFIG.parent)
+            WEB_UNIT.unlink()
+            subprocess.run(["systemctl", "daemon-reload"])
+        else:
+            for path, content in previous.items():
+                replace_file(path, content, files[path][1])
+            subprocess.run(["systemctl", "daemon-reload"])
+            if not enabled:
+                subprocess.run(["systemctl", "disable", WEB_UNIT.name])
+            subprocess.run(["systemctl", "restart" if active else "stop", WEB_UNIT.name])
+        raise RuntimeError("The HTTPS service did not start. Previous files restored. "
+                           "ProxyRoute itself is unchanged.") from error
+
+
+def set_password():
+    if not (DATA / "initial-password").exists() or not sys.stdin.isatty():
+        return
+    print("Choose the dashboard administrator password.", flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "setup-password.mjs"
+        script.write_bytes(asset("setup-password.mjs"))
+        script.chmod(0o644)
+        Path(tmp).chmod(0o755)
+        for _ in range(3):
+            if subprocess.run([APP / "bin/node", script], cwd="/", user="proxyroute", group="proxyroute",
+                              extra_groups=[], env=dict(os.environ, HOME=str(DATA), DATA_DIR=str(DATA),
+                                                        PORT="20128")).returncode == 0:
+                return
+
+
+def publish(host, is_ip):
+    print(f"Publishing https://{host} ...", flush=True)
+    install_web(web_config(host, is_ip))
+    set_password()
+    print("Waiting for the certificate...", flush=True)
+    for _ in range(45):
+        result = subprocess.run(["curl", "-qfsS", "--noproxy", "*", "--max-time", "5",
+                                 "--resolve", f"{host}:443:127.0.0.1", f"https://{host}/api/health"],
+                                capture_output=True)
+        if result.returncode == 0 and result.stdout.strip() == b'{"ok":true}':
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError(f"No certificate for {host} yet. Allow inbound TCP 80 and 443 in the server firewall "
+                           "and the hosting panel, and check that the address points to this server. Then run "
+                           "this command again. Details: journalctl -u proxyroute-web.service")
+    print(f"Dashboard: https://{host}/dashboard")
+    print(f"API for team clients: https://{host}/v1")
+    if (DATA / "initial-password").exists():
+        print("The first password still needs a local change before web sign-in works:")
+        print("run this command again in a terminal, or see docs/TEAM_SERVER.md.")
+    print("Next: turn on two-step verification in Profile > Security, then create one API key per person.")
+
+
+def refresh_web():
+    if not WEB_UNIT.exists():
+        return
+    config = WEB_CONFIG.read_text()
+    if not config.startswith(WEB_MARKER):
+        print(f"{WEB_CONFIG} has local changes; left the HTTPS service untouched.")
+        return
+    host, is_ip = public_host(re.search(r"^(\S+) \{$", config, re.M).group(1))
+    install_web(web_config(host, is_ip), activate=False)
+    print("Refreshed the HTTPS service.")
+
+
 def dashboard():
     print("Dashboard: http://127.0.0.1:20128/dashboard")
     print("Remote server: ssh -N -L 20128:127.0.0.1:20128 USER@SERVER")
@@ -138,8 +351,10 @@ def wait_ready():
     raise RuntimeError("Service did not initialize. Check journalctl -u proxyroute.service.")
 
 
-def install():
+def install(publishing=False):
     if (APP / ".installed").is_file():
+        if publishing:
+            return
         print("ProxyRoute is already installed. No settings or keys changed.")
         print("Use sudo update to upgrade. Check status: systemctl status proxyroute")
         return
@@ -198,7 +413,8 @@ def install():
         create(APP / ".installed", (version + "\n").encode(), 0o600)
         rollback.pop_all()
     print(f"Installed ProxyRoute v{version}.")
-    dashboard()
+    if not publishing:
+        dashboard()
 
 
 def replace_file(path, content, mode):
@@ -292,24 +508,30 @@ def upgrade():
     with UPDATE_LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         refresh_stock_unit()
+        refresh_web()
 
 
 def main():
     if sys.argv[1:] in (["--help"], ["-h"]):
         print(__doc__)
         return
-    if sys.argv[1:] not in ([], ["--upgrade"]) or os.geteuid() != 0:
-        raise RuntimeError("Run with sudo python3 -I <installer> [--upgrade].")
+    target = public_host(sys.argv[2]) if sys.argv[1:2] == ["--publish"] and len(sys.argv) == 3 else None
+    if (not target and sys.argv[1:] not in ([], ["--upgrade"])) or os.geteuid() != 0:
+        raise RuntimeError("Run with sudo python3 -I <installer> [--publish HOST | --upgrade].")
     os.environ.clear()
     os.environ.update(PATH=SYSTEM_PATH, HOME="/root", LC_ALL="C")
     os.umask(0o022)
     check_host()
     with open("/run/proxyroute-install.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if sys.argv[1:]:
+        if sys.argv[1:] == ["--upgrade"]:
             upgrade()
-        else:
-            install()
+            return
+        if target:
+            check_publish(*target)
+        install(publishing=bool(target))
+        if target:
+            publish(*target)
 
 
 if __name__ == "__main__":

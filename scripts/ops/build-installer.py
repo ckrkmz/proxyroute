@@ -5,8 +5,8 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-FILES = ["install.py", "release-signers", "update.sh", "backup.py", "migrate-nginx.py",
-         "systemd/proxyroute.service", "systemd/update.path", "systemd/update.service"]
+FILES = ["install.py", "release-signers", "update.sh", "backup.py", "migrate-nginx.py", "setup-password.mjs",
+         "systemd/proxyroute.service", "systemd/update.path", "systemd/update.service", "systemd/web.service"]
 
 
 def build(output):
@@ -26,5 +26,5 @@ if __name__ == "__main__":
         for readme in ("README.md", "README.tr.md"):
             commands = [line for line in (ROOT.parents[1] / readme).read_text().splitlines()
                         if 'sudo python3 -I "$d/install.pyz"' in line]
-            if len(commands) != 2 or any(f'{digest}  $d/install.pyz' not in cmd for cmd in commands):
+            if len(commands) != 3 or any(f'{digest}  $d/install.pyz' not in cmd for cmd in commands):
                 sys.exit(f"Update the installer SHA-256 in {readme}: {digest}")

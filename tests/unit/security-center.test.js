@@ -73,6 +73,19 @@ it.each([
   expect(report.checks).toContainEqual(expect.objectContaining({ name: "SSO access", state }));
 });
 
+it.each([
+  ["loopback without a visit through the proxy", { PROXYROUTE_BIND_HOST: "127.0.0.1" }, {}, "loopback", ["unknown", "ok", "ok"]],
+  ["trusted HTTPS proxy", { PROXYROUTE_BIND_HOST: "0.0.0.0", TRUSTED_PROXIES: "10.0.0.5" }, {}, "https", ["ok", "ok", "unknown"]],
+  ["untrusted proxy", { PROXYROUTE_BIND_HOST: "0.0.0.0" }, { untrusted: { at: 1e12, ip: "10.0.0.6" } }, null, ["review", "ok", "unknown"]],
+  ["exposed port", { PROXYROUTE_BIND_HOST: "0.0.0.0", TRUSTED_PROXIES: "0.0.0.0/0" }, { direct: { at: 1e12 } }, "https", ["ok", "review", "review"]],
+  ["hidden client", { PROXYROUTE_BIND_HOST: "127.0.0.1", TRUSTED_PROXIES: "proxy.local" }, { headerless: { at: 1e12 } }, "loopback", ["review", "review", "ok"]],
+  ["old evidence", { PROXYROUTE_BIND_HOST: "0.0.0.0" }, { direct: { at: 1e11 }, untrusted: { at: 1e11, ip: null } }, "https", ["ok", "ok", "unknown"]],
+])("reports the reverse proxy setup: %s", async (_, env, proxies, transport, states) => {
+  const { checks } = await securityOverview({ directory: await createDir(), settings: {}, env, transport, proxies, now: 1e12 + 1000,
+    db: { get: () => ({}) } });
+  expect(["Reverse proxy", "Trusted proxies", "Direct access"].map(name => checks.find(c => c.name === name).state)).toEqual(states);
+});
+
 it("emits security and recovery events without exposing raw detail", () => {
   const events = evaluate({ keys: [], providers: [], requests: 0,
     recovery: { overdue: true, verification: { status: "failed" }, drill: { status: "failed" } },

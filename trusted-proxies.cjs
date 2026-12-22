@@ -79,4 +79,51 @@ function stripUntrustedForwarding(headers, socketIp, trusted) {
   return headers;
 }
 
-module.exports = { isLoopbackIp, normalizeIp, parseTrustedProxies, resolveClientIp, stripUntrustedForwarding };
+const privateRanges = new BlockList();
+for (const [ip, prefix] of [["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.168.0.0", 16]]) privateRanges.addSubnet(ip, prefix, "ipv4");
+for (const [ip, prefix] of [["::1", 128], ["fc00::", 7], ["fe80::", 10]]) privateRanges.addSubnet(ip, prefix, "ipv6");
+
+function isPrivateIp(value) {
+  const ip = normalizeIp(value);
+  return Boolean(ip) && privateRanges.check(ip, `ipv${isIP(ip)}`);
+}
+
+// Ranges this wide trust most of the internet to name the client address.
+function trustsAnyone(value = "") {
+  return value.split(",").map(s => s.trim()).filter(Boolean).some(entry => {
+    const [ip, prefix] = entry.split("/");
+    const family = isIP(ip);
+    if (!family || prefix === undefined) return false;
+    // A mapped IPv4 subnet names IPv4 peers, as in parseTrustedProxies.
+    const mapped = family === 6 && Number(prefix) >= 96 && isIP(normalizeIp(ip) ?? "") === 4;
+    return mapped ? Number(prefix) - 96 < 8 : Number(prefix) < (family === 4 ? 8 : 16);
+  });
+}
+
+// Topology evidence for Security Center. Shared by the standalone server and
+// Next's separately bundled route handlers; never used for access decisions.
+function proxyEvidence() { return globalThis.__prProxyEvidence ||= { logged: { private: new Set(), public: new Set() } }; }
+
+function observePeer(socketIp, viaProxy, trusted, now = Date.now()) {
+  const ip = normalizeIp(socketIp);
+  if (!ip || trusted.isTrusted(ip)) return;
+  const seen = proxyEvidence();
+  const reach = isPrivateIp(ip) ? "private" : "public";
+  if (reach === "public") seen.direct = { at: now };
+  if (!viaProxy) return;
+  // Never offer a public address for trust: any client that can reach the port can send these headers.
+  seen.untrusted = { at: now, ip: reach === "private" ? ip : null };
+  const logged = seen.logged[reach];
+  if (logged.size >= 8 || logged.has(ip)) return;
+  logged.add(ip);
+  console.warn(`[proxy] Ignored forwarding headers from ${ip}. If this is your reverse proxy, add it to ` +
+    "TRUSTED_PROXIES and restart. Otherwise block direct access to this port.");
+}
+
+function observeMissingHeaders(now = Date.now()) { proxyEvidence().headerless = { at: now }; }
+
+module.exports = {
+  isLoopbackIp, isPrivateIp, normalizeIp, observeMissingHeaders, observePeer, parseTrustedProxies, proxyEvidence,
+  resolveClientIp, stripUntrustedForwarding, trustsAnyone,
+};
