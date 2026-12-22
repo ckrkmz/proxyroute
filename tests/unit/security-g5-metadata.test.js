@@ -8,7 +8,8 @@ const fake = vi.hoisted(() => ({
 vi.mock("@/lib/localDb", () => fake);
 vi.mock("@/models", () => fake);
 vi.mock("@/dashboardGuard", () => ({ requireDashboardAdmin: vi.fn() }));
-vi.mock("@/lib/observability/audit", () => ({ audit: vi.fn(), auditActor: vi.fn() }));
+vi.mock("@/lib/observability/audit", () => ({ audit: vi.fn(), auditActor: vi.fn(), describeAudit: vi.fn(),
+  beginAudit: async () => ({}), finishAudit: async () => {} }));
 vi.mock("@/lib/oauth/providers", () => ({ backfillCodexEmails: vi.fn() }));
 vi.mock("@/lib/network/proxyTest", () => ({ testProxyUrl: fake.testProxyUrl }));
 

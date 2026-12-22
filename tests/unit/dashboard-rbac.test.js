@@ -81,7 +81,8 @@ describe("dashboard identities", () => {
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, oidc: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");
     expect(event).toMatchObject({ actorRole: role, result: "success", actor: expect.stringMatching(/^oidc:/) });
-    expect(event.actor).not.toContain("example.org");
+    // An email the identity provider has not verified must not pass for that person.
+    if (claims.email) expect(event.actor).toBe(`oidc:${claims.email.trim()}${claims.email_verified ? "" : " (unverified)"}`);
   });
 
   it.each([
@@ -99,7 +100,6 @@ describe("dashboard identities", () => {
     expect(await session.getDashboardAuthSession(jar.get("auth_token"))).toMatchObject({ role, saml: true });
     const event = driver.get("SELECT * FROM auditLog WHERE action='login' ORDER BY id DESC LIMIT 1");
     expect(event).toMatchObject({ actorRole: role, result: "success", actor: expect.stringMatching(/^saml:/) });
-    expect(event.actor).not.toContain("example.org");
   });
 });
 
@@ -164,7 +164,10 @@ describe("dashboard policy", () => {
     expect((await test.POST(write({ id: "missing" }))).status).toBe(404);
     expect((await channels.DELETE(write({ id }, "DELETE"))).status).toBe(200);
     const audit = driver.all("SELECT * FROM auditLog WHERE action LIKE 'notification.channel.%'");
-    expect(audit.map(e => e.action)).toEqual(["notification.channel.add","notification.channel.test","notification.channel.delete"]);
+    // The first two are the viewer's attempts, refused by the handler.
+    expect(audit.map(e => [e.action.split(".").at(-1), e.actorRole, e.result])).toEqual([
+      ["add", "viewer", "failure"], ["delete", "viewer", "failure"],
+      ["add", "admin", "success"], ["test", "admin", "failure"], ["delete", "admin", "success"]]);
     expect(JSON.stringify([audit,inbox])).not.toContain(token);
   });
   it("rejects viewer at the health handler too", async () => {

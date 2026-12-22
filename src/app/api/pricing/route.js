@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getPricing, updatePricing, resetPricing, resetAllPricing } from "@/lib/localDb.js";
 import { getDefaultPricing } from "open-sse/providers/pricing.js";
@@ -29,7 +31,7 @@ export async function GET() {
  * Update pricing configuration
  * Body: { provider: { model: { input: number, output: number, cached: number, ... } } }
  */
-export async function PATCH(request) {
+async function patchHandler(request) {
   const denied = await requireDashboardAdmin(request);
   if (denied) return denied;
   try {
@@ -91,6 +93,7 @@ export async function PATCH(request) {
       }
     }
 
+    describeAudit(request, { target: Object.keys(body).join(", ") });
     const updatedPricing = await updatePricing(body);
     return NextResponse.json(updatedPricing);
   } catch (error) {
@@ -107,7 +110,7 @@ export async function PATCH(request) {
  * Reset pricing to defaults
  * Query params: ?provider=xxx&model=yyy (optional)
  */
-export async function DELETE(request) {
+async function deleteHandler(request) {
   const denied = await requireDashboardAdmin(request);
   if (denied) return denied;
   try {
@@ -115,6 +118,7 @@ export async function DELETE(request) {
     const provider = searchParams.get("provider");
     const model = searchParams.get("model");
 
+    describeAudit(request, { target: [provider, model].filter(Boolean).join("/") || "all" });
     if (provider && model) {
       // Reset specific model
       await resetPricing(provider, model);
@@ -153,3 +157,6 @@ export async function GET_DEFAULTS() {
     );
   }
 }
+
+export const PATCH = withAudit("pricing.update", patchHandler);
+export const DELETE = withAudit("pricing.reset", deleteHandler);

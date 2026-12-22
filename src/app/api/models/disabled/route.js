@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getDisabledModels, disableModels, enableModels } from "@/lib/disabledModelsDb";
 
@@ -18,12 +20,13 @@ export async function GET(request) {
 }
 
 // POST /api/models/disabled  body: { providerAlias, ids: [...] }
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { providerAlias, ids } = await request.json();
     if (!providerAlias || !Array.isArray(ids)) {
       return NextResponse.json({ error: "providerAlias and ids[] required" }, { status: 400 });
     }
+    describeAudit(request, { target: ids.length === 1 ? `${providerAlias}/${ids[0]}` : providerAlias });
     await disableModels(providerAlias, ids);
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -33,7 +36,7 @@ export async function POST(request) {
 }
 
 // DELETE /api/models/disabled?providerAlias=xxx[&id=yyy]
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const { searchParams } = new URL(request.url);
     const providerAlias = searchParams.get("providerAlias");
@@ -41,6 +44,7 @@ export async function DELETE(request) {
     if (!providerAlias) {
       return NextResponse.json({ error: "providerAlias required" }, { status: 400 });
     }
+    describeAudit(request, { target: id ? `${providerAlias}/${id}` : providerAlias });
     await enableModels(providerAlias, id ? [id] : []);
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -48,3 +52,6 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to enable models" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("model.disable", postHandler);
+export const DELETE = withAudit("model.enable", deleteHandler);

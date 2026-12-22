@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getModelAliases, setModelAlias, deleteModelAlias } from "@/models";
 
@@ -15,7 +17,7 @@ export async function GET() {
 }
 
 // PUT /api/models/alias - Set model alias
-export async function PUT(request) {
+async function putHandler(request) {
   try {
     const body = await request.json();
     const { model, alias } = body;
@@ -24,6 +26,7 @@ export async function PUT(request) {
       return NextResponse.json({ error: "Model and alias required" }, { status: 400 });
     }
 
+    describeAudit(request, { target: alias });
     await setModelAlias(alias, model);
 
     return NextResponse.json({ success: true, model, alias });
@@ -34,7 +37,7 @@ export async function PUT(request) {
 }
 
 // DELETE /api/models/alias?alias=xxx - Delete alias
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const { searchParams } = new URL(request.url);
     const alias = searchParams.get("alias");
@@ -43,6 +46,7 @@ export async function DELETE(request) {
       return NextResponse.json({ error: "Alias required" }, { status: 400 });
     }
 
+    describeAudit(request, { target: alias });
     await deleteModelAlias(alias);
 
     return NextResponse.json({ success: true });
@@ -51,3 +55,6 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to delete alias" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("model.alias.set", putHandler);
+export const DELETE = withAudit("model.alias.delete", deleteHandler);

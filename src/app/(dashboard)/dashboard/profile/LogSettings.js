@@ -9,6 +9,9 @@ import { SettingsCard } from "./SessionSettings";
 const warning =
   "Debug capture stores prompts and responses. Credentials are masked, but personal information may remain. Bodies are cleared 24 hours after capture ends, or sooner if disk space is critical.";
 const pageSize = 20;
+// An entry stays "started" when the outcome could not be stored, for example after a crash.
+const resultLabels = { started: "Outcome not recorded" };
+
 export default function LogSettings({ settings }) {
   const [until, setUntil] = useState(() =>
     Date.parse(settings.debugBodyLoggingUntil) > Date.now() ? settings.debugBodyLoggingUntil : null,
@@ -19,6 +22,8 @@ export default function LogSettings({ settings }) {
   const [busy, setBusy] = useState(false);
   const [captureMessage, setCaptureMessage] = useState("");
   const [retentionMessage, setRetentionMessage] = useState("");
+  const [auditDays, setAuditDays] = useState(null);
+  const [auditMessage, setAuditMessage] = useState("");
   const [filters, setFilters] = useState({});
   const [page, setPage] = useState(1);
   const [revision, reload] = useState(0);
@@ -87,11 +92,33 @@ export default function LogSettings({ settings }) {
       setBusy(false);
     }
   }
+
+  async function saveAuditDays(event) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const r = await fetch("/api/audit-log", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ retentionDays: Number(auditDays) }),
+      });
+      if (!r.ok) throw new Error();
+      setAuditDays(null);
+      setAuditMessage("Audit retention saved.");
+      reload((v) => v + 1);
+    } catch {
+      setAuditMessage("Could not save audit retention.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function filter(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const next = {};
-    if (form.get("action").trim()) next.action = form.get("action").trim();
+    for (const key of ["action", "actor"])
+      if (form.get(key).trim()) next[key] = form.get(key).trim();
     for (const key of ["startDate", "endDate"])
       if (form.get(key)) next[key] = new Date(form.get(key)).toISOString();
     setFilters(next);
@@ -149,7 +176,7 @@ export default function LogSettings({ settings }) {
       </SettingsCard>
       <SettingsCard icon="history" title="Log retention">
         <p id="retention-hint" className="my-2 text-[13px] text-text-muted">
-          Applies to usage history, request details, and audit logs. Up to {maxDays} days.
+          Applies to usage history and request details. Up to {maxDays} days. The audit log has its own period below.
         </p>
         <form className="my-3 flex flex-wrap items-end gap-3" onSubmit={saveDays}>
           <Input
@@ -171,8 +198,32 @@ export default function LogSettings({ settings }) {
         <p role="status" className="text-[13px] text-text-muted">{retentionMessage}</p>
       </SettingsCard>
       <SettingsCard icon="receipt_long" title="Audit log">
+        <p id="audit-hint" className="my-2 text-[13px] text-text-muted">
+          Records who changed what. Administrators signed in through SSO appear with their email address and identity provider ID.
+          {result?.retention && ` Keep entries for ${result.retention.min} to ${result.retention.max} days.`}
+        </p>
+        {result?.retention && (
+          <form className="my-3 flex flex-wrap items-end gap-3" onSubmit={saveAuditDays}>
+            <Input
+              id="audit-retention-days"
+              aria-describedby="audit-hint"
+              label="Audit retention (days)"
+              type="number"
+              required
+              min={result.retention.min}
+              max={result.retention.max}
+              value={auditDays ?? result.retention.days}
+              onChange={(e) => setAuditDays(e.target.value)}
+            />
+            <Button type="submit" variant="outline" disabled={busy}>
+              Save audit retention
+            </Button>
+          </form>
+        )}
+        <p role="status" className="text-[13px] text-text-muted">{auditMessage}</p>
         <form className="my-3 flex flex-wrap items-end gap-3" onSubmit={filter}>
           <Input id="audit-action" name="action" label="Action" placeholder="key.rotate" />
+          <Input id="audit-actor" name="actor" label="Actor" placeholder="name@example.com" />
           <Input id="audit-start" name="startDate" label="From" type="datetime-local" />
           <Input id="audit-end" name="endDate" label="Until" type="datetime-local" />
           <Button type="submit" variant="outline">
@@ -197,10 +248,11 @@ export default function LogSettings({ settings }) {
                     "Time",
                     "Action",
                     "Actor",
+                    "Actor ID",
                     "Role",
                     "Target",
                     "Result",
-                    "Peer IP",
+                    "Client IP",
                     "Changed fields",
                   ].map((h) => (
                     <th className="px-3 py-2 font-medium text-text-subtle" scope="col" key={h}>
@@ -216,10 +268,11 @@ export default function LogSettings({ settings }) {
                       new Date(r.timestamp).toLocaleString(),
                       r.action,
                       r.actor,
+                      r.actorId,
                       r.actorRole,
-                      r.target,
-                      r.result,
-                      r.ip,
+                      [r.detail.name, r.target].filter(Boolean).join(" · "),
+                      resultLabels[r.result] ?? r.result,
+                      r.detail.clientIp ? `${r.detail.clientIp} (via ${r.ip})` : r.ip,
                       r.detail.fields?.join(", "),
                     ].map((v, i) => (
                       <td className="px-3 py-2" key={i}>

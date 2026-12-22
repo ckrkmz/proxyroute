@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicProviderNode, isMaskedUrl } from "@/lib/secretMasking.js";
 import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
@@ -31,7 +33,7 @@ export async function GET() {
 }
 
 // POST /api/provider-nodes - Create provider node
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const { name, prefix, apiType, baseUrl, type } = body;
@@ -69,6 +71,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
+      describeAudit(request, { target: node.id });
       return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
@@ -87,6 +90,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
+      describeAudit(request, { target: node.id });
       return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
@@ -106,6 +110,7 @@ export async function POST(request) {
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
       });
+      describeAudit(request, { target: node.id });
       return NextResponse.json({ node: publicProviderNode(node) }, { status: 201 });
     }
 
@@ -117,3 +122,5 @@ export async function POST(request) {
     return NextResponse.json({ error: "Failed to create provider node" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("provider-node.create", postHandler);

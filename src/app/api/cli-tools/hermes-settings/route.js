@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
 import { promisify } from "util";
@@ -192,7 +193,7 @@ const applyToAllProfiles = async ({ normalizedBaseUrl, apiKey, model }) => {
   });
 };
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const { baseUrl, apiKey, model, selections, audio } = body;
@@ -273,7 +274,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     let body = null;
     if (request && typeof request.json === "function") {
@@ -355,3 +356,6 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to reset hermes settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "hermes" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "hermes" });

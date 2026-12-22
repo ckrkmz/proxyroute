@@ -26,7 +26,8 @@ vi.mock("@/lib/db/helpers/configurationBackup", async original => ({
 vi.mock("@/lib/db/repos/configurationSummary", () => ({ exportConfigurationSummary: vi.fn() }));
 vi.mock("@/lib/network/outboundProxy", () => ({ applyOutboundProxyEnv: vi.fn() }));
 vi.mock("@/lib/diskSpace", () => ({ getDiskSpace: vi.fn() }));
-vi.mock("@/lib/observability/audit.js", () => ({ audit: vi.fn(), auditActor: vi.fn() }));
+vi.mock("@/lib/observability/audit.js", () => ({ audit: vi.fn(), auditActor: vi.fn(), describeAudit: vi.fn(),
+  beginAudit: async () => ({}), finishAudit: async () => {} }));
 
 const repo = {
   inbox: vi.fn(), markRead: vi.fn(), channel: vi.fn(), deleteChannel: vi.fn(), insertChannel: vi.fn(),

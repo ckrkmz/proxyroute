@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { DATA_DIR } from "@/lib/dataDir";
 import { getSettings } from "@/lib/localDb";
+import { ensureAudit, sessionActor } from "@/lib/observability/audit";
 import { getDashboardSessionPolicy } from "./dashboardSessionPolicy.js";
 import { isLiveSession, registerSession, removeSession, touchSession } from "./dashboardSessionStore.js";
 
@@ -106,6 +107,8 @@ export async function setDashboardAuthCookie(cookieStore, request, claims, setti
   const policy = getDashboardSessionPolicy();
   const options = dashboardCookieOptions(request, policy.absoluteSeconds);
   const previous = cookieStore.get("auth_token")?.value;
+  // No session without a record of who received it. The sign-in route stores the outcome.
+  await ensureAudit(request, "login", { identity: sessionActor(claims) });
   const token = await createDashboardAuthToken(claims, settings, policy);
   if (previous) await revokeDashboardAuthToken(previous);
   cookieStore.set("auth_token", token, options);
@@ -165,6 +168,7 @@ export async function hasFreshDashboardAuth(request, session) {
 export async function setDashboardReauthCookie(cookieStore, request, sid, authTime = nowSec()) {
   const seconds = getDashboardSessionPolicy().reauthSeconds;
   const options = dashboardCookieOptions(request, seconds);
+  await ensureAudit(request, "session.reauth");
   const proof = await signedReauth({ sid, authTime }, REAUTH_AUDIENCE, nowSec(), seconds);
   cookieStore.set(DASHBOARD_REAUTH_COOKIE, proof, options);
 }

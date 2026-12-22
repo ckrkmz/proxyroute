@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { KeyConnectionError } from "@/lib/db/index.js";
 import { hasValidCliToken, requireDashboardAdmin } from "@/dashboardGuard";
 import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
@@ -24,7 +25,7 @@ export async function GET(request, { params }) {
 }
 
 // PUT /api/keys/[id] - Update key
-export async function PUT(request, { params }) {
+async function putHandler(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -75,7 +76,7 @@ export async function PUT(request, { params }) {
 }
 
 // DELETE /api/keys/[id] - Delete API key
-export async function DELETE(request, { params }) {
+async function deleteHandler(request, { params }) {
   try {
     const denied = await requireSensitiveKeyAccess(request);
     if (denied) return denied;
@@ -92,3 +93,6 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({ error: "Failed to delete key" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("key.update", putHandler);
+export const DELETE = withAudit("key.delete", deleteHandler);

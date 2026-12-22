@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { findPython310, getInstalledHeadroomExtras, HEADROOM_COMPRESSION_EXTRAS } from "@/lib/headroom/detect";
 import { installHeadroomExtras, uninstallHeadroomExtras, getInstallLogTail } from "@/lib/headroom/process";
@@ -21,7 +22,7 @@ export async function GET(req) {
   }
 }
 
-export async function POST(req) {
+async function postHandler(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const requested = Array.isArray(body?.extras) ? body.extras : [];
@@ -33,7 +34,7 @@ export async function POST(req) {
   }
 }
 
-export async function DELETE(req) {
+async function deleteHandler(req) {
   try {
     const body = await req.json().catch(() => ({}));
     const requested = Array.isArray(body?.extras) ? body.extras : [];
@@ -44,3 +45,6 @@ export async function DELETE(req) {
     return NextResponse.json({ error: error.message, code: error.code || null }, { status });
   }
 }
+
+export const POST = withAudit("headroom.extras.install", postHandler);
+export const DELETE = withAudit("headroom.extras.remove", deleteHandler);

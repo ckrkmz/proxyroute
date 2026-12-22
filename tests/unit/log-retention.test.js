@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDiskLevel } from "@/lib/diskSpace";
-import { cleanLogs, DAY_MS, maxLogRetentionDays, startLogMaintenance, validRetention } from "@/lib/db/logRetention";
+import {
+  AUDIT_RETENTION_KEY, auditRetention, cleanLogs, DAY_MS, maxLogRetentionDays, startLogMaintenance, validAuditRetention, validRetention,
+} from "@/lib/db/logRetention";
 import initial from "@/lib/db/migrations/001-initial";
 import bodyExpiry from "@/lib/db/migrations/013-request-body-expiry-index";
 import { getBudgetBalance } from "@/lib/db/repos/budgetLedger";
@@ -54,13 +56,42 @@ describe("log retention", () => {
     expect(db.all("SELECT requestId FROM usageHistory ORDER BY id").map(r => r.requestId)).toEqual(["boundary", "fresh"]);
     expect(db.all("SELECT dateKey FROM usageDaily ORDER BY dateKey").map(r => r.dateKey)).toEqual([day(cutoff), day(now - DAY_MS)]);
     expect(db.all("SELECT id FROM requestDetails ORDER BY id").map(r => r.id)).toEqual(["boundary", "fresh"]);
-    expect(db.all("SELECT action FROM auditLog ORDER BY id").map(r => r.action)).toEqual(["boundary", "fresh"]);
+    expect(db.all("SELECT action FROM auditLog ORDER BY id").map(r => r.action)).toEqual(["stale", "boundary", "fresh"]);
     expect(mergeWithDefaults({ auditRetentionDays: stored }).auditRetentionDays).toBe(90);
   });
 
   it("accepts only integer writes from 1 to 90 and clamps old numeric settings on read", () => {
     expect([0, 1, 90, 91, "12", 1.5].map(validRetention)).toEqual([false, true, true, false, false, false]);
     expect(mergeWithDefaults({ auditRetentionDays: 0 }).auditRetentionDays).toBe(1);
+  });
+
+  describe("audit log", () => {
+    const actions = () => db.all("SELECT action FROM auditLog ORDER BY id").map(r => r.action);
+    const store = data => db.run("INSERT OR REPLACE INTO settings VALUES (1, ?)", [JSON.stringify(data)]);
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("keeps a year by default, independently of usage retention", () => {
+      seedUsage("expired", now - 366 * DAY_MS);
+      seedUsage("kept", now - 364 * DAY_MS);
+      cleanLogs(db, now);
+      expect(actions()).toEqual(["kept"]);
+      expect(auditRetention(db)).toEqual({ days: 365, min: 30, max: 3650 });
+    });
+
+    it("respects a shorter period chosen in an earlier release, down to 30 days", () => {
+      store({ auditRetentionDays: 60 });
+      expect(auditRetention(db).days).toBe(60);
+      store({ auditRetentionDays: 1 });
+      expect(auditRetention(db).days).toBe(30);
+      db.run("INSERT INTO _meta(key, value) VALUES (?, '200')", [AUDIT_RETENTION_KEY]);
+      expect(auditRetention(db).days).toBe(200);
+      expect([29, 30, 3650, 3651, "90", 1.5].map(validAuditRetention)).toEqual([false, true, true, false, false, false]);
+    });
+
+    it("never exceeds a ceiling set by the operator", () => {
+      vi.stubEnv("LOG_RETENTION_MAX_DAYS", "14");
+      expect(auditRetention(db)).toEqual({ days: 14, min: 14, max: 14 });
+    });
   });
 
   describe("LOG_RETENTION_MAX_DAYS", () => {
@@ -91,7 +122,7 @@ describe("log retention", () => {
       seedUsage("old", now - 180 * DAY_MS);
       seedUsage("stale", now - 201 * DAY_MS);
       cleanLogs(db, now);
-      expect(db.all("SELECT action FROM auditLog ORDER BY id").map(r => r.action)).toEqual(["old"]);
+      expect(db.all("SELECT requestId FROM usageHistory ORDER BY id").map(r => r.requestId)).toEqual(["old"]);
     });
 
     it("lowers the default and clamps stored values when the ceiling is below 90", () => {

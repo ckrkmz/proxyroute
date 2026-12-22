@@ -32,11 +32,48 @@ The accepted duration is an integer from 1 to 1440 minutes. `DELETE /api/setting
 
 Captured bodies pass redaction before they enter the write queue, and the database setting and expiry are checked again at write time. Redaction is best effort and personal information may remain. The ordinary request-detail list does not reveal captured bodies. Expired body data is cleaned at startup and periodically; clearing a row is not forensic erasure of SQLite pages or external copies.
 
-`auditRetentionDays` controls retention for usage history, daily aggregates, request details and audit records. The default is 90 days. `LOG_RETENTION_MAX_DAYS` can change the permitted upper bound; the cleanup job is bounded and does not delete budget reservations or quota counters. Review `src/lib/db/logRetention.js` before changing retention.
+`auditRetentionDays` controls retention for usage history, daily aggregates and request details. Audit records have [their own retention](#retention). The default is 90 days. `LOG_RETENTION_MAX_DAYS` can change the permitted upper bound; the cleanup job is bounded and does not delete budget reservations or quota counters. Review `src/lib/db/logRetention.js` before changing retention.
 
-## Audit trail and disk pressure
+## Audit trail
 
-Audit records cover authentication and session actions, key and provider management, settings, debug mode and data transfer. Settings events record field names rather than their values. The administrator-only `GET /api/audit-log` supports time, action and pagination filters. Audit history is not included in JSON export.
+Every dashboard operation that changes configuration, access, credentials or a managed service is recorded, along with sign-ins, sign-outs, key disclosure, and backup export and import. `tests/unit/route-matrix.test.js` fails when a write route is neither recorded nor listed with a reason in `src/lib/authz/auditExemptions.js`. Probes, conversions and changes to the caller's own view are exempt. Reads, inference requests and changes made directly on the host (files, SQLite, scripts) are not covered.
+
+### Who
+
+| Sign-in | `actor` | `actorId` |
+| --- | --- | --- |
+| OIDC | `oidc:` and the email. ` (unverified)` follows if the provider did not verify it. | `sub` claim |
+| SAML | `saml:` and the email | Name ID, or the signed email if the Name ID is transient |
+| Password | `password-admin` | None: everyone who knows the password shares this identity |
+| Host CLI, login disabled | `cli`, `open-dashboard` | None |
+
+SSO identities are stored in full. An audit entry has to answer who made a change, and a masked address such as `a***@***` cannot. The exposure is limited in other ways: only administrators can read the log, it holds the identities of dashboard users rather than API clients, entries expire, and setting values, names in free text and secrets are never stored. Treat the email as a label and `actorId` as the identity, because emails can change or be reassigned. Entries written by earlier releases keep the masked form. Inform dashboard users about this processing where your privacy rules require it. Use SSO accounts when changes must be attributable to one person.
+
+`ip` is the verified TCP peer supplied by `custom-server.js`. When a trusted proxy forwarded the request, `detail.clientIp` holds the client address resolved through `TRUSTED_PROXIES`. Without the server's authenticated peer metadata, neither is recorded.
+
+### When recording fails
+
+The entry is stored with the result `started` before the operation runs, and completed with `success` or `failure` afterwards. If it cannot be stored, the operation does not run and the API returns `503` with the code `audit_unavailable`. Provider account changes and their entries are saved in one transaction. Sign-in does not issue a session without an entry.
+
+Actions that reduce exposure still run without an entry, with a warning on the console: signing out, revoking sessions, ending body capture, and stopping a tunnel, the MITM server, a sidecar or the application.
+
+An entry that stays `started` means the outcome is unknown, for example after a crash. **Settings → Security** asks for a review if any entry from the last 24 hours is still open after 15 minutes. A completed entry is not rewritten by the application.
+
+### Retention
+
+The audit log has its own retention, 365 days by default and at least 30, set in **Settings → Observability** or with `PATCH /api/audit-log` and `{"retentionDays":180}`. The change is itself recorded. General settings and configuration imports cannot change it, so shortening usage retention does not erase the audit log. If an earlier release was set to keep logs for less than 90 days, the audit log follows that period, but not below 30 days, until audit retention is set or usage retention is next changed. A `LOG_RETENTION_MAX_DAYS` set by the operator caps it, even below 30.
+
+### Copies outside the database
+
+An administrator of the host can edit SQLite. To keep a copy they cannot change, set `AUDIT_LOG_STDOUT=true` and send the service output to a separate system through journald, a Docker logging driver or a SIEM agent. Each completed event is one line:
+
+```json
+{"type":"proxyroute.audit","timestamp":"2026-12-01T09:30:00.000Z","actorRole":"admin","actor":"oidc:ada@example.com","actorId":"00u1a2b3","action":"combo.update","target":"5f0c…","result":"success","ip":"127.0.0.1","detail":{"fields":["models"],"name":"team","clientIp":"203.0.113.9"}}
+```
+
+The copy is off by default because these lines contain personal data and leave the retention controls above. An event is printed even if its outcome could not be stored in SQLite; entries that never finish are visible only in the database.
+
+## Disk pressure
 
 Disk-space monitoring can warn administrators and remove captured bodies early under severe pressure. Deleting records does not necessarily shrink the SQLite file immediately. Ensure adequate capacity and back up securely; do not rely on cleanup as a substitute for capacity monitoring.
 
@@ -52,7 +89,7 @@ The debug endpoint returns `debugBodyLoggingUntil` in UTC. Queued body data is w
 
 | Setting | Behavior |
 | --- | --- |
-| `auditRetentionDays` | Applies to usage history, daily usage totals, request details and audit records. |
+| `auditRetentionDays` | Applies to usage history, daily usage totals and request details. |
 | Default | 90 days, subject to a lower configured ceiling. |
 | `LOG_RETENTION_MAX_DAYS` | Sets the permitted maximum from 1 through 3650 days; invalid input falls back to 90. |
 | Background cleanup | Runs in bounded batches; budget reservations and request quota counters are outside this cleanup. |
@@ -64,15 +101,13 @@ Raising the ceiling does not automatically extend the default retention. Reducin
 
 The administrator disk-space endpoint is `GET /api/settings/database/disk-space`. The warning level is below 15% available or 2 GiB available; critical is below 5% or 512 MiB. At critical level the maintenance job removes stored debug bodies even if their normal expiry has not yet passed. SQLite may reuse pages without shrinking its file immediately.
 
-An authorized administrator can filter the audit trail by action, dates and page. Example request target:
+An authorized administrator can filter the audit trail by action, actor, dates and page. `actor` matches part of the actor or an exact `actorId`. Example request target:
 
 ```text
 /api/audit-log?startDate=2026-11-01T00:00:00Z&endDate=2026-12-01T00:00:00Z&action=key.rotate&page=1&pageSize=25
 ```
 
-The date boundaries are inclusive; results are ordered newest first with the ID as a tie-breaker. Page size is 1–100. JSON configuration export does not carry the audit history, and import preserves the local history. If an audit insert fails, the application emits a warning rather than changing the underlying action's result. Review the response and protection of the audit store independently of the action itself.
-
-The audit IP uses the verified TCP peer supplied by `custom-server.js`; it does not blindly trust an `X-Forwarded-For` header as the audit address. Behind a local reverse proxy the recorded peer can therefore be the proxy. A request lacking the server's authenticated peer metadata has no verified peer address.
+The date boundaries are inclusive; results are ordered newest first with the ID as a tie-breaker. Page size is 1–100. JSON configuration export does not carry the audit history, and import preserves the local history.
 
 ## Historical Test Failures
 

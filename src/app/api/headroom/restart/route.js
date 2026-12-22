@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import { restartHeadroomProxy } from "@/lib/headroom/process";
@@ -5,7 +6,7 @@ import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 
 export const dynamic = "force-dynamic";
 
-export async function POST() {
+async function postHandler() {
   try {
     const settings = await getSettings();
     const url = settings.headroomUrl || DEFAULT_HEADROOM_URL;
@@ -20,3 +21,5 @@ export async function POST() {
     return NextResponse.json({ error: error.message, code: error.code || null }, { status });
   }
 }
+
+export const POST = withAudit("headroom.restart", postHandler);

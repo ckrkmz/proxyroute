@@ -1,9 +1,10 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { audit, auditActor } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
 import { INITIAL_PASSWORD_FILE, resetDashboardPassword } from "@/lib/auth/dashboardPassword";
 
 // Local-only (enforced by dashboardGuard). The password stays on the host.
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const identity = await auditActor(request);
     await resetDashboardPassword();
@@ -13,3 +14,5 @@ export async function POST(request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
+
+export const POST = withAudit("password.change", postHandler);

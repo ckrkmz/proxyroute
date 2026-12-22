@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
 import { NextResponse } from "next/server";
@@ -124,7 +125,7 @@ export async function GET() {
 }
 
 // POST - Backup old fields and write new settings
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { env, exaMcpEnabled, autoCompactWindow } = await request.json();
     
@@ -217,7 +218,7 @@ const RESET_ENV_KEYS = [
 ];
 
 // DELETE - Reset settings (remove env fields)
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const settingsPath = getClaudeSettingsPath();
 
@@ -266,3 +267,6 @@ export async function DELETE() {
     );
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "claude" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "claude" });

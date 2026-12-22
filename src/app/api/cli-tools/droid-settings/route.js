@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
@@ -69,7 +70,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, model, models, activeModel } = await request.json();
     const requested = Array.isArray(models) ? [...models] : [model];
@@ -113,7 +114,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const settings = await readSettings();
     if (settings?.customModels?.some(isManaged)) {
@@ -126,3 +127,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset droid settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "droid" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "droid" });

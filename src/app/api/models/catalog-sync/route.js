@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import fs from "node:fs";
 import { getSyncState, syncModelCatalog } from "@/lib/modelCatalog/sync.js";
@@ -23,7 +24,7 @@ export async function GET() {
 }
 
 // POST /api/models/catalog-sync - Run a sync now instead of waiting for the timer
-export async function POST(request) {
+async function postHandler(request) {
   const denied = await requireDashboardAdmin(request);
   if (denied) return denied;
   const result = await syncModelCatalog();
@@ -32,3 +33,5 @@ export async function POST(request) {
   }
   return NextResponse.json({ success: true, result });
 }
+
+export const POST = withAudit("model.catalog.sync", postHandler);

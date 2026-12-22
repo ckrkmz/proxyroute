@@ -66,7 +66,7 @@ The dashboard hides administrative controls, but server-side checks are the secu
 
 ## SSO mapping
 
-`ssoAdminEmails` uses normalized exact email matches. For OIDC, administrator email mapping requires `email_verified` to be true in the validated identity token. `ssoAdminGroups` uses exact group matches from validated identity claims; group membership can grant the role independently of email. Empty administrator mappings do not grant SSO administrators. Configure and test an administrative recovery path before enforcing SSO.
+`ssoAdminEmails` uses normalized exact email matches. For OIDC, administrator email mapping requires `email_verified` to be true in the validated identity token. `ssoAdminGroups` uses exact group matches from validated identity claims; group membership can grant the role independently of email. Empty administrator mappings do not grant SSO administrators. Other SSO users need a match in `ssoAllowedEmails`, `ssoAllowedDomains` or `ssoAllowedGroups` to receive the viewer role; otherwise sign-in is refused, unless `ssoAccess` is `anyone`. Configure and test an administrative recovery path before enforcing SSO.
 
 ## Viewer API examples
 
