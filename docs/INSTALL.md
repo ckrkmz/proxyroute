@@ -10,6 +10,8 @@ The installer targets x86-64 Linux with systemd, glibc 2.28+, Python 3.9+, OpenS
 
 The service runs as `proxyroute`, listens on `127.0.0.1:20128`, and keeps application files under `/opt/proxyroute`, persistent data in `/opt/proxyroute_data` and random secrets in root-only `/etc/proxyroute.env`. Use an [SSH tunnel](#first-sign-in-on-a-remote-host-or-in-docker) for a remote server. Read the first password locally with `sudo cat /opt/proxyroute_data/initial-password`, change it at the dashboard, connect a provider and create a gateway key. Re-running a completed installation does not regenerate credentials.
 
+To open the dashboard and API to a team over HTTPS, use the [team server guide](TEAM_SERVER.md). It adds `--publish` to the same command.
+
 ## Updating an existing installation
 
 - **Linux service with signed updater:** choose **Update now** or run `sudo update`. Check first with `sudo update --check`. Keep the original service, data directory, secrets and updater. The [1.1.1 Nginx migration](#public-api-limits) needs one host helper refresh on old public installations. Application updates do not replace the host's Node.js runtime or updater; maintain those separately.
@@ -417,10 +419,12 @@ minutes, recovery-code use, disabling verification and public policy changes.
 Configure channels under Notifications. Alerts group repeated events and
 resolve after ten quiet minutes; review the audit log for individual events.
 
-### Private networks only
+### Dashboard and API behind one proxy
 
-The general proxy examples below can serve the dashboard. Never use them as
-the public ingress. Leave `PROXYROUTE_PUBLIC_HOST` unset for this topology.
+These examples serve the dashboard and the API at the same address. Before you
+open them to the internet, follow the [team server guide](TEAM_SERVER.md): turn
+on two-step verification and keep the application port closed. Leave
+`PROXYROUTE_PUBLIC_HOST` unset for this topology.
 
 Bind the application to loopback when a local reverse proxy handles external traffic. Only loopback proxy peers are trusted by default; configure `TRUSTED_PROXIES` with the exact proxy IPs or CIDRs for other trusted hops. The proxy must overwrite or safely append the observed client address in `X-Forwarded-For`, or overwrite `X-Real-IP` with it. The custom server discards untrusted forwarding information and derives a client address using trusted hops. With `tunnelDashboardAccess` disabled, proxied dashboard pages and dashboard APIs are blocked, except `/api/health`; plan administration access accordingly. Configure HTTPS and secure cookies for remote access; see [configuration](CONFIGURATION.md).
 
@@ -436,9 +440,14 @@ server {
     server_name example.com;
     ssl_certificate <certificate-file>;
     ssl_certificate_key <private-key-file>;
+    client_max_body_size 128m;
 
     location / {
         proxy_pass http://127.0.0.1:20128;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_set_header Connection "";
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Host $http_host;
         proxy_set_header X-Forwarded-Proto https;
@@ -448,7 +457,7 @@ server {
 }
 ```
 
-Configure certificates and an HTTP-to-HTTPS redirect separately. Do not use this direct-edge header policy unchanged behind another load balancer.
+The Nginx defaults reject requests over 1 MiB and close a stream after 60 silent seconds, so keep the size and timeout lines. Configure certificates and an HTTP-to-HTTPS redirect separately. Do not use this direct-edge header policy unchanged behind another load balancer.
 
 ### Caddy
 
@@ -492,7 +501,7 @@ To uninstall, stop and disable `proxyroute.service` and, if installed, `proxyrou
 | Password not found | Confirm the actual `DATA_DIR` and service user; check whether `INITIAL_PASSWORD` was set and whether a prior password already exists. The CLI Settings menu can reset the password and create a new one-time file; see [administration](ADMINISTRATION.md). |
 | "The initial password must be changed before remote access" | Change it through an SSH tunnel, or run the container setup command (Docker); see [First sign-in on a remote host or in Docker](#first-sign-in-on-a-remote-host-or-in-docker). |
 | Provider browser sign-in keeps waiting on a remote host | Use the paste-token or API key path; see [Provider sign-in on a remote host](#provider-sign-in-on-a-remote-host). |
-| Dashboard returns 403 behind a proxy | Check `tunnelDashboardAccess` and proxy trust configuration. |
+| Dashboard returns 403 behind a proxy | Check `tunnelDashboardAccess` and [proxy trust](TEAM_SERVER.md#check-the-setup). |
 | Dashboard writes fail with origin error | Verify the browser origin, external host and scheme, and trusted `X-Forwarded-Host` and `X-Forwarded-Proto`. Do not disable origin protection as a workaround. |
 | Update signature or checksum fails | Stop; do not install. Independently verify the signer, version and matching assets, then inspect the updater journal. |
 | Dashboard update does not start | Check `proxyroute-update.path`, its watched path, and the updater's `DATA_DIR` and service settings. |

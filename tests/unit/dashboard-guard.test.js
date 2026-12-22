@@ -283,6 +283,20 @@ describe("dashboard write origins", () => {
     else expect(result).toMatchObject({ status, body: { error: "Invalid dashboard request origin" } });
   });
 
+  it.each([
+    [{ "x-pr-via-proxy": "1", "x-pr-socket-ip": "10.0.0.6", "x-pr-real-ip": "10.0.0.6" }, /does not trust the reverse proxy yet/],
+    [{ "x-pr-via-proxy": "1", "x-pr-socket-ip": "127.0.0.1", "x-pr-real-ip": "203.0.113.4", "x-forwarded-proto": "http" }, /does not report HTTPS/],
+    [{ host: "127.0.0.1:20128", "x-pr-socket-ip": "127.0.0.1", "x-pr-real-ip": "127.0.0.1" }, /does not forward the original host/],
+    [{ "x-pr-via-proxy": "1", "x-pr-socket-ip": "127.0.0.1", "x-pr-real-ip": "203.0.113.4", "x-forwarded-proto": "https",
+      origin: sibling }, /^Invalid dashboard request origin$/],
+  ])("explains a sign-in refused because of a proxy setting (%j)", async (headers, message) => {
+    const attempt = write("/api/auth/login", { origin, "x-pr-peer-token": PEER_TOKEN, ...headers }, false);
+    const result = await proxy(attempt);
+    expect(result.status).toBe(403);
+    expect(result.body.error).toMatch(message);
+    expect(result.body.error).not.toContain("10.0.0.6");
+  });
+
   it("still requires a credential for version updates when login is disabled", async () => {
     mocks.getSettings.mockResolvedValue({ requireLogin: false, baseUrl: origin });
     expect(await proxy(write("/api/version/update", { origin }, false))).toMatchObject({ status: 401 });

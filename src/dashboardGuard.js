@@ -61,6 +61,26 @@ function hasTrustedProxyPeer(request) {
     .isTrusted(request.headers.get("x-pr-socket-ip"));
 }
 
+// Explain a rejected sign-in or change that a proxy setting causes. A cross-site
+// request behind a correct proxy keeps the generic message.
+export function proxyProblem(request) {
+  if (!hasTrustedPeerHeaders(request)) return null;
+  if (!request.headers.get("x-pr-via-proxy")) {
+    const origin = httpOrigin(request.headers.get("origin"));
+    if (!isLoopbackPeer(request) || !origin || !isLoopbackHostname(request.headers.get("host")) ||
+        isLoopbackHostname(new URL(origin).host)) return null;
+    trustedProxies.observeMissingHeaders();
+    return "The reverse proxy does not forward the original host and client address. " +
+      "Set the Host, X-Forwarded-For and X-Forwarded-Proto headers in the proxy.";
+  }
+  if (!hasTrustedProxyPeer(request)) {
+    return "This server does not trust the reverse proxy yet. Add the proxy address to TRUSTED_PROXIES " +
+      "and restart ProxyRoute. The server log shows the address.";
+  }
+  return request.headers.get("x-forwarded-proto") === "https" ? null :
+    "The reverse proxy does not report HTTPS. Open the https:// address and set X-Forwarded-Proto in the proxy.";
+}
+
 function parseHost(host, protocol = "http:") {
   if (!host || /[/\\?#@,%\s]/.test(host)) return null;
   try { return new URL(`${protocol}//${host}`); } catch { return null; }
@@ -370,7 +390,7 @@ export async function proxy(request) {
   let deniedOrigin = null;
   if (dashboardApi && DASHBOARD_WRITE_METHODS.has(request.method) && !IDP_CALLBACK_PATHS.has(pathname) &&
       !allowsDashboardWriteOrigin(request, Boolean(session), settings) && !await hasValidCliToken(request)) {
-    deniedOrigin = NextResponse.json({ error: "Invalid dashboard request origin" }, { status: 403 });
+    deniedOrigin = NextResponse.json({ error: proxyProblem(request) ?? "Invalid dashboard request origin" }, { status: 403 });
   }
   if (session && deniedOrigin) return deniedOrigin;
   if (session?.mustChangePassword) {

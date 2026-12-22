@@ -135,6 +135,62 @@ class Install(unittest.TestCase):
         for path in [a.APP, a.CACHE, a.DATA, a.ENV, a.DEFAULTS, *a.FILES.values()]:
             self.assertFalse(path.exists(), path)
 
+    def test_publish(self):
+        a = self.app
+        for value in ("10.0.0.1", "127.0.0.1", "2606:4700::1", "localhost", "https://ai.example.com", "ai.example.com/x",
+                      "AI.example.com", "ai.example.com {", "ai.example.com\nimport /etc/passwd", "-a.example.com"):
+            with self.assertRaises(RuntimeError, msg=value):
+                a.public_host(value)
+        self.assertEqual(a.public_host("ai.example.com"), ("ai.example.com", False))
+        self.assertEqual(a.public_host("8.8.8.8"), ("8.8.8.8", True))
+        self.assertIn("profile shortlived", a.web_config("8.8.8.8", True))
+        self.assertNotIn("shortlived", a.web_config("ai.example.com", False))
+
+        a.install(publishing=True)
+        self.assertNotIn("ssh", self.output.getvalue())
+        keep = {p: p.read_bytes() for p in (a.ENV, a.UNIT, a.DEFAULTS)}
+        with patch.object(a, "fetch_caddy", return_value=b"caddy 1"):
+            a.check_publish("8.8.8.8", True)
+            a.install_web(a.web_config("8.8.8.8", True))
+        self.assertIn(["systemctl", "restart", a.WEB_UNIT.name], self.commands)
+        self.assertEqual((a.WEB_APP / "caddy").stat().st_mode & 0o777, 0o755)
+        a.check_publish("8.8.8.8", True)
+        with patch.object(a, "fetch_caddy", return_value=b"caddy 2"):
+            a.refresh_web()
+            self.assertEqual((a.WEB_APP / "caddy").read_bytes(), b"caddy 2")
+        before = a.WEB_CONFIG.read_bytes()
+        original = subprocess.run
+
+        def reject_restart(args, **kwargs):
+            if args[:2] == ("systemctl", "restart"):
+                raise subprocess.CalledProcessError(1, args)
+            return original(args, **kwargs)
+
+        with patch.object(a, "fetch_caddy", return_value=b"caddy 3"), patch.object(subprocess, "run", reject_restart), \
+                self.assertRaisesRegex(RuntimeError, "Previous files restored"):
+            a.install_web(a.web_config("ai.example.com", False))
+        self.assertEqual(a.WEB_CONFIG.read_bytes(), before)
+        self.assertEqual((a.WEB_APP / "caddy").read_bytes(), b"caddy 2")
+        a.WEB_CONFIG.write_text("custom")
+        with self.assertRaisesRegex(RuntimeError, "local changes"):
+            a.check_publish("8.8.8.8", True)
+        a.refresh_web()
+        self.assertEqual(a.WEB_CONFIG.read_text(), "custom")
+        self.assertEqual({p: p.read_bytes() for p in keep}, keep)
+
+    def test_publish_refuses_custom_hosts(self):
+        a = self.app
+        a.install()
+        stock = a.ENV.read_text()
+        for change, message in (("PROXYROUTE_PUBLIC_HOST=api.example.com\n", "API only"), ("HOSTNAME=0.0.0.0\n", "Custom HOSTNAME")):
+            a.ENV.write_text(stock + change)
+            with self.assertRaisesRegex(RuntimeError, message):
+                a.check_publish("8.8.8.8", True)
+        a.ENV.write_text(stock)
+        (a.APP / ".installed").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Not a managed"):
+            a.check_publish("8.8.8.8", True)
+
     def test_failed_download(self):
         a = self.app
         a.fetch_node.side_effect = RuntimeError("bad checksum")

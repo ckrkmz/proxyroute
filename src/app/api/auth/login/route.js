@@ -11,7 +11,7 @@ import { isOidcConfigured } from "@/lib/auth/oidc";
 import { isSamlConfigured } from "@/lib/auth/saml.js";
 import { activeSsoType } from "@/lib/auth/activeSsoType.js";
 import { checkLock, reserveLoginAttempt, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
-import { isLocalPasswordSetup, requireDashboardIngress } from "@/dashboardGuard";
+import { isLocalPasswordSetup, proxyProblem, requireDashboardIngress } from "@/dashboardGuard";
 
 const RESET_HINT = "Forgot password? Use ProxyRoute CLI → Settings → Reset Password, then read initial-password in the data directory.";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
@@ -48,7 +48,7 @@ async function postHandler(request) {
     }
 
     if (!dashboardCookieTransport(request)) {
-      return NextResponse.json({ error: "Dashboard sign-in requires HTTPS or a direct localhost connection." },
+      return NextResponse.json({ error: proxyProblem(request) ?? "Dashboard sign-in requires HTTPS or a direct localhost connection." },
         { status: 403, headers: NO_STORE_HEADERS });
     }
 

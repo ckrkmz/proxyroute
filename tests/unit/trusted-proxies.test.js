@@ -1,7 +1,33 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import proxies from "../../trusted-proxies.cjs";
 
 const { isLoopbackIp, normalizeIp, parseTrustedProxies, resolveClientIp } = proxies;
+
+describe("proxy evidence", () => {
+  afterEach(() => { delete globalThis.__prProxyEvidence; vi.restoreAllMocks(); });
+
+  it("names only private addresses, logs each peer once and ignores trusted peers", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const trusted = parseTrustedProxies("10.0.0.5");
+    proxies.observePeer("10.0.0.5", true, trusted, 1);
+    proxies.observePeer("127.0.0.1", true, trusted, 1);
+    proxies.observePeer("10.0.0.6", false, trusted, 1);
+    expect(proxies.proxyEvidence()).toMatchObject({ logged: {} });
+    expect(proxies.proxyEvidence().direct ?? proxies.proxyEvidence().untrusted).toBeUndefined();
+    for (let i = 0; i < 3; i++) proxies.observePeer("::ffff:10.0.0.6", true, trusted, 2);
+    expect(proxies.proxyEvidence().untrusted).toEqual({ at: 2, ip: "10.0.0.6" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    proxies.observePeer("203.0.113.9", true, trusted, 3);
+    expect(proxies.proxyEvidence()).toMatchObject({ untrusted: { at: 3, ip: null }, direct: { at: 3 } });
+    for (let i = 0; i < 40; i++) proxies.observePeer(`203.0.113.${i + 10}`, true, trusted, 4);
+    expect(warn).toHaveBeenCalledTimes(9);
+  });
+
+  it("recognizes lists that trust most of the internet", () => {
+    for (const list of ["0.0.0.0/0", "10.0.0.1, ::/0", "128.0.0.0/1"]) expect(proxies.trustsAnyone(list)).toBe(true);
+    for (const list of ["", "10.0.0.0/8", "104.16.0.0/13, 2606:4700::/32", "::1"]) expect(proxies.trustsAnyone(list)).toBe(false);
+  });
+});
 
 describe("trusted proxy resolution", () => {
   it("matches exact and CIDR entries for both families, including mapped IPv4", () => {
