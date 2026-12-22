@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.8
+
+- Open a server to your team with one command: `--publish` followed by a domain name or public IPv4 address installs ProxyRoute if needed and serves the dashboard and API over HTTPS with automatic certificate renewal. The application port stays on loopback. See the [team server guide](docs/TEAM_SERVER.md).
+- Explain sign-in failures that a reverse proxy causes: an untrusted proxy, missing forwarding headers or missing HTTPS. The server log names the untrusted address.
+- Add Security Center checks for the reverse proxy, `TRUSTED_PROXIES` and direct access to the application port.
+- Fix the Nginx example in the installation guide. It held back streamed responses, rejected requests over 1 MiB and closed streams after 60 silent seconds. **If you copied it, update your configuration.** Streamed responses now also ask Nginx not to buffer them.
+
 ## 1.1.7
 
 - Copy the database before every signed update and restore it with the previous package if the new release fails after changing the schema. Updates stop before any change if the copy, its space or key check, the rollback package or the service's Node.js is not usable. **Hosts installed with 1.1.1 to 1.1.6 need a one-time [updater refresh](docs/INSTALL.md#refresh-the-host-updater)**; Profile → Security shows whether it is due.
