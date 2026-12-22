@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
 import { createRelaySecret, toProxyPoolResponse } from "@/lib/network/relayAuth.js";
@@ -25,7 +27,7 @@ async function readError(res, fallback) {
 }
 
 // POST /api/proxy-pools/netlify-deploy
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const netlifyToken = body.netlifyToken?.trim?.() ?? body.netlifyToken;
@@ -143,9 +145,12 @@ export async function POST(request) {
       strictProxy: false,
     });
 
+    describeAudit(request, { target: proxyPool.id });
     return NextResponse.json({ proxyPool: toProxyPoolResponse(proxyPool), deployUrl: relayUrl }, { status: 201 });
   } catch (error) {
     console.log("Error deploying Netlify relay:", error);
     return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("proxy-pool.deploy", postHandler, { target: "netlify" });

@@ -1,9 +1,10 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { disableTailscale } from "@/lib/tunnel";
 import { getSettings } from "@/lib/localDb";
 import { configureTunnelMonitoring } from "@/shared/services/initializeApp";
 
-export async function POST() {
+async function postHandler() {
   try {
     const result = await disableTailscale();
     getSettings()
@@ -15,3 +16,5 @@ export async function POST() {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
+
+export const POST = withAudit("tailscale.disable", postHandler, { required: false });

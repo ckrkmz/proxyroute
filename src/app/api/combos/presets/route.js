@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getProviderConnections } from "@/lib/localDb";
 import { buildPresetItems, PRESET_SOURCES } from "@/lib/comboPresets";
@@ -72,7 +73,7 @@ export async function GET(request) {
 }
 
 // POST /api/combos/presets — create missing combos for a source
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json().catch(() => ({}));
     const source = parseSource(body?.source);
@@ -108,3 +109,5 @@ export async function POST(request) {
     return NextResponse.json({ error: "Failed to create combo presets" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("combo.presets", postHandler);

@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { audit, auditActor } from "@/lib/observability/audit";
 import { exportDb, getSettings, importDb } from "@/lib/localDb";
 import { openConfiguration, validBackupPassword } from "@/lib/db/helpers/configurationBackup";
@@ -58,7 +59,7 @@ async function processRequest(body, warn) {
 
 // The dashboard proxy requires an administrator credential for this prefix.
 // Retain the existing dashboard password confirmation and pre-import audit identity.
-export const POST = withManagementRoute("database.backup", async (request, { run, warn }) => {
+const postHandler = withManagementRoute("database.backup", async (request, { run, warn }) => {
   const identity = await auditActor(request);
   let action = "db.import";
   const response = await run(async () => {
@@ -70,3 +71,5 @@ export const POST = withManagementRoute("database.backup", async (request, { run
   await audit(request, action, { identity, result: response.ok ? "success" : "failure" });
   return response;
 });
+
+export const POST = withAudit("db.transfer", postHandler);

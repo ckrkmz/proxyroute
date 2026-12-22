@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicToolConfig } from "../publicToolConfig.js";
 import { NextResponse } from "next/server";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
@@ -110,7 +111,7 @@ export async function GET() {
 }
 
 // POST - Apply ProxyRoute as openai-compatible provider (multi-model support)
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, model, models, activeModel, subagentModel } = await request.json();
 
@@ -200,7 +201,7 @@ export async function POST(request) {
 }
 
 // PATCH - Update specific settings (e.g., clear active model)
-export async function PATCH(request) {
+async function patchHandler(request) {
   try {
     const { clearActiveModel } = await request.json();
     const configPath = getConfigPath();
@@ -236,7 +237,7 @@ export async function PATCH(request) {
 }
 
 // DELETE - Remove ProxyRoute provider or specific models from config
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const { searchParams } = new URL(request.url);
     const modelToRemove = searchParams.get("model");
@@ -290,3 +291,7 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to reset opencode settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "opencode" });
+export const PATCH = withAudit("cli-tool.update", patchHandler, { target: "opencode" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "opencode" });

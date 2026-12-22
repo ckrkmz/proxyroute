@@ -120,7 +120,8 @@ Caps accept bytes or `b`, `kb`, `mb` and `gb` suffixes (powers of 1024). Request
 | --- | --- | --- | --- |
 | `ENABLE_REQUEST_LOGS` | Unset | No | Overrides metadata logging; does not independently enable body capture. |
 | `OBSERVABILITY_ENABLED` | Enabled | No | `false` disables default observability unless overridden by settings or `ENABLE_REQUEST_LOGS`. |
-| `LOG_RETENTION_MAX_DAYS` | 90 | No | Maximum configurable retention, 1–3650 days. |
+| `LOG_RETENTION_MAX_DAYS` | 90 | No | Maximum configurable retention, 1–3650 days. When set, it also caps audit log retention, which otherwise defaults to 365 days. |
+| `AUDIT_LOG_STDOUT` | Unset | No | `true` copies every completed audit event to stdout as one JSON line. See [audit trail](architecture/log-privacy.md#audit-trail). |
 | `LOG_LEVEL`, `LOG_USAGE_VERBOSE` | See source | No | Logging verbosity controls; avoid disclosing sensitive information. |
 | `OBSERVABILITY_MAX_RECORDS`, `OBSERVABILITY_BATCH_SIZE` | 200, 20 | No | Request detail buffer limits, overridden by dashboard settings. |
 | `OBSERVABILITY_FLUSH_INTERVAL_MS`, `OBSERVABILITY_MAX_JSON_SIZE` | 5000, 5 | No | Flush interval in milliseconds and maximum JSON size in KiB; dashboard settings take precedence. |
@@ -170,6 +171,7 @@ The following source-indexed inventory includes runtime, provider, CLI, framewor
 | `ALLOW_SQLJS` | See source | Conditional | Read in [src/lib/db/driver.js](../src/lib/db/driver.js). |
 | `API_KEY_SECRET` | See source | Conditional | Read in [src/shared/utils/apiKey.js](../src/shared/utils/apiKey.js). |
 | `APPDATA` * | See source | Conditional | Read in [cli/src/cli/api/client.js](../cli/src/cli/api/client.js). |
+| `AUDIT_LOG_STDOUT` | See source | Conditional | Read in [src/lib/observability/auditStream.js](../src/lib/observability/auditStream.js). |
 | `AUTH_COOKIE_SECURE` | See source | Conditional | Read in [src/lib/auth/cookieTransport.js](../src/lib/auth/cookieTransport.js). |
 | `AZURE_API_VERSION` * | See source | Conditional | Read in [open-sse/executors/azure.js](../open-sse/executors/azure.js). |
 | `AZURE_DEPLOYMENT` * | See source | Conditional | Read in [open-sse/executors/azure.js](../open-sse/executors/azure.js). |

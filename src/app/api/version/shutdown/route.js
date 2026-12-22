@@ -1,9 +1,10 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { managedUpdateConflict } from "@/lib/managedInstall";
 import { NextResponse } from "next/server";
 import { killAppProcesses } from "@/lib/appUpdater";
 
 // Shutdown app to release file locks for manual update
-export async function POST() {
+async function postHandler() {
   const conflict = managedUpdateConflict();
   if (conflict) return conflict;
   try {
@@ -16,3 +17,5 @@ export async function POST() {
 
   return response;
 }
+
+export const POST = withAudit("system.shutdown", postHandler, { required: false });

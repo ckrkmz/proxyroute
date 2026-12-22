@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
@@ -131,7 +132,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, models } = await request.json();
     if (typeof baseUrl !== "string" || !baseUrl.trim()) {
@@ -179,7 +180,7 @@ export async function POST(request) {
   }
 }
 
-export async function DELETE() {
+async function deleteHandler() {
   try {
     return await withSettingsLock(async () => {
       const config = await readConfig();
@@ -195,3 +196,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset jcode settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "jcode" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "jcode" });

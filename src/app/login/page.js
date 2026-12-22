@@ -64,6 +64,9 @@ export default function LoginPage() {
         clearTimeout(timeoutId);
         setHasPassword(true);
       }
+      if (new URLSearchParams(window.location.search).get("error") === "sso_access_denied") {
+        setError("Your account does not have access to this dashboard. Ask an administrator to add you.");
+      }
     }
     checkAuth();
   }, []);

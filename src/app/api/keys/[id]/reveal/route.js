@@ -1,8 +1,9 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { audit } from "@/lib/observability/audit";
 import { getApiKeyById } from "@/lib/localDb";
 import { noStoreJson, requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 
-export async function POST(request, { params }) {
+async function postHandler(request, { params }) {
   try {
     const denied = await requireSensitiveKeyAccess(request);
     if (denied) return denied;
@@ -16,3 +17,5 @@ export async function POST(request, { params }) {
     return noStoreJson({ error: "Failed to reveal key" }, 500);
   }
 }
+
+export const POST = withAudit("key.reveal", postHandler);

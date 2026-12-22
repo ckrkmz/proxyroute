@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getComboById, updateCombo, deleteCombo, getComboByName } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
@@ -23,7 +25,7 @@ export async function GET(request, { params }) {
 }
 
 // PUT /api/combos/[id] - Update combo
-export async function PUT(request, { params }) {
+async function putHandler(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -43,6 +45,7 @@ export async function PUT(request, { params }) {
     
     // Capture previous name to invalidate rotation state on rename
     const prev = await getComboById(id);
+    describeAudit(request, { name: prev?.name, fields: Object.keys(body) });
     const combo = await updateCombo(id, body);
     
     if (!combo) {
@@ -61,10 +64,11 @@ export async function PUT(request, { params }) {
 }
 
 // DELETE /api/combos/[id] - Delete combo
-export async function DELETE(request, { params }) {
+async function deleteHandler(request, { params }) {
   try {
     const { id } = await params;
     const prev = await getComboById(id);
+    describeAudit(request, { name: prev?.name });
     const success = await deleteCombo(id);
     
     if (!success) {
@@ -79,3 +83,6 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({ error: "Failed to delete combo" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("combo.update", putHandler);
+export const DELETE = withAudit("combo.delete", deleteHandler);

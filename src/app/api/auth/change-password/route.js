@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
@@ -12,7 +13,7 @@ const error = (message, status) => NextResponse.json({ error: message }, {
   status, headers: { "Cache-Control": "no-store" },
 });
 
-export async function POST(request) {
+async function postHandler(request) {
   if (!isLocalPasswordSetup(request)) return error("Change the initial password from a local connection.", 403);
   const cookieStore = await cookies();
   const session = await getDashboardAuthSession(cookieStore.get("auth_token")?.value);
@@ -35,3 +36,5 @@ export async function POST(request) {
   await setDashboardAuthCookie(cookieStore, request, { role: ADMIN }, settings);
   return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
+
+export const POST = withAudit("password.change", postHandler);
