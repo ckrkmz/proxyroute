@@ -56,7 +56,8 @@ fixes within 72 hours and seven days respectively. Review other alerts weekly.
 
 Use [backup and restore](../OPERATIONS.md#backup-and-restore) to create a
 full archive, store it off-host, and restore into a separate directory.
-Diagnostic update summaries are not recovery copies. Example for an existing
+The updater's database copies and diagnostic summaries are not recovery copies.
+The center warns when the last full backup had no provider key archive. Example for an existing
 archive using the matching trusted helper:
 
 ```sh

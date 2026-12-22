@@ -1,6 +1,6 @@
 {
   "name": "proxyroute-app",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "ProxyRoute web dashboard",
   "private": true,
   "engines": {

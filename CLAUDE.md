@@ -68,7 +68,7 @@ Two authoritative docs already exist — read them before working in these areas
 - Add a provider: copy `providers/REGISTRY_TEMPLATE.js`, add models to `config/providerModels.js`. Only add an executor for non-OpenAI-compatible upstreams.
 
 ### Persistence — IMPORTANT (ARCHITECTURE.md is stale here)
-State is **no longer `db.json`**. It's a SQLite layer under `src/lib/db/` with an adapter fallback chain (`driver.js`): `bun:sqlite` → `better-sqlite3` → `node:sqlite` (Node ≥22.5) → `sql.js` (explicit opt-in via `ALLOW_SQLJS=1` on release builds). `better-sqlite3` is deliberately in `optionalDependencies` so install never fails without build tools.
+State is **no longer `db.json`**. It's a SQLite layer under `src/lib/db/` with an adapter fallback chain (`driver.js`): `bun:sqlite` → `better-sqlite3` → `node:sqlite` (Node ≥22.13 or ≥23.4; flagged before) → `sql.js` (explicit opt-in via `ALLOW_SQLJS=1` on release builds). `better-sqlite3` is deliberately in `optionalDependencies` so install never fails without build tools.
 - `src/lib/localDb.js` is a **backward-compat shim** re-exporting `src/lib/db/index.js`. New code should import from `@/lib/db/index.js`; per-entity logic lives in `src/lib/db/repos/*`. Schema/migrations in `src/lib/db/migrations/`.
 - DB file location resolves via `src/lib/db/paths.js` (`DATA_DIR`, else `~/.proxyroute/`).
 - `src/lib/usageDb.js` is a SQLite compatibility shim; use the database repositories for new persistence work.

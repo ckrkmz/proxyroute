@@ -75,22 +75,22 @@ Bildirim kuralları %80 ve %100 anahtar kotası, yaklaşan anahtar sona ermesi, 
 Son [kararlı sürümde](https://github.com/ckrkmz/proxyroute/releases/latest) `proxyroute-install.pyz` varsa aşağıdaki komutu güvenilir bir README kopyasından çalıştırın. Arşiv henüz yayımlanmadıysa [kurulum rehberini](docs/INSTALL.md) izleyin.
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "e3156457afbb6b55a2007eee93185729b6ac1803fe0005d0cde3f801e39202ea  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://127.0.0.1:20128/dashboard) açın, `sudo cat /opt/proxyroute_data/initial-password` ile ilk parolayı okuyup değiştirin. Uzak sunucuda önce kendi bilgisayarınızdan `ssh -N -L 20128:127.0.0.1:20128 KULLANICI@SUNUCU` çalıştırın. Servis başlangıçta yalnızca yerel erişime açıktır.
 
 **Güncelleme:** kurucuyu tekrar çalıştırmayın. Panelde **Güncelle** seçeneğini veya sunucuda `sudo update` komutunu kullanın. Docker ve kaynak kurulumları için [ayrı talimatlar](docs/INSTALL.md) geçerlidir.
 
-**Yalnızca 1.1.1 ile herkese açık Nginx profilini kuranlar:** Eski güncelleyici Nginx'i değiştiremez. 1.1.2 yayımlandığında standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Özel ayarlar ve geri alma](docs/INSTALL.md#public-api-limits).
+**1.1.1 ile 1.1.6 arasındaki bir sürümle kuranlar:** Sunucudaki güncelleyici kendini yenileyemez ve geri yüklenebilir bir veritabanı kopyası almaz. Daha yeni bir sürüm yayımlandığında standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Ayrıntılar](docs/INSTALL.md#refresh-the-host-updater), [özel Nginx ayarları](docs/INSTALL.md#public-api-limits).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "e3156457afbb6b55a2007eee93185729b6ac1803fe0005d0cde3f801e39202ea  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
 ```
 
 ### Elle kurulum
 
-Yerleşik SQLite sürücüsü için Node.js 22.5 veya üstünü kullanın. Paketin asgari Node.js sürümü 20.18.1'dir; SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
+Yerleşik SQLite sürücüsü için Node.js 24 ya da en az 22.13 veya 23.4 kullanın. Paketin asgari Node.js sürümü 20.18.1'dir; SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
 
 1. İmzalı sürüm arşivini ve sağlama toplamını kurulum kılavuzunda anlatıldığı gibi edinin ve doğrulayın.
 2. Doğrulanmış arşivi kurun: `npm install -g --offline --ignore-scripts ./proxyroute-<version>.tgz`.

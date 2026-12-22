@@ -6,6 +6,8 @@
 // - Backups intentionally EXCLUDE the `requestDetails` table (observability log,
 //   auto-pruned, non-critical) so a multi-hundred-MB DB backs up as a few MB.
 // - Only the newest KEEP_BACKUPS are kept; older ones are pruned automatically.
+//   Only directories named by makeBackupDir count. Anything an operator put
+//   here is never deleted.
 import fs from "node:fs";
 import path from "node:path";
 import { BACKUPS_DIR } from "./paths.js";
@@ -14,6 +16,7 @@ import { seal, unseal } from "./helpers/envelope.mjs";
 import { randomUUID } from "node:crypto";
 
 const KEEP_BACKUPS = 3;
+const ownBackup = /^(?:schema-\d+-to-\d+|migrate-from-json)-.+-\d{8}-\d{6}(?:-[A-Za-z0-9]{6})?$/;
 
 // Tables excluded from safety backups (large, non-critical, reproducible).
 const BACKUP_EXCLUDE_TABLES = ["requestDetails"];
@@ -103,7 +106,7 @@ export function pruneOldBackups() {
   try {
     if (!isSafeBackupDirectory(BACKUPS_DIR)) return;
     const entries = fs.readdirSync(BACKUPS_DIR, { withFileTypes: true })
-      .filter(e => e.isDirectory())
+      .filter(e => e.isDirectory() && ownBackup.test(e.name))
       .map(e => {
         const full = path.join(BACKUPS_DIR, e.name);
         return { full, info: fs.lstatSync(full, { throwIfNoEntry: false }) };

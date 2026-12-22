@@ -42,7 +42,15 @@ use_updater() {
 use_updater "$here/update.sh"
 
 printf '#!/bin/sh\necho 0\n' > "$T/bin/id"
-printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s"\n' "$T/systemctl.calls" > "$T/bin/systemctl"
+cat > "$T/bin/systemctl" <<E
+#!/bin/bash
+if [[ "\$1" == show ]]; then
+  if [[ "\$3" == ExecStart && -e "$T/service-node" ]]; then echo "{ path=\$(cat "$T/service-node") ; argv[]=node custom-server.js ; }"; fi
+  exit 0
+fi
+printf '%s\n' "\$1" >> "$T/systemctl.calls"
+if [[ "\$1" == start && -x "$T/on-start" ]]; then "$T/on-start"; fi
+E
 cat > "$T/bin/npm" <<E
 #!/bin/bash
 case "\$1" in
@@ -58,7 +66,7 @@ case "\$1" in
     cp "\$("$real_npm" root -g --prefix "$T/installed")/proxyroute/package.json" "$T/groot/proxyroute/package.json"
     ;;
   ls) exec "$real_npm" "\$@" ;;
-  pack) touch "\$5/proxyroute-snapshot.tgz" ;;
+  pack) if [[ ! -e "$T/no-pack" ]]; then cp "$T/previous.tgz" "\$6/proxyroute-1.0.21.tgz"; fi ;;
 esac
 E
 cat > "$T/bin/curl" <<E
@@ -67,7 +75,7 @@ out=""; url=""
 while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift ;; --proto|--max-time|--max-filesize|-H) shift ;; http*) url="\$1" ;; esac; shift; done
 case "\$url" in
   https://api.github.com/repos/ckrkmz/proxyroute/releases/latest) echo "{\"tag_name\":\"v\$(cat "$T/latest")\"}" ;;
-  http://127.0.0.1:20128/api/health) exit 0 ;;
+  http://127.0.0.1:20128/api/health) if [[ -e "$T/reject" ]] && grep -qF -f "$T/reject" "$T/groot/proxyroute/package.json"; then exit 22; fi ;;
   https://github.com/ckrkmz/proxyroute/releases/download/v*) f="$T/rel/\$(basename "\$url")"; [ -f "\$f" ] || exit 22; cp "\$f" "\$out" ;;
   *) exit 22 ;;
 esac
@@ -82,7 +90,7 @@ mk() {
   local dep=release-check-fixture
   rm -rf "$T/package"
   mkdir -p "$T/package"
-  printf '{"name":"proxyroute","version":"%s","dependencies":{"%s":"1.0.0"},"bundleDependencies":true}\n' "$1" "$dep" > "$T/package/package.json"
+  printf '{"name":"proxyroute","version":"%s","engines":{"node":"%s"},"dependencies":{"%s":"1.0.0"},"bundleDependencies":true}\n' "$1" "${engines:->=22.5.0}" "$dep" > "$T/package/package.json"
   if [[ "${2:-}" != missing ]]; then
     mkdir -p "$T/package/node_modules/$dep"
     printf '{"name":"%s","version":"1.0.0"}\n' "$dep" > "$T/package/node_modules/$dep/package.json"
@@ -98,7 +106,7 @@ expect() { # name expected-exit expected-message current latest args...
   echo "{\"version\":\"$cur\"}" > "$T/groot/proxyroute/package.json"; echo "$latest" > "$T/latest"; rm -f "$T"/cache/* "$T/systemctl.calls"
   local got=0
   PATH="$T/bin:$PATH" DATA_DIR="$T/data" PROXYROUTE_UPDATE_CACHE="$T/cache" PROXYROUTE_UPDATE_LIB="$T/lib" \
-    PROXYROUTE_UPDATE_SIGNERS="$T/signers" UPDATE_BACKUP=0 UPDATE_HEALTH_TIMEOUT=2 \
+    PROXYROUTE_UPDATE_SIGNERS="$T/signers" UPDATE_BACKUP="${backup:-0}" PROXYROUTE_UPDATE_BACKUPS="$T/backups" UPDATE_HEALTH_TIMEOUT=1 \
     bash "$T/update.sh" "$@" >/dev/null 2>"$T/err" || got=$?
   if [[ "$got" == "$want" ]] && grep -qF "$msg" "$T/data/update-status.json"; then echo "ok   $name"
   else echo "FAIL $name (exit $got): $(cat "$T/data/update-status.json" 2>/dev/null)"; fails=$((fails + 1)); fi
@@ -151,6 +159,87 @@ ln -s "$T/other-file" "$T/data/update-request"
 expect "status and request symlinks are replaced or removed" 0 "Already up to date" 1.0.22 1.0.22 --from-request
 [[ ! -L "$T/data/update-status.json" && ! -L "$T/data/update-request" ]]
 [[ "$(cat "$T/other-file")" == untouched && "$(stat -c %a -- "$T/data/update-status.json")" == 644 ]]
+# The service can use another Node.js than root's shell. Refuse before stopping it.
+printf '#!/bin/sh\nexec "%s" --no-experimental-sqlite "$@"\n' "$(command -v node)" > "$T/node"
+chmod +x "$T/node"
+echo "$T/node" > "$T/service-node"
+expect "service Node.js without SQLite refused" 1 "needs built-in SQLite" 1.0.21 1.0.22 --yes
+[[ ! -e "$T/systemctl.calls" ]]
+rm "$T/service-node"
+engines="^18.0.0 || >=99.1.0" mk 1.0.28; sign 1.0.28 "$T/good"
+expect "unsupported Node.js version refused" 1 "needs Node.js ^18.0.0 || >=99.1.0" 1.0.21 1.0.28 --yes
+[[ ! -e "$T/systemctl.calls" ]]
+grep -qF '"version":"1.0.21"' "$T/groot/proxyroute/package.json"
+
+# With backups on, use the real helper and a real SQLite database.
+cp "$here/backup.py" "$T/lib/backup.py"
+backup=1
+db() { python3 -I - "$T/data/db/data.sqlite" "$1" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+rows = db.execute(sys.argv[2]).fetchall()
+db.commit()
+print(*(value for row in rows for value in row))
+PY
+}
+copies() { find "$T/backups" -mindepth 1 -maxdepth 1 -name 'proxyroute-*' | wc -l; }
+mkdir -p "$T/data/db" "$T/backups/proxyroute-taken-by-hand" "$T/backups/customer-copy"
+touch "$T/backups/proxyroute-taken-by-hand/COMPLETE"
+db "CREATE TABLE _meta(key TEXT PRIMARY KEY, value TEXT)"
+db "INSERT INTO _meta VALUES('schemaVersion','18'),('backupSchemaVersion','18')"
+db "CREATE TABLE usageHistory(id INTEGER PRIMARY KEY, note TEXT)"
+db "INSERT INTO usageHistory(note) VALUES('before')"
+mk 1.0.21; mv "$T/rel/proxyroute-1.0.21.tgz" "$T/previous.tgz"
+
+touch "$T/no-pack"
+expect "no update without a rollback package" 1 "nothing was changed" 1.0.21 1.0.22 --yes
+[[ ! -e "$T/systemctl.calls" && "$(copies)" == 1 ]]
+rm "$T/no-pack"
+
+# The rejected release commits a new schema that the old release cannot open.
+echo '"version":"1.0.22"' > "$T/reject"
+cat > "$T/on-start" <<E
+#!/bin/bash
+grep -qF '"version":"1.0.22"' "$T/groot/proxyroute/package.json" || exit 0
+python3 -I -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("UPDATE _meta SET value=99 WHERE key=\"schemaVersion\"")
+db.execute("DELETE FROM usageHistory")
+db.commit()' "$T/data/db/data.sqlite"
+E
+chmod +x "$T/on-start"
+expect "failed release restores package and database" 1 "rolled back to v1.0.21" 1.0.21 1.0.22 --yes
+[[ "$(db "SELECT value FROM _meta WHERE key='schemaVersion'")" == 18 && "$(db "SELECT note FROM usageHistory")" == before ]]
+[[ "$(find "$T"/data/db/replaced-* -name data.sqlite | wc -l)" == 1 ]]
+grep -qF '"version":"1.0.21"' "$T/groot/proxyroute/package.json"
+
+# With an unchanged schema, keep what the service has written since the copy.
+rm "$T/on-start"
+printf '#!/bin/sh\nexec python3 -I -c "import sqlite3; d=sqlite3.connect(\\"%s\\"); d.execute(\\"INSERT INTO usageHistory(note) VALUES(1)\\"); d.commit()"\n' "$T/data/db/data.sqlite" > "$T/on-start"
+chmod +x "$T/on-start"
+expect "same schema keeps newer writes" 1 "rolled back to v1.0.21" 1.0.21 1.0.22 --yes
+[[ "$(db "SELECT count(*) FROM usageHistory")" == 3 && "$(find "$T"/data/db/replaced-* -name data.sqlite | wc -l)" == 1 ]]
+rm "$T/on-start" "$T/reject"
+
+for _ in 1 2 3 4; do expect "update with a database copy" 0 "Updated to v1.0.22" 1.0.21 1.0.22 --yes; done
+[[ "$(copies)" == 4 && -e "$T/backups/proxyroute-taken-by-hand/COMPLETE" && -d "$T/backups/customer-copy" ]]
+newest="$(find "$T/backups" -name ROLLBACK-ONLY -printf '%h\n' | head -n 1)"
+[[ "$(stat -c %a "$newest" "$newest/data.sqlite" | sort -u)" == $'600\n700' ]]
+
+db "UPDATE _meta SET value='16'"
+expect "plaintext copy of an old schema is not retained" 0 "Updated to v1.0.22" 1.0.21 1.0.22 --yes
+[[ -z "$(find "$T/backups" -name PLAINTEXT-CREDENTIALS)" ]]
+db "UPDATE _meta SET value='18'"
+
+db "INSERT INTO _meta VALUES('providerKek','1:$(printf x | sha256sum | cut -c1-64)')"
+expect "missing provider key stops the update" 1 "provider key for this database was not found" 1.0.21 1.0.22 --yes
+[[ "$(cat "$T/systemctl.calls")" == $'stop\nstart' ]]
+grep -qF '"version":"1.0.21"' "$T/groot/proxyroute/package.json"
+rm "$T/lib/backup.py"
+expect "missing backup helper stops the update" 1 "Backup helper missing" 1.0.21 1.0.22 --yes
+[[ ! -e "$T/systemctl.calls" ]]
+backup=0
+
 mv "$T/signers" "$T/signers.off"
 expect "missing signers file refused"   1 "No release signing key"          1.0.21 1.0.22 --yes
 

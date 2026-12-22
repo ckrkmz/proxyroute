@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { recoveryEvidence } from "./recoveryEvidence.js";
 import { getDashboardSessionPolicy } from "../auth/dashboardSessionPolicy.js";
@@ -16,9 +16,19 @@ async function privatePath(file, directory) {
   } catch { return null; }
 }
 
+// Application updates never replace the root-owned host updater. Releases up to
+// 1.1.6 installed one that keeps no restorable copy of the database.
+async function updaterKeepsDatabase(file) {
+  if (process.platform !== "linux") return null;
+  try {
+    const script = await readFile(file, "utf8");
+    return script.includes("proxyroute updater") ? script.includes("--restore-rollback") : null;
+  } catch { return null; }
+}
+
 // Return only enumerated states, counts and timestamps. In particular never pass through
 // settings, key references, hostnames, identity claims, audit targets or raw errors.
-export async function securityOverview({ db, settings, directory, transport, env = process.env, now = Date.now() }) {
+export async function securityOverview({ db, settings, directory, transport, env = process.env, now = Date.now(), updater = "/usr/bin/update" }) {
   const publicMode = Boolean(env.PROXYROUTE_PUBLIC_HOST);
   const keyDir = env.PROXYROUTE_PROVIDER_KEY_DIR || path.join(directory, "provider-keys");
   const ref = db.get("SELECT value FROM _meta WHERE key='providerKek'")?.value ?? "";
@@ -57,6 +67,8 @@ export async function securityOverview({ db, settings, directory, transport, env
     "Review ownership and permissions on data, SQLite and key storage. Check ACLs separately.");
   check("Provider key storage", version ? vault || !isInside(directory, keyDir) : null,
     "Keep versioned provider keys outside data backups. Verify independent recovery.");
+  check("Host updater", await updaterKeepsDatabase(updater),
+    "Refresh the host updater once so that updates keep a restorable database copy. See the installation guide.");
   const gateway = db.get(`SELECT count(*) AS total, count(CASE WHEN key_ciphertext GLOB 'v1:*:*'
     AND length(key_verifier)=64 THEN 1 END) AS complete FROM apiKeys`);
   const providers = db.get(`SELECT count(*) AS total, count(CASE WHEN json_valid(data) THEN

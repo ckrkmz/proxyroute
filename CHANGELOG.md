@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.7
 
+- Copy the database before every signed update and restore it with the previous package if the new release fails after changing the schema. Updates stop before any change if the copy, its space or key check, the rollback package or the service's Node.js is not usable. **Hosts installed with 1.1.1 to 1.1.6 need a one-time [updater refresh](docs/INSTALL.md#refresh-the-host-updater)**; Profile → Security shows whether it is due.
+- Full backups can write provider keys to a second archive with its own passphrase. Without it, the helper and the dashboard now warn that provider accounts cannot be recovered. `backup.py --restore` rebuilds a new data and key directory from both archives.
+- Prune only backups that ProxyRoute made. Directories that an operator places beside them are kept.
+- Require Node.js 22.13 or 23.4 for the packaged release. Earlier 22.x and 23.x versions hide built-in SQLite behind a flag; the server now says so at startup instead of failing on its first database access.
+- Document encrypted backup and restore for Docker volumes.
 - Limit who can sign in to the dashboard with SSO by email, email domain or group. New installations admit only SSO administrators and listed users. Installations already using SSO keep admitting everyone the identity provider authenticates until an administrator restricts access in Profile → Security → Dashboard access; Security Center marks this for review.
 - Refuse to turn off password sign-in while no SSO administrator is configured.
 - **Audit log:** record SSO administrators with their email address and identity provider ID instead of a masked address. This is personal data; see [audit trail](docs/architecture/log-privacy.md#audit-trail).
@@ -9,6 +14,9 @@
 - Keep audit entries for 365 days by default, separately from usage logs. Periods below 90 days set in earlier releases are kept, with a new minimum of 30 days.
 - Show the client address behind a trusted proxy, filter by actor, and report operations without a recorded outcome in Settings → Security.
 - Add `AUDIT_LOG_STDOUT=true` to copy audit events to journald, Docker logging drivers or a SIEM agent.
+- Load no web analytics in the dashboard by default. Earlier releases always loaded the project's Google Analytics tag. To opt in, set `NEXT_PUBLIC_GA_ID` to your own measurement ID when building from source.
+- Send security headers with every response: block framing and MIME sniffing, limit referrers and turn off camera, microphone and location access. Pages that embed the dashboard in a frame stop working.
+- Update the pinned checkout, Node.js setup and Docker login actions in the release workflows.
 
 ## 1.1.6
 

@@ -74,22 +74,22 @@ Notification rules include key quota at 80% and 100%, impending key expiry, prov
 For new **x86-64 Linux, glibc 2.28+, systemd and Python 3.9+** hosts. Use this command from a trusted README when the [latest stable release](https://github.com/ckrkmz/proxyroute/releases/latest) includes `proxyroute-install.pyz`. Otherwise use the [installation guide](docs/INSTALL.md).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "e3156457afbb6b55a2007eee93185729b6ac1803fe0005d0cde3f801e39202ea  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 The installer provisions Node.js, the signed application and the updater. Open the [local dashboard](http://127.0.0.1:20128/dashboard), read the initial password with `sudo cat /opt/proxyroute_data/initial-password` and change it. For a remote server, first run `ssh -N -L 20128:127.0.0.1:20128 USER@SERVER` on your workstation. The service listens on loopback only.
 
 **Updates:** use **Update now** in the dashboard or `sudo update` on the host. Do not reinstall. Docker and source checkouts have [separate upgrade procedures](docs/INSTALL.md).
 
-**1.1.1 public Nginx installations only:** the original updater cannot change Nginx. Once 1.1.2 is published, run this verified command **once** on a managed Linux server instead of the usual dashboard update. It refreshes the stock updater and installs the latest signed release. It also works if the dashboard already installed the release. [Custom profiles and recovery](docs/INSTALL.md#public-api-limits).
+**Installed with 1.1.1 to 1.1.6:** the updater on the server cannot replace itself and keeps no restorable database copy. Once a later release is published, run this verified command **once** on a managed Linux server instead of the usual dashboard update. It refreshes the stock updater and installs the latest signed release. It also works if the dashboard already installed the release. [Details](docs/INSTALL.md#refresh-the-host-updater), [custom public Nginx profiles](docs/INSTALL.md#public-api-limits).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "8f6ba3492e2a7c90a44f0c1f9129eec246b1c1d2b1b02ff44df5798c4c03638c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "e3156457afbb6b55a2007eee93185729b6ac1803fe0005d0cde3f801e39202ea  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
 ```
 
 ### Manual installation
 
-Use Node.js 22.5 or newer for the built-in SQLite driver. The CLI package requires it; the source package minimum is Node.js 20.18.1. See the [installation guide](docs/INSTALL.md) for SQLite alternatives, signed release verification and service setup.
+Use Node.js 24, or at least 22.13 or 23.4, for the built-in SQLite driver. The CLI package requires it; the source package minimum is Node.js 20.18.1. See the [installation guide](docs/INSTALL.md) for SQLite alternatives, signed release verification and service setup.
 
 1. Obtain and verify a signed release tarball and its checksum as described in the installation guide.
 2. Install the verified archive: `npm install -g --offline --ignore-scripts ./proxyroute-<version>.tgz`.

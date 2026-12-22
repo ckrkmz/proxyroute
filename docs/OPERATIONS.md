@@ -49,7 +49,22 @@ sudo update
 sudo update --yes <version>
 ```
 
-A dashboard update creates `DATA_DIR/update-request`; the path unit runs the updater, which ignores request contents and selects the latest release. The updater checks the SSH signature and SHA-256 checksum, tests offline installation before stopping the service, backs up by default, and checks health after restarting. If health fails, it attempts to reinstall the previously cached package. Latest-version updates do not downgrade; an explicit version is an operator decision. The new host helper records only diagnostic counts during updates. Keep full recovery archives separately.
+A dashboard update creates `DATA_DIR/update-request`; the path unit runs the updater, which ignores request contents and selects the latest release. The updater checks the SSH signature and SHA-256 checksum, tests offline installation, checks that the service's own Node.js can run the release, and saves the installed package, all before stopping the service. Latest-version updates do not downgrade; an explicit version is an operator decision.
+
+With the service stopped, it copies the database to `/var/backups/proxyroute-update` (root only). If the copy, the free space check or the encryption key check fails, the old release starts again and nothing is changed. After installation it checks health. If health fails, it reinstalls the previous package. If the new release had changed the database schema, it also puts the copy back; the replaced database stays in `DATA_DIR/db/replaced-*` for review. With an unchanged schema the live database is kept, including anything written since.
+
+This copy is a rollback aid for the same host, **not** a full backup. It contains no encryption keys, so it cannot open provider accounts or gateway keys elsewhere, but usage history, account names and settings metadata are readable. Do not copy it off the host. The newest three are kept (`UPDATE_KEEP_BACKUPS`); each needs as much space as the database. Only copies made by the updater are pruned. A copy of a schema older than 18 contains plaintext credentials and is deleted once the update or rollback is healthy.
+
+To return to a copy by hand, stop the service, reinstall the release named in its `COMPLETE` file and run:
+
+```sh
+sudo python3 -I /usr/local/lib/proxyroute-update/backup.py --data /opt/proxyroute_data \
+  --restore-rollback /var/backups/proxyroute-update/<copy>
+```
+
+Add `--force` to restore even if the schema is unchanged. This discards later writes.
+
+**Hosts installed with 1.1.1 to 1.1.6 need one updater refresh.** Their updater records only diagnostic counts and application updates cannot replace it. Follow [refresh the host updater](INSTALL.md#refresh-the-host-updater). **Profile → Security** shows *Host updater: Review* until then.
 
 ## Update handoff and reset credits
 
@@ -85,7 +100,7 @@ backup has been reconciled. A configuration export is not a reset ledger.
 
 ## Provider key rotation
 
-Schema 17 encrypts provider connections. Schema 18 protects proxy and node data and private settings automatically. New systemd hosts use `/var/lib/proxyroute-keys`; other deployments default to `DATA_DIR/provider-keys`. Back up this directory **separately** from database archives, including every retained version. A database copy alone is insufficient. Do not change the key directory without moving its contents. The gateway KEK and verifier pepper have a separate lifecycle.
+Schema 17 encrypts provider connections. Schema 18 protects proxy and node data and private settings automatically. New systemd hosts use `/var/lib/proxyroute-keys`; other deployments default to `DATA_DIR/provider-keys`. Back up this directory **separately** from database archives, including every retained version. A database copy alone is insufficient. Do not change the key directory without moving its contents. The gateway KEK and verifier pepper have a separate lifecycle. `backup.py --key-parent` writes all versions to their own encrypted archive; see [backup and restore](#backup-and-restore).
 
 1. Stop traffic, use a single application process, take a verified full backup and preserve the existing provider keys. Read the current version from the protected backup's `provider-key-version` file. The first version is 1.
 2. Set `PROXYROUTE_PROVIDER_KEY_VERSION` to the next integer in the service environment. Local mode generates the new key. External mode requires the next 32-byte binary key file in advance (for example `v2.key`, mode 0600, readable by the service account). Never reuse key material.
@@ -147,19 +162,24 @@ The dashboard masks credentials in URLs and custom headers. URLs with a query or
 
 ```sh
 sudo python3 scripts/ops/backup.py --data <data-dir> --unit <unit-file> --package <package-json> --parent <backup-directory> --passphrase-file <private-file>
-sudo python3 scripts/ops/backup.py --data <data-dir> --unit <unit-file> --package <package-json> --parent <backup-directory> --no-secrets
+sudo python3 scripts/ops/backup.py --data <data-dir> --package <package-json> --parent <backup-directory> --no-secrets
 ```
 
-The second form creates **diagnostic counts only**. Its SQLite file has a `diagnostics` table and the source schema number in `user_version`. It cannot restore an installation. A diagnostic run never clears an earlier backup failure. Keep a protected full backup and matching release artifact off-host; back up systemd drop-ins and reverse-proxy configuration separately. Only use a backup with its `COMPLETE` marker.
+The second form creates **diagnostic counts only**, for older updaters. Its SQLite file has a `diagnostics` table and the source schema number in `user_version`. It cannot restore an installation. A diagnostic run never clears an earlier backup failure. Keep a protected full backup and matching release artifact off-host; back up systemd drop-ins and reverse-proxy configuration separately. Only use a backup with its `COMPLETE` marker.
 
-Full backup needs GnuPG 2.2+ and an independent file with one line of at least 32 random characters (mode 0600). Store that file separately. Use a private, encrypted temporary filesystem with sufficient space for the intermediate plaintext snapshot. The helper encrypts the tar stream with GnuPG AES-256 and verifies decryption before writing the external completion marker. The archive contains gateway key material and settings, but **not** the separate provider key files. The example uses the one-command installer layout; keep `/etc/proxyroute.env` root-only on restore.
+Full backup needs GnuPG 2.2+ and an independent file with one line of at least 32 random characters (mode 0600). Store that file separately. Use a private, encrypted temporary filesystem with sufficient space for the intermediate plaintext snapshot. The helper encrypts the tar stream with GnuPG AES-256 and verifies decryption before writing the external completion marker. There are two encryption keys. The archive contains the gateway key, but **never** the provider keys: with both inside, one stolen file and one passphrase would open every provider account. Without the provider keys, however, provider accounts, proxies and private settings cannot be recovered. `--key-parent` therefore writes them to a second archive with a **different** passphrase. The helper refuses to nest the two locations or reuse the passphrase. Move the two archives to different places that no single person or credential can read, and keep both passphrases away from them.
+
+A full backup without `--key-parent` prints a warning and the dashboard reports that provider keys are missing. The example uses the one-command installer layout:
 
 ```sh
 sudo python3 -I /usr/local/lib/proxyroute-update/backup.py \
   --package /opt/proxyroute/lib/node_modules/proxyroute/package.json \
   --env-file /etc/proxyroute.env --parent <backup-directory> \
-  --passphrase-file <private-file>
+  --passphrase-file <private-file> \
+  --key-parent <other-directory> --key-passphrase-file <other-private-file>
 ```
+
+It prints one new directory for each archive. Key archives change only when a provider key is rotated, but each database archive needs one that contains its key version. In Vault mode the key archive holds only the wrapped files; access to the original Vault key is still required.
 
 ### Check archives before recovery
 
@@ -169,18 +189,37 @@ Use the matching trusted release's `scripts/ops/backup.py` if your existing host
 sudo python3 -I scripts/ops/backup.py --inventory /var/backups/proxyroute
 sudo python3 -I scripts/ops/backup.py --verify /path/to/backup-directory \
   --passphrase-file /private/backup-passphrase \
-  --provider-key-dir /private/recovered-provider-keys
+  --key-archive /path/to/key-directory --key-passphrase-file /private/key-passphrase
 ```
+
+Use `--provider-key-dir <directory>` instead of the last line for provider keys that you copied yourself.
 
 `--inventory` counts files by name and mode without opening them, printing their names or following symbolic links. Run it on each dedicated backup directory. Treat unknown files, SQLite sidecars, loose keys, old JSON exports and group/world permissions as review items. Restrict access, preserve old copies in encrypted storage and retire them only after a replacement restore succeeds. Counts do not certify encryption.
 
 `--verify` never writes to the live database. It validates GnuPG integrity before parsing the archive, compares both completion markers and the encrypted manifest (release, schema, creation time, row counts, provider key reference and file hashes), checks SQLite integrity and foreign keys, and matches gateway and file-based provider keys to the database. Vault mode checks the wrapped file format only; verify actual Transit decryption by starting an isolated service. Older archives without a manifest require the manual offline procedure. Keep them until a verified replacement exists.
 
-On an isolated recovery host with a private, empty working directory and `umask 077`, decrypt `snapshot.tar.gpg` with `gpg --output snapshot.tar --decrypt /path/to/snapshot.tar.gpg`. Use the stored passphrase when prompted. Only extract after successful integrity verification. Verify the inner `COMPLETE` and restore the matching provider key version to the configured directory before first boot. Retire any temporary plaintext copies after verification.
+### Restore a full backup
 
-For recovery, stop traffic and the service. Preserve the existing data directory, including SQLite WAL/SHM files, separately. Restore `data.sqlite` to `DATA_DIR/db/data.sqlite` and the matching `key-encryption-key`, `.env`, `machine-id`, and any included `jwt-secret`, `mitm-sudo-key`, `key-verifier-pepper` and catalog files to `DATA_DIR`. Do not combine the restored database with stale WAL/SHM files. Restore the matching package and service configuration, restrictive ownership and permissions, then start without external traffic and verify health and authentication. Reapply revocations and rotations made after the backup before reopening traffic. Test this procedure in isolation.
+`--restore` verifies both archives first and then builds a new data directory and key directory. It never overwrites an existing installation. On a new host, run the one-command installer first; it provides the service account and unit. Close external traffic, then:
 
-Migration backups under `DATA_DIR/db/backups/` omit request details. Pre-migration snapshots containing connections, nodes, proxy pools or settings are sealed. Startup also checks recognized older snapshots and legacy `db.json` files for provider rows. Review cleanup warnings and inventory other backup locations, old exports and SQLite sidecars manually. Keep older full backups until a replacement restore succeeds.
+```sh
+sudo systemctl stop proxyroute-update.path proxyroute.service
+sudo mv /opt/proxyroute_data /opt/proxyroute_data.before-restore
+sudo mv /var/lib/proxyroute-keys /var/lib/proxyroute-keys.before-restore
+sudo python3 -I /usr/local/lib/proxyroute-update/backup.py \
+  --restore /path/to/backup-directory --passphrase-file /private/backup-passphrase \
+  --key-archive /path/to/key-directory --key-passphrase-file /private/key-passphrase \
+  --to /opt/proxyroute_data --keys-to /var/lib/proxyroute-keys --owner proxyroute
+sudo install -o root -g root -m 0600 /opt/proxyroute_data/restored-host-config/service.env /etc/proxyroute.env
+sudo rm -r /opt/proxyroute_data/restored-host-config
+sudo systemctl start proxyroute.service proxyroute-update.path
+```
+
+The command prints the release that made the backup. The same or a newer release can open the database. On other layouts, pass your own directories and account, compare the saved unit file in `restored-host-config`, and point `PROXYROUTE_PROVIDER_KEY_DIR` at the restored key directory. Verify health, sign-in, a provider request and the key list. Reapply revocations and rotations made after the backup before reopening traffic. Delete the `.before-restore` directories only after that. If verification fails, nothing has been written: stop the service and move the two directories back. Test this procedure in isolation.
+
+To unpack an older archive by hand, use a private, empty working directory with `umask 077` and `gpg --output snapshot.tar --decrypt /path/to/snapshot.tar.gpg`, and follow the [restore checklist](#restore-checklist). Never combine a restored database with stale WAL/SHM files.
+
+Migration backups under `DATA_DIR/db/backups/` omit request details. Only the newest three that ProxyRoute made are kept; other directories there are left alone. Pre-migration snapshots containing connections, nodes, proxy pools or settings are sealed. Startup also checks recognized older snapshots and legacy `db.json` files for provider rows. Review cleanup warnings and inventory other backup locations, old exports and SQLite sidecars manually. Keep older full backups until a replacement restore succeeds.
 
 **Rollback after committing schema 18:** an older binary rejects the newer schema. Keep traffic closed and restore the matching pre-upgrade full backup. For an encrypted lightweight snapshot, from a trusted matching checkout run `node scripts/ops/recover-snapshot.mjs /path/to/data.sqlite.enc /path/to/provider-keys /private/new.sqlite`. Use the original filename and a new private output path; `db.json.enc` is supported as well. Check SQLite integrity, version and matching secrets before recovery. The output contains plaintext credentials.
 
@@ -212,7 +251,7 @@ sudo journalctl -u proxyroute.service
 
 The database is `DATA_DIR/db/data.sqlite`; SQLite may also maintain WAL and SHM sidecars. Encryption material, machine identity and catalog files are also associated with the data directory. Store environment secrets securely and retain the matching values alongside protected recovery material. Verify available disk space and permissions before a release or restore.
 
-The CLI can use built-in SQLite on Node 22.5 or later. It does not fetch SQLite or Unix tray packages at startup. The signed release contains the browser automation package and HTTP client native bindings for its build platform; provision any browser executable needed by a provider separately. `ALLOW_SQLJS=1` opts into a less durable fallback; it can lose writes after a crash and does not provide the atomicity required for limited requests.
+The CLI uses built-in SQLite, available without a flag from Node 22.13 and 23.4. It does not fetch SQLite or Unix tray packages at startup. The signed release contains the browser automation package and HTTP client native bindings for its build platform; provision any browser executable needed by a provider separately. `ALLOW_SQLJS=1` opts into a less durable fallback; it can lose writes after a crash and does not provide the atomicity required for limited requests.
 
 ## Proxy trust details
 
@@ -230,15 +269,15 @@ Provider discovery, custom node registration, and proxy probes apply the [outbou
 
 ## Update checklist
 
-1. Verify a recent full recovery backup and the matching installed release artifact. A backup made by the updater omits secrets.
+1. Verify a recent full recovery backup and the matching installed release artifact. The updater's own database copy omits all keys and works only on the same host.
 2. Confirm the signer file and the service/updater data directory and port. If `DATA_DIR` differs from the path-unit default, configure both the path unit and updater environment.
 3. Check the release with `update --check`. The dashboard path trigger requests the latest release, not a version supplied in the request file.
 4. The updater verifies the signature and checksum and tests installation with an empty npm cache before stopping the service. Installation is offline with lifecycle scripts disabled.
-5. Verify health, authentication, and service logs after restart. On failed health the updater attempts to reinstall the previous package; rollback requires that package to be available and installable offline. Retain a separate recovery artifact, especially when upgrading from an older release without bundled dependencies.
+5. Verify health, authentication, and service logs after restart. On failed health the updater reinstalls the previous package and, after a schema change, restores its database copy. Retain a separate recovery artifact, especially when upgrading from an older release without bundled dependencies.
 
 ## Restore checklist
 
-The backup helper accepts `--data`, `--unit`, `--package`, `--parent` and `--no-secrets`. Defaults correspond to the packaged layout; pass explicit values if the unit, package or data directory differs. A successful output directory contains `COMPLETE`, whose contents identify the package version. A full backup is sensitive even when stored locally; move an encrypted or otherwise protected copy off-host and test it.
+Prefer [`--restore`](#restore-a-full-backup), which performs steps 2 and 3. For a manual restore, defaults correspond to the packaged layout; pass explicit values if the unit, package or data directory differs. A successful output directory contains `COMPLETE`, whose contents identify the package version. A full backup is sensitive even when stored locally; move an encrypted or otherwise protected copy off-host and test it.
 
 | Backup item | Restore location or action |
 | --- | --- |
@@ -247,6 +286,7 @@ The backup helper accepts `--data`, `--unit`, `--package`, `--parent` and `--no-
 | `.env`, `machine-id` | Same names under `DATA_DIR` |
 | `service.env` when using `--env-file` | Original external environment path (installer: `/etc/proxyroute.env`), root-only |
 | `key-verifier-pepper`, catalog files | Same names under `DATA_DIR`, when present |
+| Provider keys (second archive) | The configured provider key directory, all versions |
 | Unit file | Original systemd unit location; restore drop-ins and proxy configuration separately |
 
 1. Close external traffic, stop the service, and confirm the process and listener have stopped.

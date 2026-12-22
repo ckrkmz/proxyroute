@@ -1,6 +1,6 @@
 {
   "name": "proxyroute",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "ProxyRoute CLI - Start and manage ProxyRoute server",
   "bin": {
     "proxyroute": "./cli.js"
@@ -35,7 +35,7 @@
   "comment_systray": "The CLI skips the Unix tray; Windows uses PowerShell NotifyIcon. The community launcher can install systray2 outside the install directory.",
   "comment_tray_arm64": "tray_darwin_arm64 is built by scripts/buildTrayArm64.js (npm run build:tray-arm64) from felixhao28/systray-portable — the same source systray2's binary comes from — and uploaded to the pinned 'tray-binaries' GitHub release. Its sha256 is pinned as ARM64_TRAY_SHA256 in hooks/trayRuntime.js and verified after every download; rebuild and update both together. .github/workflows/tray-binaries.yml builds the same artifact in CI but refuses to publish when the sha diverges from the pin.",
   "engines": {
-    "node": ">=22.5.0"
+    "node": "^22.13.0 || >=23.4.0"
   },
   "keywords": [
     "proxyroute",

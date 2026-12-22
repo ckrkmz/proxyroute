@@ -13,9 +13,9 @@ async function readMarker(directory, name, now) {
     const bytes = Buffer.alloc(513);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
     if (bytesRead !== stat.size) return null;
-    const { status } = JSON.parse(bytes.toString("utf8", 0, bytesRead));
+    const { status, keys } = JSON.parse(bytes.toString("utf8", 0, bytesRead));
     if (status !== "ok" && status !== "failed") return null;
-    return { status, at: Math.trunc(stat.mtimeMs) };
+    return { status, at: Math.trunc(stat.mtimeMs), ...(["saved", "missing"].includes(keys) && { keys }) };
   } catch { return null; }
   finally { await file?.close(); }
 }

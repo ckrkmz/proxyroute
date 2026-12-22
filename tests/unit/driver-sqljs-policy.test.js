@@ -34,7 +34,7 @@ it.each([undefined, "0", "true"])("fails fast without the exact opt-in (%s)", as
   vi.stubEnv("ALLOW_SQLJS", value);
   await expect(getAdapter()).rejects.toMatchObject({
     code: "ERR_GATEWAY_DB_STARTUP",
-    message: expect.stringMatching(/better-sqlite3, node:sqlite \(Node >= 22\.5\), or bun:sqlite/),
+    message: expect.stringMatching(/better-sqlite3, node:sqlite \(Node >= 22\.13 or >= 23\.4\), or bun:sqlite/),
   });
   expect(fixtures.sqljs).not.toHaveBeenCalled();
 });

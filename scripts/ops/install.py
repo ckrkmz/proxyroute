@@ -37,6 +37,13 @@ NODE_SHA256 = "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # The stock unit installed by releases 1.1.1–1.1.5. Custom units are never replaced.
 PREVIOUS_UNIT_SHA256 = "a5148b95e7ea3bf556b8aee5fef637ac15d8f224cf40bd98ceb7791fc4f35f9a"
+# Helpers installed by releases 1.1.1–1.1.6. Edited helpers are never replaced.
+PREVIOUS_HELPERS = {
+    "update.sh": {"da41d4a7e748237cb53422c7d0591594ceaebae4c775aae0b6df59e7e885dc85",
+                  "5215657a4e0c09a92ab9550a8713dbf77a9df6230002f8e5359f57f66e38b2ff"},
+    "backup.py": {"02796cf7c9da3c6ef07fa408cbf40450582215947bfa4a7f9f681d8afaafbb90",
+                  "941e09fd0a2454b4e7c06162f014622129f947188a34215b1391b77f35e0e45e"},
+}
 FILES = {
     "update.sh": UPDATE, "backup.py": BACKUP, "migrate-nginx.py": MIGRATION, "release-signers": TRUST,
     "systemd/proxyroute.service": UNIT, "systemd/update.path": WATCH,
@@ -262,20 +269,22 @@ def upgrade():
         raise RuntimeError("Not a managed installation. See docs/INSTALL.md.")
     with UPDATE_LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for path in (UPDATE, MIGRATION.parent, TRUST, DEFAULTS):
+        for path in (UPDATE, BACKUP, MIGRATION.parent, TRUST, DEFAULTS):
             info = path.lstat()
             if path.is_symlink() or info.st_uid != os.geteuid() or info.st_mode & 0o022:
                 raise RuntimeError(f"Unsafe updater path: {path}")
         if TRUST.read_bytes() != asset("release-signers"):
             raise RuntimeError("Custom signer configuration; update the host helper manually.")
-        script = asset("update.sh")
-        old = UPDATE.read_bytes()
-        if old != script and hashlib.sha256(old).hexdigest() != "da41d4a7e748237cb53422c7d0591594ceaebae4c775aae0b6df59e7e885dc85":
-            raise RuntimeError("Custom or unknown updater; no changes.")
+        script, backup = asset("update.sh"), asset("backup.py")
+        for name, path, content in (("update.sh", UPDATE, script), ("backup.py", BACKUP, backup)):
+            old = path.read_bytes()
+            if old != content and hashlib.sha256(old).hexdigest() not in PREVIOUS_HELPERS[name]:
+                raise RuntimeError(f"Custom or unknown updater ({path}); no changes.")
         helper = asset("migrate-nginx.py")
         if os.path.lexists(MIGRATION) and (MIGRATION.is_symlink() or MIGRATION.read_bytes() != helper):
             raise RuntimeError("Existing custom Nginx helper; no changes.")
-        for path, content, mode in [(MIGRATION, helper, 0o644), (UPDATE, script, 0o755)]:
+        # The updater comes last: it needs the matching backup helper.
+        for path, content, mode in [(MIGRATION, helper, 0o644), (BACKUP, backup, 0o644), (UPDATE, script, 0o755)]:
             replace_file(path, content, mode)
     run(UPDATE, "--yes", env=dict(os.environ, PROXYROUTE_NGINX_RETRY="1"))
     # The signed updater takes this same lock. Refresh the unit only after a

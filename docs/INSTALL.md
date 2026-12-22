@@ -24,7 +24,7 @@ Back up first using [the correct paths for your installation](OPERATIONS.md#back
 | Requirement | Details |
 | --- | --- |
 | Operating system | The Node application and CLI are cross-platform. Host service and updater instructions require Linux with systemd. |
-| Node.js and npm | The source package declares Node.js `>=20.18.1`. The CLI package (`proxyroute`) requires Node.js `>=22.5` because it ships without `better-sqlite3` and uses `node:sqlite`. |
+| Node.js and npm | The source package declares Node.js `>=20.18.1`. The CLI package (`proxyroute`) requires Node.js `^22.13.0 || >=23.4.0` because it ships without `better-sqlite3` and uses `node:sqlite`. npm only prints a warning for an unsupported version; ProxyRoute then refuses to start. |
 | Storage | A writable persistent `DATA_DIR` with space for the database, logs and backups. Preserve matching secrets securely. |
 | Host tools | systemd, Bash, Python 3, `curl`, npm, `ssh-keygen`, `sha256sum`, `flock`, and standard Linux utilities are needed for the corresponding service and updater steps. |
 | Network | Provider requests and release checks need appropriate connectivity. Release assets can be transferred separately. |
@@ -33,8 +33,8 @@ Back up first using [the correct paths for your installation](OPERATIONS.md#back
 
 | Runtime | Driver selection | Notes |
 | --- | --- | --- |
-| Node 20.18.1 through 22.4 | `better-sqlite3` | Optional native npm dependency must load unless the fallback is explicitly allowed. |
-| Node 22.5 through 23 | `better-sqlite3`, then `node:sqlite` | Built-in driver is available if the native addon is not. |
+| Node 20.18.1 through 22.12, and 23.0 through 23.3 | `better-sqlite3` | Optional native npm dependency must load unless the fallback is explicitly allowed. |
+| Node 22.13 through 22.x, and 23.4 through 23.x | `better-sqlite3`, then `node:sqlite` | Built-in driver is available if the native addon is not. |
 | Node 24 and later | `node:sqlite` | The adapter deliberately skips `better-sqlite3` on Node 24 and later. |
 | Bun | `bun:sqlite` | Built-in driver is tried first. |
 | No native driver | `sql.js` with `ALLOW_SQLJS=1` | Explicit opt-in; it holds the database in memory and can lose writes on a crash. |
@@ -63,12 +63,13 @@ The example assumes the independently trusted signer file has been installed at 
 ### 2. Install the package
 
 ```sh
+node -e "require('node:sqlite')" && echo "Node.js OK"
 sudo npm install -g --offline --ignore-scripts "./$ARCHIVE"
 sudo npm root -g
 command -v node
 ```
 
-Record the global npm root and Node executable for the service unit. The package's standalone server is under `proxyroute/app/custom-server.js` in that root. A user-managed Node installation may not be accessible to root, systemd or the service account. The updater resolves its global npm root as root: align the installation and updater environments.
+If the first command fails, upgrade Node.js before installing. Record the global npm root and Node executable for the service unit. The package's standalone server is under `proxyroute/app/custom-server.js` in that root. A user-managed Node installation may not be accessible to root, systemd or the service account. The updater resolves its global npm root as root: align the installation and updater environments.
 
 ### 3. Create the service account
 
@@ -270,7 +271,7 @@ sudo scripts/ops/install-updater.sh
 sudo update --check
 ```
 
-The installer installs `/usr/bin/update`, the allowed signers and systemd updater units. The dashboard can request the latest signed release through the path unit. Its default watch path is `/opt/proxyroute_data/update-request`; if `DATA_DIR` differs, configure the path unit and updater environment to match. Align the updater's service and port with the actual deployment. The updater verifies the signed checksum, tests offline installation, records diagnostic counts by default, and attempts rollback on failed health checks when a suitable previous package is available. See [operations](OPERATIONS.md) for settings, backups and rollback limitations.
+The installer installs `/usr/bin/update`, the allowed signers and systemd updater units. The dashboard can request the latest signed release through the path unit. Its default watch path is `/opt/proxyroute_data/update-request`; if `DATA_DIR` differs, configure the path unit and updater environment to match. Align the updater's service and port with the actual deployment. The updater verifies the signed checksum, tests offline installation and Node.js, copies the database, and returns to the previous release and database on failed health checks. See [operations](OPERATIONS.md) for settings, backups and rollback limitations.
 
 | Installed path | Purpose |
 | --- | --- |
@@ -297,7 +298,7 @@ The installer overwrites the installed signer file with the trusted scripts copy
 | `backing_up` | Creating a pre-update backup. |
 | `installing` | Installing and restarting the service. |
 | `done` | Update and health check succeeded. |
-| `rolled_back` | New version failed health checks and the previous package restarted successfully. |
+| `rolled_back` | New version failed health checks. The previous package restarted successfully, with the earlier database copy if the schema had changed. |
 | `failed` | An operation failed; inspect the message and journal. |
 
 ```sh
@@ -306,7 +307,16 @@ systemctl status proxyroute-update.path
 sudo journalctl -u proxyroute-update.service -n 100 --no-pager
 ```
 
-Older updaters can leave `checking` after `--check`; that alone does not indicate an active installation. The updater's diagnostic file cannot be restored.
+Older updaters can leave `checking` after `--check`; that alone does not indicate an active installation. Copies marked `SECRETS-NOT-INCLUDED` come from older updaters, contain counts only and cannot be restored.
+
+### Refresh the host updater
+
+Application updates never replace the root-owned updater. The one shipped with 1.1.1 to 1.1.6 keeps no restorable database copy. Once a later release is published, refresh it **once**, instead of the usual update:
+
+- **One-command installation:** run the verified command with `--upgrade` from the [README](../README.md#quick-install-on-linux). It replaces only unmodified ProxyRoute helpers and then installs the latest signed release.
+- **Updater set up by hand:** from a trusted checkout of the new release, run `sudo scripts/ops/install-updater.sh`.
+
+If the provider key directory is neither `/var/lib/proxyroute-keys` nor `DATA_DIR/provider-keys`, the updater reads it from the running service. Set `PROXYROUTE_PROVIDER_KEY_DIR` in `/etc/default/proxyroute-update` if updates also run while the service is stopped.
 
 ## Reverse proxy
 
@@ -361,7 +371,7 @@ this does not change DNS, TLS, existing streams or private management.
 the one-time [verified installer command with `--upgrade`](../README.md#quick-install-on-linux)
 once 1.1.2 is published. The original updater cannot replace itself and package
 scripts are disabled. The command checks the stock updater and signer file,
-refreshes only the updater and migration helper, then runs the signed update.
+refreshes only the updater, backup and migration helpers, then runs the signed update.
 It also handles an already updated application. Hosts without this profile
 can use the ordinary dashboard update. For a manual service installation
 install the trusted [updated host helpers](#enable-signed-updates) before
@@ -468,7 +478,7 @@ Provision DNS and certificates for your deployment. With `AUTH_COOKIE_SECURE=tru
 
 ## Upgrade, rollback and uninstall
 
-For host updates, use the signed updater; for source or containers, rebuild and redeploy using the appropriate method. Before upgrading, preserve a protected full backup of data and matching secrets, unit and proxy configuration, and a known-good artifact. SQLite migrations may make an old binary incompatible with newer data: reinstalling an old package alone is not a database rollback. The current updater's diagnostic file contains counts only; recovery requires the independent full backup. See [operations](OPERATIONS.md) for backup and restore procedures.
+For host updates, use the signed updater; for source or containers, rebuild and redeploy using the appropriate method. Before upgrading, preserve a protected full backup of data and matching secrets, unit and proxy configuration, and a known-good artifact. SQLite migrations may make an old binary incompatible with newer data: reinstalling an old package alone is not a database rollback. The updater's database copy covers a failed update on the same host only; recovery elsewhere requires the independent full backup and provider keys. See [operations](OPERATIONS.md) for backup and restore procedures.
 
 To uninstall, stop and disable `proxyroute.service` and, if installed, `proxyroute-update.path`; then remove the global package with `sudo npm uninstall -g proxyroute`. Review the unit files, updater files and any saved `/usr/bin/update.before-proxyroute-updater` before making further changes. Preserve `DATA_DIR`, secrets, release artifacts, and configuration until backups and recovery are verified. Removing data or volumes permanently deletes stored state.
 
@@ -477,7 +487,7 @@ To uninstall, stop and disable `proxyroute.service` and, if installed, `proxyrou
 | Symptom | Check |
 | --- | --- |
 | Port already in use | Inspect the listening process and service status; stop the conflict or change the port consistently in the service, proxy, updater and health checks. |
-| Startup rejects SQLite | Use Node 22.5 or newer, install `better-sqlite3`, or explicitly accept the `ALLOW_SQLJS=1` durability tradeoff. |
+| Startup rejects SQLite | Use Node 24, or at least 22.13 or 23.4, install `better-sqlite3`, or explicitly accept the `ALLOW_SQLJS=1` durability tradeoff. |
 | Startup rejects a non-loopback bind | Set a strong `JWT_SECRET` in the service environment. |
 | Password not found | Confirm the actual `DATA_DIR` and service user; check whether `INITIAL_PASSWORD` was set and whether a prior password already exists. The CLI Settings menu can reset the password and create a new one-time file; see [administration](ADMINISTRATION.md). |
 | "The initial password must be changed before remote access" | Change it through an SSH tunnel, or run the container setup command (Docker); see [First sign-in on a remote host or in Docker](#first-sign-in-on-a-remote-host-or-in-docker). |
