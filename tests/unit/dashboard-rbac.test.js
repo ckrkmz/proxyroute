@@ -39,7 +39,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await repo.updateSettings({ requireLogin: true, authMode: "password", ssoType: "oidc", password: null,
-    ssoAdminEmails: ["Admin@Example.org"], ssoAdminGroups: ["Operators"],
+    ssoAdminEmails: ["Admin@Example.org"], ssoAdminGroups: ["Operators"], ssoAccess: "restricted",
     oidcIssuerUrl: "https://idp.test", oidcClientId: "fixture", oidcClientSecret: "fixture-secret",
     samlCert: "fixture", samlEntryPoint: "https://idp.test/saml" });
   viewer = await session.createDashboardAuthToken({ role: "viewer" });
@@ -73,7 +73,7 @@ describe("dashboard identities", () => {
     [{ email: "admin@example.org" }, "viewer"],
     [{ groups: ["Operators"] }, "admin"], [{ groups: ["operators"] }, "viewer"],
   ])("maps verified OIDC claims %j to %s", async (claims, role) => {
-    await repo.updateSettings({ authMode: "both" });
+    await repo.updateSettings({ authMode: "both", ssoAccess: "anyone" });
     for (const name of ["oidc_state", "oidc_nonce", "oidc_code_verifier"]) jar.set(name, "fixture");
     mocks.idToken.mockResolvedValue(claims);
     const { GET } = await import("@/app/api/auth/oidc/callback/route");
@@ -89,7 +89,7 @@ describe("dashboard identities", () => {
     [{ groups: "Operators" }, "admin"], [{ nameID: "admin@example.org" }, "viewer"],
     [{ attributes: { email: " ADMIN@example.org " } }, "admin"],
   ])("maps signed SAML profile %j to %s", async (profile, role) => {
-    await repo.updateSettings({ authMode: "both", ssoType: "saml" });
+    await repo.updateSettings({ authMode: "both", ssoType: "saml", ssoAccess: "anyone" });
     jar.set("saml_state", "request-id");
     mocks.samlProfile.mockResolvedValue(profile);
     const body = new FormData(); body.set("SAMLResponse", "fixture");
@@ -117,6 +117,7 @@ it("revokes existing SSO sessions for role changes but not normalized no-op save
 
 it.each([
   { ssoAdminGroups: ["operators"] }, { samlAttributeGroups: "customGroups" }, { samlAttributeEmail: "customEmail" },
+  { ssoAccess: "anyone" }, { ssoAllowedEmails: ["a@example.org"] }, { ssoAllowedDomains: ["example.org"] }, { ssoAllowedGroups: ["Staff"] },
   { authMode: "both" }, { ssoType: "saml" }, { samlCert: "" }, { oidcIssuerUrl: "" },
 ])("revokes sessions when this SSO policy changes: %j", async update => {
   const { sessionEpoch } = await repo.getSettings();

@@ -3,6 +3,8 @@ import path from "node:path";
 import { recoveryEvidence } from "./recoveryEvidence.js";
 import { getDashboardSessionPolicy } from "../auth/dashboardSessionPolicy.js";
 import { logRetentionDays } from "../db/logRetention.js";
+import { activeSsoType } from "../auth/activeSsoType.js";
+import { SSO_RESTRICTED } from "../auth/dashboardRoles.js";
 import ingress from "../../../public-ingress.cjs";
 
 async function privatePath(file, directory) {
@@ -38,6 +40,8 @@ export async function securityOverview({ db, settings, directory, transport, env
   check("Gateway keys", settings.requireApiKey === true, "Require a gateway key for inference.");
   check("Password MFA", settings.adminFactor ? true : settings.authMode === "sso" ? null : false,
     "Enable two-step verification for passwords. Verify SSO factors with your identity provider.");
+  check("SSO access", !activeSsoType(settings) || settings.ssoAccess === SSO_RESTRICTED,
+    "Anyone your identity provider authenticates can read the dashboard. Limit access under Dashboard access.");
   check("Dashboard connection", transport === "https" || transport === "loopback",
     "Use HTTPS or a private loopback connection through SSH.");
   check("Public API profile", publicMode ? !ingress.publicPolicyError(settings) &&

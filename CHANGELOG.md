@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Limit who can sign in to the dashboard with SSO by email, email domain or group. New installations admit only SSO administrators and listed users. Installations already using SSO keep admitting everyone the identity provider authenticates until an administrator restricts access in Profile → Security → Dashboard access; Security Center marks this for review.
+- Refuse to turn off password sign-in while no SSO administrator is configured.
+
 ## 1.1.6
 
 - Sign in again after updating. Browser sessions expire on inactivity and have a fixed maximum lifetime. Sensitive gateway key operations and public API policy changes need recent verification. Key lists hide secrets.
