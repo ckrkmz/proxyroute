@@ -64,14 +64,16 @@ function createSpinner(text) {
 
 const pkg = require("./package.json");
 // Release bundles ship without better-sqlite3 and refuse sql.js unless
-// ALLOW_SQLJS=1, so they need the built-in node:sqlite driver (Node >= 22.5).
+// ALLOW_SQLJS=1, so they need the built-in node:sqlite driver. Node 22.5-22.12 and 23.0-23.3
+// have it only behind a flag, so test the module instead of the version.
 if (process.env.ALLOW_SQLJS !== "1") {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 5)) {
-    console.error(`❌ proxyroute ${pkg.version} requires Node.js 22.5 or newer (found ${process.versions.node}) for the built-in SQLite driver.`);
+  const { emitWarning } = process;
+  process.emitWarning = () => {}; // Hide the experimental notice.
+  try { require("node:sqlite"); } catch {
+    console.error(`❌ proxyroute ${pkg.version} requires Node.js 24, or at least 22.13 or 23.4 (found ${process.versions.node}) for the built-in SQLite driver.`);
     console.error("   Upgrade Node.js, or set ALLOW_SQLJS=1 to accept the less durable sql.js fallback.");
     process.exit(1);
-  }
+  } finally { process.emitWarning = emitWarning; }
 }
 const {
   getPidFilePath,

@@ -1,5 +1,6 @@
 """Rootless first-install rehearsal. Only test files under a disposable root."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -101,6 +102,14 @@ class Install(unittest.TestCase):
         a.UPDATE_LOCK.parent.mkdir()
         a.MIGRATION.parent.chmod(0o755)
         a.MIGRATION.unlink()
+        a.BACKUP.write_bytes(b"custom")
+        with self.assertRaisesRegex(RuntimeError, "unknown updater"):
+            a.upgrade()
+        self.assertEqual(a.BACKUP.read_bytes(), b"custom")
+        # Stand in for the helpers of releases up to 1.1.6.
+        released = b"released helper"
+        a.PREVIOUS_HELPERS["backup.py"].add(hashlib.sha256(released).hexdigest())
+        a.BACKUP.write_bytes(released)
         previous = a.UPDATE.read_bytes()
         a.UPDATE.write_bytes(b"custom")
         with self.assertRaisesRegex(RuntimeError, "unknown updater"):
@@ -112,6 +121,7 @@ class Install(unittest.TestCase):
         a.upgrade()
         self.assertEqual(self.commands[-1], [str(a.UPDATE), "--yes"])
         self.assertEqual(a.MIGRATION.read_bytes(), (OPS / "migrate-nginx.py").read_bytes())
+        self.assertEqual(a.BACKUP.read_bytes(), (OPS / "backup.py").read_bytes())
         self.assertEqual(a.UPDATE.stat().st_mode & 0o777, 0o755)
         for path, value in files.items():
             self.assertEqual(path.read_bytes(), value)

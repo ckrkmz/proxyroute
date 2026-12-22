@@ -79,6 +79,9 @@ export default function SecurityCenter() {
         <h4 className="font-medium">Backup and recovery</h4>
         <ul className="divide-y divide-border">
           <RecoveryRow label="Full backup" record={data.recovery.backup} overdue={data.recovery.overdue} />
+          {data.recovery.backup?.keys === "missing" && <li className="py-2 text-xs text-amber-700 dark:text-amber-400">
+            The last full backup does not include provider keys. Without a separate copy of them, provider accounts cannot be recovered.
+          </li>}
           <RecoveryRow label="Archive verification" record={data.recovery.verification} />
           <RecoveryRow label="Recovery drill (operator report)" record={data.recovery.drill} />
         </ul>

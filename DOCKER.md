@@ -108,7 +108,28 @@ The main SQLite file is `/app/data/db/data.sqlite`; migration backups are under 
 
 The named volume persists across container replacement. To use a bind mount with `docker run`, replace `-v proxyroute-data:/app/data` with `-v "$HOME/.proxyroute:/app/data"`. Use a named volume for automatic initialization. Existing bind mounts must already be writable by UID and GID 1000. The image does not change host file ownership. Check permissions before replacement and keep the previous image and matching backup for recovery.
 
-Back up the complete data directory and matching environment secrets using a SQLite-consistent method; do not copy a live SQLite file in isolation or mix it with stale WAL/SHM files. Scrubbed update backups are not a substitute for a full recovery backup. Test recovery separately before exposing restored traffic. See [operations](docs/OPERATIONS.md).
+Do not copy a live SQLite file. Stop the container and write two encrypted archives, because by default the volume also holds the provider keys: whoever opens a single copy of the whole volume can open every provider account. gpg asks for a passphrase each time; use two different ones and store the archives apart.
+
+```sh
+(set -euo pipefail; umask 077
+image=$(docker inspect -f '{{.Image}}' proxyroute)
+volume() { docker run --rm --volumes-from proxyroute:ro --entrypoint tar "$image" -C /app/data -cf - "$@"; }
+docker stop proxyroute
+trap 'docker start proxyroute' EXIT
+volume --exclude=./provider-keys . | gpg --symmetric --cipher-algo AES256 -o proxyroute-data.tar.gpg
+volume ./provider-keys | gpg --symmetric --cipher-algo AES256 -o proxyroute-keys.tar.gpg)
+```
+
+Run it in Bash. Keep a protected copy of the env file too: `JWT_SECRET`, `API_KEY_SECRET` and `MACHINE_ID_SALT` must match. To restore, unpack **both** archives into a new, empty volume and start a container with that volume and the original env file:
+
+```sh
+for part in data keys; do
+  gpg --decrypt "proxyroute-$part.tar.gpg" |
+    docker run --rm -i -v proxyroute-restored:/app/data --entrypoint tar proxyroute -C /app/data -xf -
+done
+```
+
+Migration backups inside the volume are not a substitute. Test recovery separately before exposing restored traffic. See [operations](docs/OPERATIONS.md).
 
 ## Network and configuration
 

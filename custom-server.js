@@ -4,7 +4,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { pathToFileURL } = require("url");
 const { parseTrustedProxies, resolveClientIp, stripUntrustedForwarding } = require("./trusted-proxies.cjs");
-const { validateDashboardStartup, resolveH2cBodyLimit } = require("./startup-config.cjs");
+const { validateDashboardStartup, validateSqliteRuntime, resolveH2cBodyLimit } = require("./startup-config.cjs");
 const { validatePublicHost, ingressDecision, publicTimeoutMs, activePolicy, acquire } = require("./public-ingress.cjs");
 
 const origCreate = http.createServer.bind(http);
@@ -256,6 +256,11 @@ http.createServer = (...args) => {
 };
 
 if (require.main === module) {
+  try { validateSqliteRuntime(); }
+  catch (error) {
+    fs.writeSync(2, `[startup] ${error.message} Exiting (1)\n`);
+    process.exit(1);
+  }
   const standalone = path.join(__dirname, "server.js");
   if (fs.existsSync(standalone)) {
     require(standalone);

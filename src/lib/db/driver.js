@@ -37,7 +37,7 @@ async function tryBetterSqlite() {
 }
 
 async function tryNodeSqlite() {
-  // Built-in since Node 22.5.0 — no install needed. Skip under Bun (no node:sqlite).
+  // Built-in since Node 22.5.0 (without a flag since 22.13 and 23.4) — no install needed. Skip under Bun (no node:sqlite).
   if (process.versions.bun) return null;
   const [maj, min] = process.versions.node.split(".").map(Number);
   if (maj < 22 || (maj === 22 && min < 5)) return null;
@@ -94,7 +94,7 @@ async function initAdapter() {
   if (!adapter) adapter = await tryNodeSqlite();
   if (!adapter) {
     if (process.env.ALLOW_SQLJS !== "1") {
-      throw new FatalStartupError("ProxyRoute requires better-sqlite3, node:sqlite (Node >= 22.5), or bun:sqlite. To explicitly allow the less durable sql.js fallback, set ALLOW_SQLJS=1.");
+      throw new FatalStartupError("ProxyRoute requires better-sqlite3, node:sqlite (Node >= 22.13 or >= 23.4), or bun:sqlite. To explicitly allow the less durable sql.js fallback, set ALLOW_SQLJS=1.");
     }
     adapter = await trySqlJs();
   }

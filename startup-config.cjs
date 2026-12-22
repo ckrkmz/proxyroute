@@ -28,4 +28,23 @@ function validateDashboardStartup(host, secret) {
   }
 }
 
-module.exports = { parseBodyLimit, hasConfiguredJwtSecret, validateDashboardStartup, resolveProxyBodyLimit, resolveH2cBodyLimit };
+// npm only warns about an unsupported Node.js. Without this check the server
+// starts, fails on its first database access and restarts in a loop.
+function validateSqliteRuntime(load = require, version = process.versions.node) {
+  if (process.versions.bun || process.env.ALLOW_SQLJS === "1") return;
+  const { emitWarning } = process;
+  try {
+    process.emitWarning = () => {}; // The database adapter also hides the experimental notice.
+    load("node:sqlite");
+    return;
+  } catch { /* try the optional addon */ }
+  finally { process.emitWarning = emitWarning; }
+  // Loading the addon crashes the process on Node.js 24 and later.
+  if (Number(version.split(".")[0]) < 24) {
+    try { new (load("better-sqlite3"))(":memory:").close(); return; } catch { /* not installed or not built */ }
+  }
+  throw new Error(`Node.js ${version} has no usable SQLite driver. Use Node.js 24, or at least 22.13 or 23.4. ` +
+    "The database was not changed.");
+}
+
+module.exports = { validateSqliteRuntime, parseBodyLimit, hasConfiguredJwtSecret, validateDashboardStartup, resolveProxyBodyLimit, resolveH2cBodyLimit };

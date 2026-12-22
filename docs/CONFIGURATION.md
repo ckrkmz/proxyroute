@@ -133,7 +133,8 @@ Caps accept bytes or `b`, `kb`, `mb` and `gb` suffixes (powers of 1024). Request
 | `PROXYROUTE_UNIT`, `PROXYROUTE_PORT` | `proxyroute.service`, `20128` | No | Updater service and health-check port. |
 | `PROXYROUTE_UPDATE_CACHE`, `PROXYROUTE_UPDATE_LIB` | `/var/cache/proxyroute-update`, `/usr/local/lib/proxyroute-update` | No | Updater cache and helper directories. |
 | `PROXYROUTE_UPDATE_SIGNERS` | `/etc/proxyroute-update/allowed_signers` | No | Trusted SSH signing identities; security-sensitive. |
-| `UPDATE_BACKUP`, `UPDATE_HEALTH_TIMEOUT`, `UPDATE_KEEP_BACKUPS` | `1`, `120`, `5` | No | Backup toggle, health timeout in seconds and retained backup count. |
+| `UPDATE_BACKUP`, `UPDATE_HEALTH_TIMEOUT`, `UPDATE_KEEP_BACKUPS` | `1`, `120`, `3` | No | Database copy before updates, health timeout in seconds and retained copies. With `UPDATE_BACKUP=0` a failed update cannot restore a changed database. |
+| `PROXYROUTE_UPDATE_BACKUPS` | `/var/backups/proxyroute-update` | No | Root-only directory for these copies. |
 | `RELEASE_SIGNING_KEY` | User SSH signing-key path | For non-default signing key | Sensitive private key for the maintainer's signing script; never place it on the host or in CI. |
 | `XDG_STATE_HOME` | Platform user state directory | No | Parent for the local release manifest. |
 

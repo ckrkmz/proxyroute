@@ -14,8 +14,10 @@
 # .sha256 must carry a valid SSH signature from a key in $SIGNERS (installed by
 # install-updater.sh; the signing key never lives on GitHub, so a compromised GitHub
 # account cannot publish an installable release), and the tarball must match it.
-# Without an explicit version the updater refuses to go backwards. When the service
-# does not come back healthy, the previously installed tarball is reinstalled.
+# Without an explicit version the updater refuses to go backwards. The service's own
+# Node.js must be able to run the release. With the service stopped, the database is
+# copied to $UPDATE_BACKUPS. When the service does not come back healthy, the previous
+# tarball is reinstalled and, if the schema has changed, that copy is put back.
 set -uo pipefail
 export LC_ALL=C
 
@@ -31,8 +33,9 @@ LIB="${PROXYROUTE_UPDATE_LIB:-/usr/local/lib/proxyroute-update}"
 BACKUP="${UPDATE_BACKUP:-1}"
 HEALTH_TIMEOUT="${UPDATE_HEALTH_TIMEOUT:-120}"
 KEEP_TARBALLS=3
-KEEP_BACKUPS="${UPDATE_KEEP_BACKUPS:-5}"
-UPDATE_BACKUPS="/var/backups/proxyroute-update"
+KEEP_BACKUPS="${UPDATE_KEEP_BACKUPS:-3}"
+UPDATE_BACKUPS="${PROXYROUTE_UPDATE_BACKUPS:-/var/backups/proxyroute-update}"
+KEY_DIR="${PROXYROUTE_PROVIDER_KEY_DIR:-}"
 SIGNERS="${PROXYROUTE_UPDATE_SIGNERS:-/etc/proxyroute-update/allowed_signers}"
 SIG_IDENTITY=proxyroute-release
 SIG_NAMESPACE=proxyroute-release
@@ -118,6 +121,7 @@ status() {
 
 fail() { status failed "$1" "${2:-}"; log "$1"; exit 1; }
 
+[[ "$KEEP_BACKUPS" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "UPDATE_KEEP_BACKUPS must be at least 1" >&2; exit 2; }
 [[ "$(id -u)" == 0 ]] || { echo "update must run as root" >&2; exit 1; }
 [[ -z "$target" || "$target" =~ $VERSION_RE ]] || { echo "Invalid version: $target" >&2; exit 2; }
 
@@ -205,7 +209,15 @@ actual="$(sha256sum "$CACHE/$name")" || fail "Could not hash download" "$target"
 # A fresh cache and prefix prove that this archive can install without using
 # the registry, packages installed on this host, or cached dependency code.
 install_work="$(mktemp -d "$CACHE/.install.XXXXXX")" || fail "Could not create install work directory" "$target"
-trap 'rm -rf -- "$install_work"' EXIT
+resume=0
+cleanup() {
+  rm -rf -- "$install_work"
+  # Interrupted while copying the database: the old release is still installed.
+  if [[ "$resume" == 1 ]]; then systemctl start "$UNIT"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install_offline() {
   npm install -g --offline --ignore-scripts --no-audit --no-fund --cache "$install_work/npm-cache" "$@"
 }
@@ -217,28 +229,47 @@ if ! install_offline --prefix "$install_work/stage" "$CACHE/$name" >&2 ||
   fail "Release cannot install offline with bundled dependencies; nothing was installed" "$target"
 fi
 
+# npm only warns about an unsupported Node.js, and the service may use another
+# binary than this shell. Test the one that will run the release before stopping it.
+service_node() {
+  local pid path
+  pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)"
+  for path in "$(systemctl show -p ExecStart --value "$UNIT" 2>/dev/null | sed -n 's/^{ path=\([^ ;]*\) ;.*/\1/p' | head -n 1)" \
+              "$(readlink "/proc/${pid:-0}/exe" 2>/dev/null)"; do
+    if [[ "${path##*/}" == node && -x "$path" ]]; then printf '%s\n' "$path"; return; fi
+  done
+  command -v node
+}
+node_supports() { # node-binary package.json; prints the reason on failure
+  "$1" - "$2" <<'JS'
+const range = require(process.argv[2]).engines?.node;
+const have = process.versions.node.split(".").map(Number);
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const parts = range?.split("||").map(part => /^\s*(\^|>=)(\d+)\.(\d+)\.(\d+)\s*$/.exec(part)) ?? [];
+// Other range syntax is left to the SQLite test below.
+if (parts.length && parts.every(Boolean) && !parts.some(([, op, ...min]) =>
+  compare(have, min.map(Number)) >= 0 && (op === ">=" || have[0] === Number(min[0])))) {
+  console.log(`needs Node.js ${range}, but the service uses ${process.version}`);
+  process.exit(1);
+}
+if (range) {
+  try { require("node:sqlite"); } catch {
+    console.log(`needs built-in SQLite, which Node.js ${process.version} does not provide`);
+    process.exit(1);
+  }
+}
+JS
+}
+# ALLOW_SQLJS=1 in /etc/default/proxyroute-update accepts the less durable driver.
+for binary in "$(command -v node)" "$(service_node)"; do
+  [[ "${ALLOW_SQLJS:-}" != 1 ]] || break
+  reason="$(node_supports "$binary" "$stage_root/proxyroute/package.json" 2>/dev/null)" ||
+    fail "v$target ${reason:-cannot run on the installed Node.js}. Upgrade Node.js first; nothing was changed" "$target"
+done
+
 if [[ "$mode" == install ]]; then
   install_offline "$CACHE/$name" >&2 || fail "Initial installation failed" "$target"
   exit 0
-fi
-
-if [[ "$BACKUP" == 1 ]]; then
-  status backing_up "Backing up the database" "$target"
-  if [[ -f "$LIB/backup.py" ]]; then
-    # Updater snapshots live in their own directory so pruning never touches
-    # backups an operator took by hand under /var/backups/proxyroute-*.
-    install -d -m 700 "$UPDATE_BACKUPS" || fail "Could not create backup directory; nothing was changed" "$target"
-    python3 -I "$LIB/backup.py" --data "$DATA" --parent "$UPDATE_BACKUPS" \
-      --package "$GLOBAL_ROOT/proxyroute/package.json" --unit "/etc/systemd/system/$UNIT" \
-      --no-secrets >/dev/null || fail "Backup failed; nothing was changed" "$target"
-  else
-    log "backup.py not installed; skipping backup"
-  fi
-  # Keep the newest few updater snapshots (names come from backup.py's mkdtemp).
-  # shellcheck disable=SC2012
-  ls -1dt "$UPDATE_BACKUPS"/proxyroute-*/ 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r old; do
-    rm -rf -- "$old"
-  done
 fi
 
 healthy() {
@@ -250,33 +281,86 @@ healthy() {
   return 1
 }
 
-install_tarball() {
-  systemctl stop "$UNIT" || return 1
-  install_offline "$1" >&2 || return 1
-  systemctl start "$UNIT" && healthy
-}
-
 # Rollback target: the tarball of the running version. Installs done by hand have
 # none in the cache, so snapshot the installed package first.
 previous="$CACHE/proxyroute-$current.tgz"
-if [[ -n "$current" && ! -f "$previous" && -d "$GLOBAL_ROOT/proxyroute" ]]; then
-  npm pack --offline --ignore-scripts --silent --pack-destination "$CACHE" "$GLOBAL_ROOT/proxyroute" >/dev/null \
-    || log "Could not snapshot v$current; rollback will not be possible"
+if [[ -n "$current" && ! -f "$previous" ]] &&
+   ! { npm pack --offline --ignore-scripts --silent --pack-destination "$CACHE" "$GLOBAL_ROOT/proxyroute" >/dev/null &&
+       [[ -f "$previous" ]]; }; then
+  if [[ "$BACKUP" == 1 ]]; then
+    fail "Could not save v$current for a rollback; nothing was changed" "$target"
+  fi
+  log "Could not snapshot v$current; rollback will not be possible"
 fi
+
+snapshot=""
+if [[ "$BACKUP" == 1 ]]; then
+  status backing_up "Backing up the database" "$target"
+  [[ -f "$LIB/backup.py" ]] ||
+    fail "Backup helper missing; run install-updater.sh again. Nothing was changed" "$target"
+  # Updater snapshots live in their own directory, apart from the backups
+  # an operator takes by hand under /var/backups/proxyroute-*.
+  install -d -m 700 "$UPDATE_BACKUPS" || fail "Could not create backup directory; nothing was changed" "$target"
+  if [[ -z "$KEY_DIR" ]]; then
+    pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/environ" ]]; then
+      KEY_DIR="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^PROXYROUTE_PROVIDER_KEY_DIR=//p' | head -n 1)"
+    fi
+  fi
+  # Copy after the last write of the old release, so that a rollback loses nothing it stored.
+  resume=1
+  systemctl stop "$UNIT" || fail "Could not stop the service; nothing was changed" "$target"
+  if ! snapshot="$(python3 -I "$LIB/backup.py" --rollback --data "$DATA" --parent "$UPDATE_BACKUPS" \
+      --package "$GLOBAL_ROOT/proxyroute/package.json" ${KEY_DIR:+--provider-key-dir "$KEY_DIR"} 2>"$install_work/backup.err")"; then
+    cat "$install_work/backup.err" >&2
+    reason="$(tail -n 1 "$install_work/backup.err" | cut -c1-160)"
+    fail "Backup failed; nothing was changed. $reason" "$target"
+  fi
+  resume=0
+  log "Database copy: $snapshot"
+fi
+
+# Remove only copies that this updater made. Anything an operator placed here stays.
+prune_backups() {
+  [[ "$BACKUP" == 1 ]] || return 0
+  # An old schema holds credentials in plain text. The new release has sealed its own
+  # copy, or the previous one is running again, so do not leave this one behind.
+  if [[ -f "$snapshot/PLAINTEXT-CREDENTIALS" ]]; then
+    rm -rf -- "$snapshot"
+  fi
+  local dir kept=0
+  # shellcheck disable=SC2012
+  ls -1dt "$UPDATE_BACKUPS"/proxyroute-*/ 2>/dev/null | while read -r dir; do
+    [[ -f "$dir/ROLLBACK-ONLY" || -f "$dir/SECRETS-NOT-INCLUDED" ]] || continue
+    kept=$((kept + 1))
+    if (( kept > KEEP_BACKUPS )); then rm -rf -- "$dir"; fi
+  done
+}
+
+install_tarball() { # tarball [database copy]
+  systemctl stop "$UNIT" || return 1
+  install_offline "$1" >&2 || return 1
+  if [[ -n "${2:-}" ]]; then
+    python3 -I "$LIB/backup.py" --restore-rollback "$2" --data "$DATA" >&2 || return 1
+  fi
+  systemctl start "$UNIT" && healthy
+}
 
 status installing "Installing v$target" "$target"
 log "Installing v$target"
 if install_tarball "$CACHE/$name"; then
   finish_update done "Updated to v$target"
+  prune_backups
 else
   if [[ -n "$current" && -f "$previous" ]]; then
     log "v$target did not become healthy; reinstalling v$current"
-    if install_tarball "$previous"; then
+    if install_tarball "$previous" "$snapshot"; then
+      prune_backups
       status rolled_back "v$target did not start; rolled back to v$current" "$current"
       exit 1
     fi
   fi
-  fail "v$target did not start and no rollback was possible" "$target"
+  fail "v$target did not start and no rollback was possible${snapshot:+. Database copy: $snapshot}" "$target"
 fi
 
 # Keep the newest tarballs (the current one is the rollback target next time).

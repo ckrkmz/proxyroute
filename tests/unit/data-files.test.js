@@ -11,7 +11,8 @@ describe.skipIf(process.platform !== "linux")("data files", () => {
   it("publishes updater status without writing through status or request links", () => {
     const output = execFileSync("bash", [join(scripts, "test-update.sh")], { encoding: "utf8" });
     expect(output).toContain("ok   status and request symlinks are replaced or removed");
-  }, 30000);
+    expect(output).toContain("ok   failed release restores package and database");
+  }, 120000);
 
   it("rejects service environment links while preserving a regular file", () => {
     const output = execFileSync("bash", [join(scripts, "test-harden.sh")], { encoding: "utf8" });

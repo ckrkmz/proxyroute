@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile, symlink, utimes } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recoveryEvidence } from "@/lib/observability/recoveryEvidence";
@@ -32,6 +32,23 @@ it("does not infer recovery from a backup and ignores malformed, oversized and l
   expect(JSON.stringify(result)).not.toContain("never-return");
   await writeFile(drill, "not-json");
   expect((await recoveryEvidence(dir)).drill).toBeNull();
+});
+
+it("reports a full backup without provider keys and an updater without a database copy", async () => {
+  const dir = await createDir();
+  await writeFile(join(dir, "backup-status.json"), JSON.stringify({ status: "ok", keys: "missing" }));
+  expect((await recoveryEvidence(dir)).backup).toMatchObject({ status: "ok", keys: "missing" });
+  await writeFile(join(dir, "backup-status.json"), JSON.stringify({ status: "ok", keys: "never-return" }));
+  expect((await recoveryEvidence(dir)).backup).not.toHaveProperty("keys");
+
+  const updater = join(dir, "update");
+  const state = async () => (await securityOverview({ directory: dir, transport: "https", settings: {}, env: {}, updater,
+    db: { get: () => ({ total: 0, complete: 0 }) } })).checks.find(c => c.name === "Host updater").state;
+  expect(await state()).toBe("unknown");
+  await writeFile(updater, "# proxyroute updater\n--no-secrets");
+  expect(await state()).toBe(process.platform === "linux" ? "review" : "unknown");
+  await writeFile(updater, await readFile(new URL("../../scripts/ops/update.sh", import.meta.url), "utf8"));
+  expect(await state()).toBe(process.platform === "linux" ? "ok" : "unknown");
 });
 
 it("does not return settings, key fingerprints, paths, OAuth credentials or arbitrary role claims", async () => {

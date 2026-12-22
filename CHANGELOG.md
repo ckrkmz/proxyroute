@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Copy the database before every signed update and restore it with the previous package if the new release fails after changing the schema. Updates stop before any change if the copy, its space or key check, the rollback package or the service's Node.js is not usable. **Hosts installed with 1.1.1 to 1.1.6 need a one-time [updater refresh](docs/INSTALL.md#refresh-the-host-updater)**; Profile → Security shows whether it is due.
+- Full backups can write provider keys to a second archive with its own passphrase. Without it, the helper and the dashboard now warn that provider accounts cannot be recovered. `backup.py --restore` rebuilds a new data and key directory from both archives.
+- Prune only backups that ProxyRoute made. Directories that an operator places beside them are kept.
+- Require Node.js 22.13 or 23.4 for the packaged release. Earlier 22.x and 23.x versions hide built-in SQLite behind a flag; the server now says so at startup instead of failing on its first database access.
+- Document encrypted backup and restore for Docker volumes.
+
 ## 1.1.6
 
 - Sign in again after updating. Browser sessions expire on inactivity and have a fixed maximum lifetime. Sensitive gateway key operations and public API policy changes need recent verification. Key lists hide secrets.

@@ -162,18 +162,19 @@ def restore_fixture(root, package, env, version):
     password.chmod(0o600)
     backups = root / "backups"
     backups.mkdir(mode=0o700)
-    output = subprocess.check_output([
+    create = [
         sys.executable, "-I", OPS / "backup.py", "--data", root / "data",
         "--unit", OPS / "systemd/proxyroute.service", "--package", package / "package.json",
         "--parent", backups, "--env-file", config, "--passphrase-file", password
-    ], text=True)
+    ]
+    output = subprocess.check_output(create, text=True)
     dest = Path(output.strip())
     assert {f.name for f in dest.iterdir()} == {"COMPLETE", "snapshot.tar.gpg"}
     archive = dest / "snapshot.tar.gpg"
     assert config.read_bytes() not in archive.read_bytes()
-    keys = root / "recovery-keys"
+    keys = root / "independent-keys"
     keys.mkdir(mode=0o700)
-    assert json.loads((root / "data/backup-status.json").read_text())["status"] == "ok"
+    assert json.loads((root / "data/backup-status.json").read_text())== {"status": "ok", "keys": "missing"}
     verify = [sys.executable, "-I", OPS / "backup.py", "--verify", dest, "--passphrase-file", password,
               "--report-verification", "--data", root / "data",
               "--provider-key-dir", keys]
@@ -213,16 +214,22 @@ def restore_fixture(root, package, env, version):
     assert manifest["counts"]["apiKeys"] == 2 and manifest["counts"]["providerConnections"] == 1
     assert manifest["counts"]["auditLog"] > 0
     assert not any(item.suffix in (".key", ".vault") for item in snapshot.iterdir())
-    restored = root / "restored"
-    (restored / "db").mkdir(parents=True)
-    shutil.copyfile(snapshot / "data.sqlite", restored / "db/data.sqlite")
-    for name in ("machine-id", "key-encryption-key", "key-verifier-pepper"):
-        if (snapshot / name).exists():
-            shutil.copy(snapshot / name, restored / name)
-    # Provider keys are held independently of the SQLite snapshot.
+    # Rebuild from the two archives alone, as on a new host.
+    key_password = root / "key-archive-password"
+    key_password.write_text(secrets.token_hex(32))
+    key_password.chmod(0o600)
+    key_backups = root / "key-backups"
+    key_backups.mkdir(mode=0o700)
+    dest, key_dest = map(Path, subprocess.check_output([
+        *create, "--key-parent", key_backups, "--key-passphrase-file", key_password], text=True).split())
+    assert json.loads((root / "data/backup-status.json").read_text()) == {"status": "ok", "keys": "saved"}
+    restored, keys = root / "restored", root / "recovery-keys"
+    subprocess.run([sys.executable, "-I", OPS / "backup.py", "--restore", dest, "--passphrase-file", password,
+                    "--key-archive", key_dest, "--key-passphrase-file", key_password,
+                    "--to", restored, "--keys-to", keys], check=True)
     env["PROXYROUTE_PROVIDER_KEY_DIR"] = str(keys)
     env["DATA_DIR"] = str(restored)
-    env.update(dict(line.split("=", 1) for line in (snapshot / "service.env").read_text().splitlines()))
+    env.update(dict(line.split("=", 1) for line in (restored / "restored-host-config/service.env").read_text().splitlines()))
 
 
 def fixture(root, archives):
