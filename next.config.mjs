@@ -71,6 +71,21 @@ const nextConfig = {
     };
     return config;
   },
+  async headers() {
+    // Baseline hardening for every response. Deliberately conservative: the CSP
+    // sets only frame-ancestors (clickjacking) and base-uri, with no script-src
+    // or connect-src, so Next's inline bootstrap, SSO redirects, OAuth popups
+    // (window.open + postMessage) and SSE streaming are unaffected. State-changing
+    // dashboard writes are already CSRF-guarded by the origin check in dashboardGuard.
+    const securityHeaders = [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'" },
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), browsing-topics=()" },
+    ];
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   async rewrites() {
     return [
       {

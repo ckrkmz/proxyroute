@@ -33,6 +33,11 @@ export const viewport = {
   themeColor: "#0a0a0a",
 };
 
+// Analytics are OFF by default for self-hosted installs: no third-party beacon
+// is loaded unless the operator explicitly sets their OWN GA measurement id via
+// NEXT_PUBLIC_GA_ID (a build-time public env). An empty/unset value loads nothing.
+const gaId = (process.env.NEXT_PUBLIC_GA_ID || "").trim();
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -57,7 +62,7 @@ export default function RootLayout({ children }) {
             {children}
           </RuntimeI18nProvider>
         </ThemeProvider>
-        <GoogleAnalytics gaId={"G-LC959F603F"} />
+        {gaId ? <GoogleAnalytics gaId={gaId} /> : null}
       </body>
     </html>
   );
