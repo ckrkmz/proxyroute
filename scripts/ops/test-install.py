@@ -149,6 +149,13 @@ class Install(unittest.TestCase):
         a.install(publishing=True)
         self.assertNotIn("ssh", self.output.getvalue())
         keep = {p: p.read_bytes() for p in (a.ENV, a.UNIT, a.DEFAULTS)}
+        a.NET.mkdir(parents=True)
+        # Port 80 has only an outgoing connection; 443 has a listener on one IPv6 address.
+        (a.NET / "tcp").write_text("header\n 0: 0100007F:0050 0100007F:9000 01\n")
+        (a.NET / "tcp6").write_text(f"header\n 0: {'0' * 31}1:01BB {'0' * 32}:0000 0A\n")
+        with self.assertRaisesRegex(RuntimeError, "uses port 443"):
+            a.check_publish("8.8.8.8", True)
+        (a.NET / "tcp6").unlink()
         with patch.object(a, "fetch_caddy", return_value=b"caddy 1"):
             a.check_publish("8.8.8.8", True)
             a.install_web(a.web_config("8.8.8.8", True))

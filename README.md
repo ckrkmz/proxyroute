@@ -74,7 +74,7 @@ Notification rules include key quota at 80% and 100%, impending key expiry, prov
 For new **x86-64 Linux, glibc 2.28+, systemd and Python 3.9+** hosts. Use this command from a trusted README when the [latest stable release](https://github.com/ckrkmz/proxyroute/releases/latest) includes `proxyroute-install.pyz`. Otherwise use the [installation guide](docs/INSTALL.md).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "133662e408ca700e8ab60eac1e632afa78cce37c27ea1b52b3020c6039d31c92  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 The installer provisions Node.js, the signed application and the updater. Open the [local dashboard](http://127.0.0.1:20128/dashboard), read the initial password with `sudo cat /opt/proxyroute_data/initial-password` and change it. For a remote server, first run `ssh -N -L 20128:127.0.0.1:20128 USER@SERVER` on your workstation. The service listens on loopback only.
@@ -84,7 +84,7 @@ The installer provisions Node.js, the signed application and the updater. Open t
 Open the dashboard and API to your team at one HTTPS address. Point a domain to the server, or use its public IPv4 address. Allow inbound TCP 80 and 443, but not 20128. Replace `ai.example.com` and run:
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "133662e408ca700e8ab60eac1e632afa78cce37c27ea1b52b3020c6039d31c92  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --publish ai.example.com)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --publish ai.example.com)
 ```
 
 It installs ProxyRoute if needed, asks for the administrator password, and sets up HTTPS with automatic renewal. Then turn on two-step verification and create one key per person. Clients use `https://ai.example.com/v1`. See the [team server guide](docs/TEAM_SERVER.md), which also covers Zoraxy, Nginx and other proxies.
@@ -96,7 +96,7 @@ Use **Update now** in the dashboard or `sudo update` on the host. Do not reinsta
 **Installed with 1.1.1 to 1.1.6:** the updater on the server cannot replace itself and keeps no restorable database copy. Once a later release is published, run this verified command **once** on a managed Linux server instead of the usual dashboard update. It refreshes the stock updater and installs the latest signed release. It also works if the dashboard already installed the release. [Details](docs/INSTALL.md#refresh-the-host-updater), [custom public Nginx profiles](docs/INSTALL.md#public-api-limits).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "133662e408ca700e8ab60eac1e632afa78cce37c27ea1b52b3020c6039d31c92  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
 ```
 
 ### Manual installation

@@ -43,6 +43,7 @@ UPDATE_LOCK = Path("/run/proxyroute-update.lock")
 PACKAGE = APP / "lib/node_modules/proxyroute"
 NODE = "v24.22.1"
 NODE_SHA256 = "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
+NET = Path("/proc/net")
 WEB_APP = Path("/opt/proxyroute-web")
 WEB_CONFIG = Path("/etc/proxyroute-web/Caddyfile")
 WEB_UNIT = UNIT.with_name("proxyroute-web.service")
@@ -138,6 +139,13 @@ def public_host(value):
     return str(address), True
 
 
+def listening_ports():
+    """Return TCP ports in the LISTEN state (0A) on any address."""
+    rows = [line.split() for name in ("tcp", "tcp6") if (NET / name).exists()
+            for line in (NET / name).read_text().splitlines()[1:]]
+    return {int(row[1].rpartition(":")[2], 16) for row in rows if row[3] == "0A"}
+
+
 def check_publish(host, is_ip):
     if not is_ip:
         try:
@@ -162,13 +170,9 @@ def check_publish(host, is_ip):
         if os.path.lexists(path):
             raise RuntimeError(f"{path} already exists. Nothing changed.")
     for port in (80, 443):
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                probe.bind(("0.0.0.0", port))
-            except OSError:
-                raise RuntimeError(f"Another service uses port {port}. Nothing changed. "
-                                   "Use that web server instead: docs/TEAM_SERVER.md.") from None
+        if port in listening_ports():
+            raise RuntimeError(f"Another service uses port {port}. Nothing changed. "
+                               "Use that web server instead: docs/TEAM_SERVER.md.")
 
 
 WEB_MARKER = "# Managed by the ProxyRoute installer. Replace this line to keep your own changes.\n"
