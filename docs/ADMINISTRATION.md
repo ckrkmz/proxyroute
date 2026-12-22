@@ -128,7 +128,15 @@ Several dashboard CLI-tool cards offer **Keep the key for this endpoint**. Selec
 
 ## Dashboard access and SSO
 
-Local-password access, OIDC and SAML are dashboard authentication methods; gateway API keys are separate inference credentials. Protect both independently. Dashboard sessions carry either the `admin` or `viewer` role. SSO administrators are selected by configured email or group membership; other SSO users receive the viewer role. Review role mappings before relying on SSO for administration. A local password recovery route is especially important when the identity provider or its configuration is unavailable.
+Local-password access, OIDC and SAML are dashboard authentication methods; gateway API keys are separate inference credentials. Protect both independently. Dashboard sessions carry either the `admin` or `viewer` role. SSO administrators are selected by configured email or group membership. Other SSO users need an entry in the allowed emails, email domains or groups and then receive the viewer role; everyone else is refused after the identity provider returns them. Review role mappings before relying on SSO for administration. A local password recovery route is especially important when the identity provider or its configuration is unavailable.
+
+Manage both sets of lists in **Profile > Security > Dashboard access**:
+
+- New installations admit only SSO administrators and listed users. With empty lists nobody can sign in with SSO, so add an administrator first. ProxyRoute refuses to turn password sign-in off while no SSO administrator is configured.
+- An installation where SSO was already in use before this setting existed keeps admitting everyone the identity provider authenticates. Security Center marks **SSO access** for review until you add the people who need access and choose **Only administrators and listed users**. Administrator lists keep working without changes.
+- Domains match exactly: `example.com` does not include `eu.example.com`. Group names are case sensitive.
+- OIDC emails and domains count only when the ID token contains `email_verified: true`. Some providers, including Microsoft Entra ID, may omit that claim; use groups from the `groups` claim instead. SAML uses the configured email attribute, never the NameID.
+- Changing these rules signs everyone out. If you lose access, choose **Reset Auth Mode** in the CLI settings on the host and sign in with the password.
 
 OIDC hosts normally require public HTTPS. `OIDC_ALLOWED_HOSTS` permits exact configured internal hosts over HTTP or HTTPS, but does not permit loopback, link-local or unspecified addresses. Configure only hosts you trust. SAML uses `/api/auth/saml/acs` as the assertion endpoint; see [proxy trust details](OPERATIONS.md#proxy-trust-details) for TLS and process-affinity requirements. Dashboard session-authenticated writes are subject to origin checks, so correct the proxy's public host and protocol headers rather than disabling security checks.
 

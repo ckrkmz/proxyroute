@@ -48,6 +48,14 @@ it("does not return settings, key fingerprints, paths, OAuth credentials or arbi
   expect(JSON.stringify(report)).not.toMatch(/private-|pr-overview-/);
 });
 
+it.each([
+  [{ authMode: "password" }, "ok"], [{ authMode: "both", ssoType: "oidc", ssoAccess: "restricted" }, "ok"],
+  [{ authMode: "both", ssoType: "oidc", ssoAccess: "anyone" }, "review"],
+])("reports whether SSO access is limited: %j", async (settings, state) => {
+  const report = await securityOverview({ directory: await createDir(), settings, env: {}, db: { get: () => ({}) } });
+  expect(report.checks).toContainEqual(expect.objectContaining({ name: "SSO access", state }));
+});
+
 it("emits security and recovery events without exposing raw detail", () => {
   const events = evaluate({ keys: [], providers: [], requests: 0,
     recovery: { overdue: true, verification: { status: "failed" }, drill: { status: "failed" } },

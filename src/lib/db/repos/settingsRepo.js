@@ -4,7 +4,10 @@ import { getAdapter } from "../driver.js";
 import ingress from "../../../../public-ingress.cjs";
 import { decodeConfig, encodeConfig } from "../helpers/providerEncryption.js";
 
-import { nextSessionEpoch, normalizeRoleList, sessionEpoch } from "../../auth/dashboardRoles.js";
+import {
+  nextSessionEpoch, normalizeDomainList, normalizeRoleList, sessionEpoch, SSO_ANYONE, SSO_RESTRICTED,
+} from "../../auth/dashboardRoles.js";
+import { activeSsoType } from "../../auth/activeSsoType.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -32,6 +35,10 @@ const DEFAULT_SETTINGS = {
   sessionEpoch: 0,
   ssoAdminEmails: [],
   ssoAdminGroups: [],
+  ssoAccess: SSO_RESTRICTED,
+  ssoAllowedEmails: [],
+  ssoAllowedDomains: [],
+  ssoAllowedGroups: [],
   requireApiKey: true,
   tunnelDashboardAccess: true,
   authMode: "password",
@@ -87,10 +94,30 @@ async function readRaw() {
   return row ? decodeConfig(db, "settings", row) : {};
 }
 
+function ssoReady(settings) {
+  const type = activeSsoType(settings);
+  if (type === "saml") return Boolean(settings.samlEntryPoint && settings.samlCert);
+  return type === "oidc" && Boolean(settings.oidcIssuerUrl && settings.oidcClientId && settings.oidcClientSecret);
+}
+
+// Releases up to 1.1.6 admitted every SSO user and did not store this setting. Keep a
+// working SSO setup open on upgrade; anything configured later starts restricted.
+function ssoAccess(raw) {
+  if (raw?.ssoAccess !== undefined) return raw.ssoAccess === SSO_ANYONE ? SSO_ANYONE : SSO_RESTRICTED;
+  return ssoReady(raw ?? {}) ? SSO_ANYONE : SSO_RESTRICTED;
+}
+
+// Password sign-in is off and no SSO user can become an administrator.
+function ssoWithoutAdmin(raw) {
+  return raw.authMode !== "both" && ssoReady(raw) &&
+    !normalizeRoleList(raw.ssoAdminEmails, true)?.length && !normalizeRoleList(raw.ssoAdminGroups)?.length;
+}
+
 // Merge raw settings with defaults; backward-compat for missing keys
 export function mergeWithDefaults(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
   if (!raw?.ssoType && merged.authMode === "saml") merged.ssoType = "saml";
+  merged.ssoAccess = ssoAccess(raw);
   merged.auditRetentionDays = logRetentionDays(merged.auditRetentionDays);
   for (const [key, defVal] of Object.entries(DEFAULT_SETTINGS)) {
     if (merged[key] === undefined) {
@@ -125,7 +152,7 @@ export async function getSettings() {
 }
 
 function ssoSessionPolicy(raw) {
-  const { authMode, ssoType, ssoAdminEmails, ssoAdminGroups, samlAttributeEmail, samlAttributeGroups,
+  const { authMode, ssoType, ssoAdminEmails, ssoAdminGroups, ssoAllowedEmails, ssoAllowedDomains, ssoAllowedGroups, samlAttributeEmail, samlAttributeGroups,
     oidcIssuerUrl, oidcClientId, oidcClientSecret, oidcScopes, samlEntryPoint, samlCert, samlIssuer } = {
     ...DEFAULT_SETTINGS, ...raw,
   };
@@ -135,6 +162,10 @@ function ssoSessionPolicy(raw) {
     authMode, raw.ssoType || (authMode === "saml" ? "saml" : ssoType),
     (normalizeRoleList(ssoAdminEmails, true) || []).sort(),
     (normalizeRoleList(ssoAdminGroups) || []).sort(),
+    ssoAccess(raw),
+    (normalizeRoleList(ssoAllowedEmails, true) || []).sort(),
+    (normalizeDomainList(ssoAllowedDomains) || []).sort(),
+    (normalizeRoleList(ssoAllowedGroups) || []).sort(),
     samlAttributeEmail || DEFAULT_SETTINGS.samlAttributeEmail, samlAttributeGroups || "groups",
     trim(oidcIssuerUrl).replace(/\/+$/, ""), trim(oidcClientId), trim(oidcClientSecret), trim(oidcScopes) || DEFAULT_SETTINGS.oidcScopes,
     samlEntryPoint, samlCert, samlIssuer,
@@ -154,7 +185,11 @@ export async function updateSettings(updates, { revokeSessions = false, provider
     if (expectedSessionEpoch !== undefined && sessionEpoch(current) !== expectedSessionEpoch) return;
     const patch = deriveUpdates ? updates(current) : updates;
     if (!patch) return;
-    next = { ...current, ...patch, sessionEpoch: current.sessionEpoch ?? 0 };
+    // Store the upgrade decision before this update can change what it is derived from.
+    next = { ...current, ssoAccess: ssoAccess(current), ...patch, sessionEpoch: current.sessionEpoch ?? 0 };
+    if (ssoWithoutAdmin(next) && !ssoWithoutAdmin(current)) throw Object.assign(
+      new Error("Add an SSO administrator email or group under Security before turning off password sign-in."),
+      { code: "SSO_POLICY" });
     if (next.adminFactor && next.requireLogin === false) throw Object.assign(
       new Error("Disable two-factor authentication before disabling login."), { code: "PUBLIC_API_POLICY" });
     if (process.env.PROXYROUTE_PUBLIC_HOST) {
