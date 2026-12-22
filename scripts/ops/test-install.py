@@ -165,8 +165,19 @@ class Install(unittest.TestCase):
         with patch.object(a, "fetch_caddy", return_value=b"caddy 2"):
             a.refresh_web()
             self.assertEqual((a.WEB_APP / "caddy").read_bytes(), b"caddy 2")
-        before = a.WEB_CONFIG.read_bytes()
+        self.assertEqual(self.commands[-1], ["systemctl", "restart", a.WEB_UNIT.name])
         original = subprocess.run
+
+        def stopped(args, **kwargs):
+            result = original(args, **kwargs)
+            return subprocess.CompletedProcess(args, 3) if args[1] in ("is-active", "is-enabled") else result
+
+        # An upgrade must not reopen public access that the administrator turned off.
+        self.commands.clear()
+        with patch.object(a, "fetch_caddy", return_value=b"caddy 2"), patch.object(subprocess, "run", stopped):
+            a.refresh_web()
+        self.assertFalse([c for c in self.commands if c[1] in ("enable", "restart", "start")])
+        before = a.WEB_CONFIG.read_bytes()
 
         def reject_restart(args, **kwargs):
             if args[:2] == ("systemctl", "restart"):

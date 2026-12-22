@@ -75,7 +75,7 @@ Bildirim kuralları %80 ve %100 anahtar kotası, yaklaşan anahtar sona ermesi, 
 Son [kararlı sürümde](https://github.com/ckrkmz/proxyroute/releases/latest) `proxyroute-install.pyz` varsa aşağıdaki komutu güvenilir bir README kopyasından çalıştırın. Arşiv henüz yayımlanmadıysa [kurulum rehberini](docs/INSTALL.md) izleyin.
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6222e5979d5af246c075c619cdb909682cae9596e19f72a6955fbf1030e3a66c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz")
 ```
 
 Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://127.0.0.1:20128/dashboard) açın, `sudo cat /opt/proxyroute_data/initial-password` ile ilk parolayı okuyup değiştirin. Uzak sunucuda önce kendi bilgisayarınızdan `ssh -N -L 20128:127.0.0.1:20128 KULLANICI@SUNUCU` çalıştırın. Servis başlangıçta yalnızca yerel erişime açıktır.
@@ -85,7 +85,7 @@ Kurucu Node.js'i, imzalı uygulamayı ve güncelleyiciyi kurar. [Paneli](http://
 Paneli ve API'yi ekibinize tek bir HTTPS adresinden açın. Bir alan adını sunucuya yönlendirin ya da sunucunun genel IPv4 adresini kullanın. Gelen TCP 80 ve 443 portlarına izin verin, 20128'i açmayın. `ai.example.com` yerine kendi adresinizi yazıp çalıştırın:
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --publish ai.example.com)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6222e5979d5af246c075c619cdb909682cae9596e19f72a6955fbf1030e3a66c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --publish ai.example.com)
 ```
 
 Komut gerekirse ProxyRoute'u kurar, yönetici parolasını sorar ve kendini yenileyen HTTPS'i ayarlar. Ardından iki adımlı doğrulamayı açın ve her kişi için ayrı bir anahtar oluşturun. İstemciler `https://ai.example.com/v1` adresini kullanır. Zoraxy, Nginx ve diğer vekil sunucular için [ekip sunucusu rehberine](docs/TEAM_SERVER.md) bakın.
@@ -97,7 +97,7 @@ Güncellemek için kurucuyu tekrar çalıştırmayın. Panelde **Güncelle** se�
 **1.1.1 ile 1.1.6 arasındaki bir sürümle kuranlar:** Sunucudaki güncelleyici kendini yenileyemez ve geri yüklenebilir bir veritabanı kopyası almaz. Daha yeni bir sürüm yayımlandığında standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Ayrıntılar](docs/INSTALL.md#refresh-the-host-updater), [özel Nginx ayarları](docs/INSTALL.md#public-api-limits).
 
 ```bash
-(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "1034b1c28d39e19637e05fd65bd23a7704aa45495a7eab792e6f89f74910f317  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
+(set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6222e5979d5af246c075c619cdb909682cae9596e19f72a6955fbf1030e3a66c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
 ```
 
 ### Elle kurulum

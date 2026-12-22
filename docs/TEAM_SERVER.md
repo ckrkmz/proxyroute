@@ -35,7 +35,7 @@ The installer downloads a checksum-pinned [Caddy](https://caddyserver.com/) to `
 - An IP address gets a [short-lived certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) of about six days, renewed automatically. Keep port 80 open. If the provider changes your IP address, run the command again with the new one. A domain avoids this.
 - Dashboard updates and `sudo update` do not update Caddy. After a ProxyRoute release that mentions a new Caddy version, run the current team server command again. `--upgrade` refreshes it too.
 - To keep your own changes to the Caddyfile, replace its first line. The installer then leaves the file alone.
-- To stop public access, run `sudo systemctl disable --now proxyroute-web`. ProxyRoute stays available through an [SSH tunnel](INSTALL.md#first-sign-in-on-a-remote-host-or-in-docker).
+- To stop public access, run `sudo systemctl disable --now proxyroute-web`. Updates and `--upgrade` keep it stopped; only `--publish` starts it again. ProxyRoute stays available through an [SSH tunnel](INSTALL.md#first-sign-in-on-a-remote-host-or-in-docker).
 
 ### If the certificate does not arrive
 

@@ -230,8 +230,13 @@ def fetch_caddy(work):
     return (work / "caddy").read_bytes()
 
 
-def install_web(config):
-    """Install or refresh the HTTPS entry point. Restores the previous files if it cannot start."""
+def install_web(config, activate=True):
+    """Install or refresh the HTTPS entry point. Restores the previous files if it cannot start.
+
+    Without activate, a service that the administrator stopped or disabled stays that way.
+    """
+    active, enabled = (subprocess.run(["systemctl", query, "--quiet", WEB_UNIT.name]).returncode == 0
+                       for query in ("is-active", "is-enabled"))
     files = {WEB_CONFIG: (config.encode(), 0o644), WEB_UNIT: (asset("systemd/web.service"), 0o644)}
     with tempfile.TemporaryDirectory() as tmp:
         files[WEB_APP / "caddy"] = (fetch_caddy(Path(tmp)), 0o755)
@@ -243,8 +248,10 @@ def install_web(config):
         run(WEB_APP / "caddy", "validate", "--config", WEB_CONFIG, "--adapter", "caddyfile",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, HOME="/nonexistent"))
         run("systemctl", "daemon-reload")
-        run("systemctl", "enable", WEB_UNIT.name)
-        run("systemctl", "restart", WEB_UNIT.name)
+        if activate:
+            run("systemctl", "enable", WEB_UNIT.name)
+        if activate or active:
+            run("systemctl", "restart", WEB_UNIT.name)
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt) as error:
         if previous[WEB_UNIT] is None:
             subprocess.run(["systemctl", "disable", "--now", WEB_UNIT.name])
@@ -256,7 +263,9 @@ def install_web(config):
             for path, content in previous.items():
                 replace_file(path, content, files[path][1])
             subprocess.run(["systemctl", "daemon-reload"])
-            subprocess.run(["systemctl", "restart", WEB_UNIT.name])
+            if not enabled:
+                subprocess.run(["systemctl", "disable", WEB_UNIT.name])
+            subprocess.run(["systemctl", "restart" if active else "stop", WEB_UNIT.name])
         raise RuntimeError("The HTTPS service did not start. Previous files restored. "
                            "ProxyRoute itself is unchanged.") from error
 
@@ -309,7 +318,7 @@ def refresh_web():
         print(f"{WEB_CONFIG} has local changes; left the HTTPS service untouched.")
         return
     host, is_ip = public_host(re.search(r"^(\S+) \{$", config, re.M).group(1))
-    install_web(web_config(host, is_ip))
+    install_web(web_config(host, is_ip), activate=False)
     print("Refreshed the HTTPS service.")
 
 
