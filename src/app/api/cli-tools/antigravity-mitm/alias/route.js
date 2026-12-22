@@ -1,5 +1,7 @@
 "use server";
 
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getMitmAlias, setMitmAliasAll } from "@/models";
 import { getMitmStatus } from "@/mitm/manager";
@@ -19,7 +21,7 @@ export async function GET(request) {
 }
 
 // PUT - Save MITM aliases for a specific tool
-export async function PUT(request) {
+async function putHandler(request) {
   try {
     const { tool, mappings } = await request.json();
 
@@ -43,6 +45,7 @@ export async function PUT(request) {
       }
     }
 
+    describeAudit(request, { target: tool });
     await setMitmAliasAll(tool, filtered);
     writeAliasForTool(tool, filtered);
     return NextResponse.json({ success: true, aliases: filtered });
@@ -51,3 +54,5 @@ export async function PUT(request) {
     return NextResponse.json({ error: "Failed to save aliases" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("mitm.alias", putHandler);

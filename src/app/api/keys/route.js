@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { KeyConnectionError } from "@/lib/db/index.js";
 import { hasValidCliToken } from "@/dashboardGuard";
 import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
@@ -27,7 +28,7 @@ export async function GET(request) {
 }
 
 // POST /api/keys - Create new API key
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const denied = await requireSensitiveKeyAccess(request);
     if (denied) return denied;
@@ -79,3 +80,5 @@ export async function POST(request) {
     return NextResponse.json({ error: "Failed to create key" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("key.create", postHandler);

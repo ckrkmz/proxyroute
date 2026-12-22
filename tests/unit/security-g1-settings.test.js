@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ getSettings: vi.fn(), updateSettings: vi.fn() }));
 vi.mock("@/lib/localDb", () => db);
 vi.mock("@/dashboardGuard", () => ({ requireDashboardAdmin: vi.fn() }));
-vi.mock("@/lib/observability/audit", () => ({ audit: vi.fn(), auditActor: vi.fn() }));
+vi.mock("@/lib/observability/audit", () => ({ audit: vi.fn(), auditActor: vi.fn(), describeAudit: vi.fn(),
+  beginAudit: async () => ({}), finishAudit: async () => {} }));
 vi.mock("@/lib/headroom/transport.js", () => ({ validateHeadroomUrl: vi.fn() }));
 vi.mock("open-sse/services/combo.js", () => ({ resetComboRotation: vi.fn() }));
 

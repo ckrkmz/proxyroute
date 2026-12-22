@@ -1,4 +1,5 @@
 // Ensure proxyFetch is loaded to patch globalThis.fetch
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import "open-sse/index.js";
 
 import { getProviderConnectionById } from "@/lib/localDb";
@@ -119,7 +120,7 @@ export async function GET(_request, { params }) {
   }
 }
 
-export async function POST(request, { params }) {
+async function postHandler(request, { params }) {
   let connection;
   try {
     const { connectionId } = await params;
@@ -155,3 +156,5 @@ export async function POST(request, { params }) {
     return Response.json({ error: error.message }, { status: 500 });
   }
 }
+
+export const POST = withAudit("reset-credit.use", postHandler);

@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { unloadPxpipe } from "@/lib/pxpipe/loader.js";
 import { getPxpipeStatus } from "@/lib/pxpipe/service.js";
@@ -6,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 // "Stop" in library mode = drop the in-process module; requests fail open to
 // uncompressed passthrough until it is started again.
-export async function POST() {
+async function postHandler() {
   try {
     const wasLoaded = unloadPxpipe();
     return NextResponse.json({ stopped: wasLoaded, ...getPxpipeStatus() });
@@ -14,3 +15,5 @@ export async function POST() {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
+
+export const POST = withAudit("pxpipe.stop", postHandler, { required: false });

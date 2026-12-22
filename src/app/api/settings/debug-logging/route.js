@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { requireDashboardAdmin } from "@/dashboardGuard";
 import { audit } from "@/lib/observability/audit";
 import { updateDebugCaptureWindow } from "@/lib/db/index.js";
@@ -24,5 +25,5 @@ function change(enable) {
   });
 }
 
-export const POST = change(true);
-export const DELETE = change(false);
+export const POST = withAudit("debug.enable", change(true));
+export const DELETE = withAudit("debug.disable", change(false), { required: false });

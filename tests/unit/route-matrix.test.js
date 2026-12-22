@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { proxy } from "../../src/dashboardGuard.js";
 import { routeMatrix } from "../../src/lib/authz/routeMatrix.js";
+import { auditExemptions } from "../../src/lib/authz/auditExemptions.js";
 import { declaredMethods, discoverRouteOperations } from "../../src/lib/authz/routeInventory.mjs";
 
 const fixture = vi.hoisted(() => ({
@@ -108,6 +109,21 @@ it("requires explicit classifications for every route method in the working tree
     unclassified: [...actual].filter(([operation]) => !classified.has(operation)),
     stale: [...classified].filter(operation => !actual.has(operation)),
   }).toEqual({ unclassified: [], stale: [] });
+});
+
+it("records every dashboard write in the audit log or names the reason it does not", () => {
+  const files = discoverRouteOperations(root);
+  const unrecorded = [];
+  for (const [path, methods] of declaredMatrix()) {
+    for (const [method, policy] of methods) {
+      if (!["POST", "PUT", "PATCH", "DELETE"].includes(method) || policy === "gateway") continue;
+      const source = readFileSync(join(root, files.get(`${method} ${path}`)), "utf8");
+      const recorded = new RegExp(`^export const ${method} = with(?:Provider)?Audit\\(`, "m").test(source);
+      if (!recorded) unrecorded.push(`${method} ${path}`);
+    }
+  }
+  // Equality also catches exemptions left behind after a route is recorded or removed.
+  expect(unrecorded.sort()).toEqual(Object.keys(auditExemptions).sort());
 });
 
 it("discovers untracked route files and preserves dynamic segments in the URL template", () => {

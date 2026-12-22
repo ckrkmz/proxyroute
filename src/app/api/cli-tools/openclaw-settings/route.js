@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicToolConfig } from "../publicToolConfig.js";
 import { NextResponse } from "next/server";
 import { exec } from "child_process";
@@ -136,7 +137,7 @@ const writeAgentModels = async (agentDir, model, baseUrl, apiKey) => {
 };
 
 // POST - Update ProxyRoute settings (merge with existing settings)
-export async function POST(request) {
+async function postHandler(request) {
   try {
     // agentModels: { [agentId]: modelId } for per-agent override
     const { baseUrl, apiKey, model, agentModels = {} } = await request.json();
@@ -236,7 +237,7 @@ export async function POST(request) {
 }
 
 // DELETE - Remove ProxyRoute settings only (keep other settings)
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const settingsPath = getOpenClawSettingsPath();
 
@@ -293,3 +294,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset openclaw settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "openclaw" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "openclaw" });

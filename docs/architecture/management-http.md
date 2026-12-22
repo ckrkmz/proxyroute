@@ -61,7 +61,8 @@ administrator credential directly. Keep these checks when adding handlers.
 Use `readJsonObject` with an explicit higher limit only for endpoints that
 need it. Use `validateObject` with field predicates, then pass the projected
 values to the service. Keep domain checks, authorization and audit behavior
-in their existing layers.
+in their existing layers. Export every write as `withAudit("area.action", handler)`
+so it is recorded before it runs; see [audit trail](log-privacy.md#audit-trail).
 
 Focused offline tests: run `./node_modules/.bin/vitest run
 unit/management-request-validation.test.js unit/management-routes.test.js

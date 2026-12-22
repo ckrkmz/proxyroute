@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { stripTrailingSlashes } from "../normalizeEndpoint.js";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
 import { NextResponse } from "next/server";
@@ -94,7 +95,7 @@ export async function GET() {
 }
 
 // POST - Update ProxyRoute settings (merge with existing config)
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, model, subagentModel } = await request.json();
     
@@ -150,7 +151,7 @@ export async function POST(request) {
 }
 
 // DELETE - Remove ProxyRoute settings only (keep other settings)
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const configPath = getCodexConfigPath();
 
@@ -195,3 +196,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset codex settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "codex" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "codex" });

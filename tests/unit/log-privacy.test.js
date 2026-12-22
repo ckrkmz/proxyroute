@@ -25,7 +25,7 @@ beforeAll(async () => {
   repo = await import("@/lib/db/index.js");
   db = await (await import("@/lib/db/driver")).getAdapter();
   ({ createDashboardAuthToken: token } = await import("@/lib/auth/dashboardSession"));
-  admin = await token({ role: "admin", oidc: true, oidcEmail: "operator@example.invalid", authTime: Math.floor(Date.now() / 1000) });
+  admin = await token({ role: "admin", oidc: true, oidcEmail: "operator@example.invalid", oidcSub: "idp-subject-1", authTime: Math.floor(Date.now() / 1000) });
   viewer = await token({ role: "viewer" });
   await repo.updateSettings({ observabilityBatchSize: 1 });
   debug = await import("@/app/api/settings/debug-logging/route");
@@ -138,7 +138,7 @@ describe("request log storage boundary", () => {
 });
 
 describe("audit trail at management routes", () => {
-  it("records authenticated actions, results and masked identity; never values or forged IPs", async () => {
+  it("records authenticated actions, results and SSO identity; never values or forged IPs", async () => {
     const login = await import("@/app/api/auth/login/route");
     const valid = { host: "localhost", "x-pr-peer-token":"fixture-peer","x-pr-socket-ip":"127.0.0.1","x-pr-real-ip":"127.0.0.1" };
     expect((await login.POST(req("auth/login","POST",{ password:"wrong-fixture" }))).status).toBe(401);
@@ -186,21 +186,31 @@ describe("audit trail at management routes", () => {
       "provider.create","provider.delete","provider.update","db.export","db.import"]));
     expect(rows).toContainEqual(expect.objectContaining({ action:"login",result:"failure",ip:null }));
     expect(rows).toContainEqual(expect.objectContaining({ action:"login",result:"success",ip:"127.0.0.1" }));
-    expect(rows).toContainEqual(expect.objectContaining({ action:"key.create",actor:"oidc:o***@***",target:created.id,actorRole:"admin" }));
+    expect(rows).toContainEqual(expect.objectContaining({ action:"key.create",actor:"oidc:operator@example.invalid",actorId:"idp-subject-1",target:created.id,actorRole:"admin" }));
     for (const value of [password,created.key,"wrong-fixture","new-private-password","private-api-value","private-account",
-      "operator@example.invalid","private-project","192.0.2.33"]) expect(JSON.stringify(rows)).not.toContain(value);
+      "private-project","192.0.2.33"]) expect(JSON.stringify(rows)).not.toContain(value);
     const page = await (await auditList(req("audit-log?action=login&pageSize=1&startDate=2020-01-01","GET"))).json();
     expect(page.entries).toHaveLength(1); expect(page.entries[0].action).toBe("login"); expect(page.hasNext).toBe(true);
     expect((await auditList(req("audit-log?startDate=invalid","GET"))).status).toBe(400);
-    cleanLogs(db, Date.now()+4*DAY_MS);
+    // Usage retention is 3 days by now; the audit log keeps its own period.
+    cleanLogs(db, Date.now()+364*DAY_MS);
+    expect(db.get("SELECT COUNT(*) n FROM auditLog").n).toBe(rows.length);
+    cleanLogs(db, Date.now()+366*DAY_MS);
     expect(db.get("SELECT COUNT(*) n FROM auditLog").n).toBe(0);
   });
-  it("keeps successful response and warns if audit insertion fails", async () => {
+  it("does not run the operation if the audit entry cannot be stored", async () => {
+    admin = await token({ role:"admin" });
+    const before = (await repo.getSettings()).debugBodyLoggingUntil;
     db.exec("CREATE TRIGGER reject_audit BEFORE INSERT ON auditLog BEGIN SELECT RAISE(FAIL,'fixture'); END");
     const warn = vi.spyOn(console,"warn").mockImplementation(()=>{});
     try {
-      expect((await start()).status).toBe(200);
+      const response = await start();
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe("audit_unavailable");
+      expect((await repo.getSettings()).debugBodyLoggingUntil).toBe(before);
       expect(warn).toHaveBeenCalledWith("[audit] Event could not be recorded:", "debug.enable");
+      // Actions that reduce exposure still work.
+      expect((await stop()).status).toBe(200);
     } finally { db.exec("DROP TRIGGER reject_audit"); warn.mockRestore(); }
   });
 });

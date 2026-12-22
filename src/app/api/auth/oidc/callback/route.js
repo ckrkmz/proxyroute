@@ -84,6 +84,7 @@ async function callback(request, outcome) {
       oidc: true,
       oidcSub: payload.sub || null,
       oidcEmail: pickOidcEmail(payload) || null,
+      oidcEmailVerified: payload.email_verified === true,
       oidcName: pickOidcDisplayName(payload),
       authTime: Number.isSafeInteger(payload.auth_time) ? payload.auth_time : null,
     };

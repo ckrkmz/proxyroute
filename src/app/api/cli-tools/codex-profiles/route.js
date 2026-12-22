@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
@@ -58,7 +59,7 @@ export async function GET() {
 }
 
 // POST - Create or update a profile ~/.codex/<name>.config.toml
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { name, model } = await request.json();
 
@@ -97,7 +98,7 @@ export async function POST(request) {
 }
 
 // DELETE - Remove a profile ~/.codex/<name>.config.toml
-export async function DELETE(request) {
+async function deleteHandler(request) {
   try {
     const { name } = await request.json();
     const cleanName = typeof name === "string" ? name.trim().toLowerCase() : "";
@@ -123,3 +124,6 @@ export async function DELETE(request) {
     return NextResponse.json({ error: "Failed to delete profile" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "codex-profiles" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "codex-profiles" });

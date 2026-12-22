@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import { getInstallInfo, installPxpipe } from "@/lib/pxpipe/install.js";
@@ -9,7 +10,7 @@ export const maxDuration = 300;
 
 // "Start" in library mode = warm the in-process transform module.
 // Auto-installs first when the package is missing and pxpipeAutoInstall is on.
-export async function POST() {
+async function postHandler() {
   try {
     if (!getInstallInfo().installed) {
       const settings = await getSettings();
@@ -25,3 +26,5 @@ export async function POST() {
       { status: error.code === "RUNTIME_INSTALL_DISABLED" ? 403 : 500 });
   }
 }
+
+export const POST = withAudit("pxpipe.start", postHandler);

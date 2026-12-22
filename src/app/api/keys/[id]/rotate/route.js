@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { audit } from "@/lib/observability/audit";
 import { requireSensitiveKeyAccess } from "@/lib/auth/sensitiveKeyAccess";
 import { rotateApiKey } from "@/lib/db/repos/apiKeysRepo.js";
@@ -14,7 +15,7 @@ const errors = {
 const reply = (status, body = { error: errors[status] }) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request, { params }) {
+async function postHandler(request, { params }) {
   try {
     const denied = await requireSensitiveKeyAccess(request);
     if (denied) return denied;
@@ -28,3 +29,5 @@ export async function POST(request, { params }) {
     return reply(500);
   }
 }
+
+export const POST = withAudit("key.rotate", postHandler);

@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { MaskedSecretError, maskCustomHeaders, restoreCustomHeaders } from "@/lib/secretMasking.js";
 import { audit } from "@/lib/observability/audit";
 import { NextResponse } from "next/server";
@@ -90,7 +91,7 @@ export async function GET(request, { params }) {
  * PUT /api/providers/[id]/overrides — body: { headers: {name: value} }
  * An explicit empty headers object clears the override.
  */
-export async function PUT(request, { params }) {
+async function putHandler(request, { params }) {
   try {
     const { id } = await params;
     const canonical = resolveProviderAlias(id);
@@ -115,3 +116,5 @@ export async function PUT(request, { params }) {
     return NextResponse.json({ error: "Failed to save overrides" }, { status: 500 });
   }
 }
+
+export const PUT = withAudit("settings.update", putHandler);

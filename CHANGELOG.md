@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Audit log:** record SSO administrators with their email address and identity provider ID instead of a masked address. This is personal data; see [audit trail](docs/architecture/log-privacy.md#audit-trail).
+- Record every dashboard change, including combos, proxy pools, provider nodes, model aliases, pricing, CLI tools, tunnels and updates. Entries are stored before the operation runs. If that fails, the change is refused with `503`; signing out, revoking sessions and stopping services still work.
+- Keep audit entries for 365 days by default, separately from usage logs. Periods below 90 days set in earlier releases are kept, with a new minimum of 30 days.
+- Show the client address behind a trusted proxy, filter by actor, and report operations without a recorded outcome in Settings → Security.
+- Add `AUDIT_LOG_STDOUT=true` to copy audit events to journald, Docker logging drivers or a SIEM agent.
+
 ## 1.1.6
 
 - Sign in again after updating. Browser sessions expire on inactivity and have a fixed maximum lifetime. Sensitive gateway key operations and public API policy changes need recent verification. Key lists hide secrets.

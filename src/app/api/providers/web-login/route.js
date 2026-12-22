@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { withProviderAudit } from "@/lib/observability/providerAudit";
 import { NextResponse } from "next/server";
 import { createProviderConnection, deleteProviderConnection, getProviderConnections, updateProviderConnection } from "@/models";
@@ -116,7 +118,7 @@ async function getHandler(request) {
 }
 
 // POST /api/providers/web-login {provider, profile?} → start login window
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const provider = String(body?.provider || "").trim();
@@ -124,6 +126,7 @@ export async function POST(request) {
     if (!getWebLoginConfig(provider)) {
       return NextResponse.json({ error: `Web login not supported for "${provider}"` }, { status: 400 });
     }
+    describeAudit(request, { target: provider });
     const session = await startWebLogin(provider, profile);
     return NextResponse.json({ provider, profile: session.profile, status: session.status }, { status: 202 });
   } catch (error) {
@@ -132,7 +135,7 @@ export async function POST(request) {
 }
 
 // DELETE /api/providers/web-login?provider=x → cancel a running session
-export async function DELETE(request) {
+async function deleteHandler(request) {
   const provider = request.nextUrl.searchParams.get("provider");
   if (!provider) {
     return NextResponse.json({ error: "provider is required" }, { status: 400 });
@@ -141,3 +144,6 @@ export async function DELETE(request) {
 }
 
 export const GET = withProviderAudit(getHandler);
+
+export const POST = withAudit("web-login.start", postHandler);
+export const DELETE = withAudit("web-login.stop", deleteHandler, { required: false });

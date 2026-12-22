@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { dashboardSettings } from "@/lib/dashboardSettings.js";
 import { hasMaskedSettingsMetadata, MaskedSecretError, restoreSettingsMetadata } from "@/lib/secretMasking.js";
 import { isCompressionProfile } from "open-sse/config/compressionProfiles.js";
@@ -8,6 +9,7 @@ import { normalizeRoleList } from "@/lib/auth/dashboardRoles";
 import { getInitialPassword, matchesDashboardPassword, removeInitialPasswordFile, validateNewPassword } from "@/lib/auth/dashboardPassword";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
+import { getAuditRetention, setAuditRetention } from "@/lib/db/index.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { requireDashboardAdmin } from "@/dashboardGuard";
@@ -45,7 +47,7 @@ export async function GET(request) {
   }
 }
 
-export async function PATCH(request) {
+async function patchHandler(request) {
   try {
     let body = await request.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -121,6 +123,9 @@ export async function PATCH(request) {
     }
     if ("auditRetentionDays" in updates && !validRetention(updates.auditRetentionDays))
       return NextResponse.json({ error: `auditRetentionDays must be an integer from ${MIN_LOG_RETENTION_DAYS} to ${maxLogRetentionDays()}` }, { status: 400 });
+    // Until it is set separately, audit retention follows an old short shared period. Keep what
+    // applies now, so changing usage retention does not also shorten the audit log.
+    if ("auditRetentionDays" in updates) await setAuditRetention((await getAuditRetention()).days);
     const identity = await auditActor(request);
     const settings = await updateSettings(updates, { providerRouting });
 
@@ -167,3 +172,5 @@ export async function PATCH(request) {
     return NextResponse.json({ error: "Cannot update settings" }, { status: 500 });
   }
 }
+
+export const PATCH = withAudit("settings.update", patchHandler);

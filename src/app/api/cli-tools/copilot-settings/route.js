@@ -1,5 +1,6 @@
 "use server";
 
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { publicToolConfig } from "../publicToolConfig.js";
 import { NextResponse } from "next/server";
 import { resolveCliApiKey, CliKeySelectionError } from "../resolveApiKey.js";
@@ -63,7 +64,7 @@ export async function GET() {
 }
 
 // POST - Apply ProxyRoute config to chatLanguageModels.json
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const { baseUrl, apiKey, models } = await request.json();
 
@@ -124,7 +125,7 @@ export async function POST(request) {
 }
 
 // DELETE - Remove ProxyRoute entry from chatLanguageModels.json
-export async function DELETE() {
+async function deleteHandler() {
   try {
     const configPath = getConfigPath();
 
@@ -152,3 +153,6 @@ export async function DELETE() {
     return NextResponse.json({ error: "Failed to reset copilot settings" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("cli-tool.update", postHandler, { target: "copilot" });
+export const DELETE = withAudit("cli-tool.reset", deleteHandler, { target: "copilot" });

@@ -1,3 +1,4 @@
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { NextResponse } from "next/server";
 import { installPxpipe } from "@/lib/pxpipe/install.js";
 import { unloadPxpipe } from "@/lib/pxpipe/loader.js";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 // Install (or repair — same operation, reinstalls @latest) then re-run the health check.
-export async function POST() {
+async function postHandler() {
   try {
     const info = await installPxpipe();
     unloadPxpipe(); // drop any previously-loaded version so health loads the fresh one
@@ -19,3 +20,5 @@ export async function POST() {
       { status: error.code === "RUNTIME_INSTALL_DISABLED" ? 403 : 500 });
   }
 }
+
+export const POST = withAudit("pxpipe.install", postHandler);

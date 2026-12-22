@@ -213,7 +213,7 @@ export const TABLES = {
   auditLog: {
     columns: {
       id: "INTEGER PRIMARY KEY", timestamp: "TEXT NOT NULL", actorRole: "TEXT NOT NULL",
-      actor: "TEXT NOT NULL", action: "TEXT NOT NULL", target: "TEXT", result: "TEXT NOT NULL",
+      actor: "TEXT NOT NULL", actorId: "TEXT", action: "TEXT NOT NULL", target: "TEXT", result: "TEXT NOT NULL",
       ip: "TEXT", detail: "TEXT NOT NULL",
     },
     indexes: [

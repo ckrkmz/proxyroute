@@ -1,3 +1,5 @@
+import { describeAudit } from "@/lib/observability/audit.js";
+import { withAudit } from "@/lib/observability/auditRoute.js";
 import { MaskedSecretError, restoreUrlUserinfo } from "@/lib/secretMasking.js";
 import { NextResponse } from "next/server";
 import { createProxyPool, getProviderConnections, getProxyPools } from "@/models";
@@ -78,7 +80,7 @@ export async function GET(request) {
 }
 
 // POST /api/proxy-pools - Create proxy pool
-export async function POST(request) {
+async function postHandler(request) {
   try {
     const body = await request.json();
     const normalized = normalizeProxyPoolInput(body);
@@ -97,6 +99,7 @@ export async function POST(request) {
       if (duplicate) return NextResponse.json({ skipped: true });
     }
     const proxyPool = await createProxyPool(normalized);
+    describeAudit(request, { target: proxyPool.id, fields: Object.keys(normalized) });
     return NextResponse.json({ proxyPool: toProxyPoolResponse(proxyPool) }, { status: 201 });
   } catch (error) {
     if (error instanceof MaskedSecretError) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -106,3 +109,5 @@ export async function POST(request) {
     return NextResponse.json({ error: "Failed to create proxy pool" }, { status: 500 });
   }
 }
+
+export const POST = withAudit("proxy-pool.create", postHandler);

@@ -1,7 +1,7 @@
 import { getModelAccessKey, MODEL_LOCK_PREFIX } from "open-sse/services/accountFallback.js";
 import { isBrokerKey, validBrokerConnection } from "open-sse/utils/credentialBroker.js";
 import { redactLogValue } from "../../observability/logPrivacy.js";
-import { auditConnection } from "../../observability/providerAudit.js";
+import { connectionAudit } from "../../observability/providerAudit.js";
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { decodeConnection, encodeConnection } from "../helpers/providerEncryption.js";
@@ -142,7 +142,8 @@ function reorderInTx(db, providerId) {
 export async function createProviderConnection(data) {
   const db = await getAdapter();
   const now = new Date().toISOString();
-  let result, replaced = false;
+  const record = await connectionAudit();
+  let result;
 
   db.transaction(() => {
     // apikey connections are deduped by name and need only the current max
@@ -219,7 +220,7 @@ export async function createProviderConnection(data) {
       const normalized = resetHealthStateOnActivation(existing, data);
       const merged = { ...existing, ...normalized, updatedAt: now };
       upsert(db, merged);
-      replaced = true;
+      record.write(db, "update", merged.id);
       result = merged;
       return;
     }
@@ -256,6 +257,7 @@ export async function createProviderConnection(data) {
     if (data.email !== undefined) conn.email = data.email;
 
     upsert(db, conn);
+    record.write(db, "create", conn.id);
     // No reorderInTx here. `conn.priority` is already MAX(priority)+1, so the
     // row sorts last and the resulting order is what reorderInTx would have
     // produced anyway. The rewrite cost ~2N statements per insert — O(pool) —
@@ -264,13 +266,14 @@ export async function createProviderConnection(data) {
     result = conn;
   });
 
-  await auditConnection(replaced ? "update" : "create", result.id);
+  record.committed();
   return result;
 }
 
 // Critical: OAuth refresh token race — atomic merge inside transaction
 export async function updateProviderConnection(id, data, { ifUnchangedSince } = {}) {
   const db = await getAdapter();
+  const record = await connectionAudit();
   let result;
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
@@ -293,31 +296,39 @@ export async function updateProviderConnection(id, data, { ifUnchangedSince } = 
     }
     upsert(db, merged);
     if (data.priority !== undefined) reorderInTx(db, existing.provider);
+    record.write(db, "update", id);
     result = merged;
   });
-  if (result) await auditConnection("update", id);
+  record.committed();
   return result;
 }
 
 export async function deleteProviderConnection(id) {
   const db = await getAdapter();
+  const record = await connectionAudit();
   let ok = false;
   db.transaction(() => {
     const row = db.get(`SELECT provider FROM providerConnections WHERE id = ?`, [id]);
     if (!row) return;
     db.run(`DELETE FROM providerConnections WHERE id = ?`, [id]);
     reorderInTx(db, row.provider);
+    record.write(db, "delete", id);
     ok = true;
   });
-  if (ok) await auditConnection("delete", id);
+  record.committed();
   return ok;
 }
 
 export async function deleteProviderConnectionsByProvider(providerId) {
   const db = await getAdapter();
-  const rows = db.all(`SELECT id FROM providerConnections WHERE provider = ?`, [providerId]);
-  db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
-  for (const row of rows) await auditConnection("delete", row.id);
+  const record = await connectionAudit();
+  let rows;
+  db.transaction(() => {
+    rows = db.all(`SELECT id FROM providerConnections WHERE provider = ?`, [providerId]);
+    db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
+    for (const row of rows) record.write(db, "delete", row.id);
+  });
+  record.committed();
   return rows.length;
 }
 
