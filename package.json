@@ -1,6 +1,6 @@
 {
   "name": "proxyroute-app",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "description": "ProxyRoute web dashboard",
   "private": true,
   "engines": {
@@ -36,8 +36,8 @@
     "marked": "^18.0.1",
     "material-symbols": "^0.44.6",
     "monaco-editor": "^0.57.0",
-    "next": "^16.4.6",
-    "node-forge": "^1.4.3",
+    "next": "^16.5.3",
+    "node-forge": "^1.4.5",
     "node-machine-id": "^1.1.12",
     "open": "^11.0.0",
     "ora": "^9.1.0",
@@ -64,7 +64,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.18",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.3",
     "playwright-core": "^1.62.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4",

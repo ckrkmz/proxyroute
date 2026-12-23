@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.9
 
+- Update Next.js to 16.5.3 and node-forge to 1.4.5, which contain upstream security fixes. In ProxyRoute, the published denial-of-service issue with `HEAD` requests to streaming endpoints needs a dashboard sign-in, unless dashboard login is disabled.
 - Fix the dashboard Skills page. Its links pointed to a branch that does not exist, and eight of the nine skill files were missing from the repository. The video generation skill is now listed too.
 - Correct outdated examples and provider lists in the agent skills.
 - Report the correct web fetch endpoint, `/v1/web/fetch`, in `/v1/models/info`.
