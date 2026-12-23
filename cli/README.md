@@ -4,6 +4,8 @@ The `proxyroute` npm package launches the bundled gateway and dashboard. It is s
 
 ## Launch
 
+The package requires Node.js 24, or at least 22.13 or 23.4, for built-in SQLite. To set up a Linux server for a team, use the [one-command installer](../docs/TEAM_SERVER.md) instead; it needs no preinstalled Node.js.
+
 ```bash
 npm install -g "<proxyroute-package.tgz>"
 proxyroute
@@ -26,7 +28,7 @@ Release builds skip the launcher's upstream auto-update and dependency self-heal
 
 ## Connecting remote tools
 
-Already running ProxyRoute on another machine (e.g. a team server on your LAN)? Point this machine's CLI tools at it — no local server is started:
+Already running ProxyRoute on another machine (for example, a [team server](../docs/TEAM_SERVER.md))? Point this machine's CLI tools at it — no local server is started:
 
 ```bash
 proxyroute connect "https://<host>" --create-key          # first setup; pick tools interactively
@@ -86,7 +88,7 @@ See `proxyroute connect --help` for the full list.
 
 ## Data and development
 
-The application database is `db/data.sqlite` beneath the data directory; configure `DATA_DIR` to override its default. Back up the data directory and protect provider credentials, gateway keys and session secrets. See [operations](../docs/OPERATIONS.md) for backup and recovery.
+The application database is `db/data.sqlite` beneath the data directory; configure `DATA_DIR` to override its default. Back up the data directory and, separately, the provider key directory; without it provider accounts cannot be recovered. Protect both along with session secrets. See [backup and restore](../docs/OPERATIONS.md#backup-and-restore).
 
 From the repository root, `npm run cli:pack` builds and packs the launcher. From `cli/`, `npm run dev` runs the watcher. Use [test instructions](../tests/README.md) for application tests.
 
