@@ -17,6 +17,8 @@ npx vitest run unit/capabilities.test.js
 
 `vitest.config.js` resolves the `@/` and `open-sse/` aliases. ProxyRoute requires a native SQLite driver unless explicitly allowed to use the less durable SQL.js fallback. For a test environment that needs this fallback, prefix the test command with `ALLOW_SQLJS=1`.
 
+Pull requests run a selected set of tests instead of the full suite. To run the same set together with the installer, backup and updater checks, use `scripts/ops/check.sh` from the repository root.
+
 ## Baselines and live tests
 
 The full suite has known failures; do not interpret a failing raw run alone as a new regression. `__baseline__/known-fails.txt` records known assertions. `unit/embeddings.cloud.test.js` references a cloud worker absent from this repository, and real-provider tests need credentials and may contact external services. Avoid running live tests without authorization.
