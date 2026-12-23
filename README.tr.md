@@ -9,11 +9,13 @@ Claude Code, Codex, Cursor ve Cline gibi istemciler, her sağlayıcı bağlantı
 ## İçerik
 
 - Sağlayıcı bağlantıları, model yönlendirme ve OpenAI uyumlu `/v1` ağ geçidi.
-- SQLite kalıcılığı, şifrelenmiş ağ geçidi anahtarı saklama ve yedeklerden hassas anahtarları temizleme.
-- Panel kimlik doğrulaması, SSO (OIDC ve SAML), roller, oturum iptali ve CSRF kontrolleri.
+- Alan adı veya genel IPv4 adresi üzerinde, otomatik HTTPS ile tek komutla ekip sunucusu.
+- Sağlayıcı kimlik bilgilerini ve ağ geçidi anahtarlarını şifreli tutan SQLite veritabanı.
+- İsteğe bağlı iki adımlı doğrulama ile panel girişi, SSO (OIDC ve SAML), roller, oturum iptali ve CSRF kontrolleri.
+- Panel değişikliklerinin denetim günlüğü ve kurulumu gözden geçiren Security Center.
 - Anahtar bazında bütçe, hız ve eşzamanlılık sınırları, son kullanma tarihi ve Daybreak Blue erişim anahtarları.
 - Kullanım analizi, canlı rotalar ve bildirimler; üst sağlayıcı URL günlüklerinde sorgu dizgeleri yer almaz.
-- İmzalı sürüm güncellemeleri ve Linux servis güçlendirme araçları.
+- Geri dönüş destekli imzalı sürüm güncellemeleri, şifreli yedekler ve Linux servis güçlendirme araçları.
 
 ## Özellikler
 
@@ -58,10 +60,13 @@ Live Routes küme genelinde değil, süreç yerelinde çalışır. İstem ve yan
 
 ### Yönetim ve güvenlik
 
-- Yönetici ve görüntüleyici rolleri panel yeteneklerini sınırlar. Parolaya ek olarak SAML ve OIDC desteklenir; ilgili SSO ayarları değiştiğinde mevcut oturumlar iptal edilir.
-- Yönetim işlemleri denetlenir. İstek gövdesi kaydı varsayılan olarak kapalıdır ve süreli hata ayıklama oturumu gerektirir; üst sağlayıcı URL günlükleri sorgu dizgelerini değil yalnızca origin ve yolu içerir. Bkz. [günlük gizliliği](docs/architecture/log-privacy.md).
+- Yönetici ve görüntüleyici rolleri panel yeteneklerini sınırlar. Parolayla girişin yanı sıra SAML ve OIDC desteklenir; parolayla girişte doğrulama uygulaması kodu da istenebilir. Yeni kurulumlarda SSO ile yalnızca SSO yöneticileri ve listelenen kullanıcılar, alan adları veya gruplar giriş yapabilir. SSO'yu 1.1.7'den önce kullanmaya başlayan kurulumlar, siz [erişimi kısıtlayana](docs/ADMINISTRATION.md#dashboard-access-and-sso) kadar kimlik sağlayıcının doğruladığı herkesi kabul etmeyi sürdürür. İlgili SSO ayarları değiştiğinde mevcut oturumlar iptal edilir.
+- Paneldeki her değişiklik denetim günlüğüne yazılır ve varsayılan olarak 365 gün saklanır. Kaydedilemeyen değişiklik reddedilir; çıkış yapma, oturum iptali ve servis durdurma çalışmaya devam eder. Olayları journald'a veya bir SIEM aracına kopyalamak için `AUDIT_LOG_STDOUT=true` ayarlayın. Bkz. [denetim kaydı](docs/architecture/log-privacy.md#audit-trail).
+- **Profil → Güvenlik → Security Center** giriş, ters proxy, yedek ve güncelleme ayarlarını denetler, gözden geçirilmesi gerekenleri işaretler. Bkz. [Security Center](docs/architecture/security-center.md).
+- İstek gövdesi kaydı varsayılan olarak kapalıdır ve süreli hata ayıklama oturumu gerektirir; üst sağlayıcı URL günlükleri sorgu dizgelerini değil yalnızca origin ve yolu içerir. Bkz. [günlük gizliliği](docs/architecture/log-privacy.md).
 - Kota, sona erme, sağlayıcı sağlığı ve operasyon uyarıları panel, webhook ve Telegram üzerinden iletilebilir. Bkz. [bildirimler](docs/architecture/notifications.md).
 - İletilen istemci IP başlıklarına yalnızca güvenilir proxy üzerinden geldiklerinde güvenilir. Hassas sağlayıcı ve medya isteklerinde SSRF korumaları bulunur.
+- Panel varsayılan olarak web analitiği yüklemez ve başka bir sayfaya çerçeve içinde gömülmeyi reddeder.
 - Panel İngilizce ve Türkçeyi, aranabilir anahtar listesini ve sağlayıcı bağlantı ayarlarını destekler.
 
 
@@ -92,9 +97,11 @@ Komut gerekirse ProxyRoute'u kurar, yönetici parolasını sorar ve kendini yeni
 
 ### Güncelleme
 
-Güncellemek için kurucuyu tekrar çalıştırmayın. Panelde **Güncelle** seçeneğini veya sunucuda `sudo update` komutunu kullanın. Docker ve kaynak kurulumları için [ayrı talimatlar](docs/INSTALL.md) geçerlidir.
+Güncellemek için kurucuyu tekrar çalıştırmayın. Panelde **Şimdi güncelle** seçeneğini veya sunucuda `sudo update` komutunu kullanın. Docker ve kaynak kurulumları için [ayrı talimatlar](docs/INSTALL.md) geçerlidir.
 
-**1.1.1 ile 1.1.6 arasındaki bir sürümle kuranlar:** Sunucudaki güncelleyici kendini yenileyemez ve geri yüklenebilir bir veritabanı kopyası almaz. Daha yeni bir sürüm yayımlandığında standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Ayrıntılar](docs/INSTALL.md#refresh-the-host-updater), [özel Nginx ayarları](docs/INSTALL.md#public-api-limits).
+Güncelleyici, herhangi bir değişiklik yapmadan önce sürüm imzasını doğrular ve veritabanını kopyalar. Yeni sürüm sağlık kontrolünden geçemezse önceki paket yeniden kurulur; şema değiştiyse veritabanı kopyası da geri yüklenir. Bu kopya tam yedek değildir; bkz. [yedekleme ve geri yükleme](docs/OPERATIONS.md#backup-and-restore).
+
+**1.1.1 ile 1.1.6 arasındaki bir sürümle kuranlar:** Sunucudaki güncelleyici kendini yenileyemez ve geri yüklenebilir bir veritabanı kopyası almaz. Standart Linux kurulumunda panel yerine aşağıdaki komutu **bir kez** çalıştırın. Komut güncelleyiciyi yeniler ve son imzalı sürümü kurar. Panelden zaten güncellediyseniz de çalışır. [Ayrıntılar](docs/INSTALL.md#refresh-the-host-updater), [özel Nginx ayarları](docs/INSTALL.md#public-api-limits).
 
 ```bash
 (set -eu; d=$(mktemp -d); trap 'rm -f "$d/install.pyz"; rmdir "$d"' EXIT; curl -qfsSL --proto '=https' https://github.com/ckrkmz/proxyroute/releases/latest/download/proxyroute-install.pyz -o "$d/install.pyz"; echo "6222e5979d5af246c075c619cdb909682cae9596e19f72a6955fbf1030e3a66c  $d/install.pyz" | sha256sum -c -; sudo python3 -I "$d/install.pyz" --upgrade)
@@ -102,7 +109,7 @@ Güncellemek için kurucuyu tekrar çalıştırmayın. Panelde **Güncelle** se�
 
 ### Elle kurulum
 
-Yerleşik SQLite sürücüsü için Node.js 24 ya da en az 22.13 veya 23.4 kullanın. Paketin asgari Node.js sürümü 20.18.1'dir; SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
+Yerleşik SQLite sürücüsü için Node.js 24 ya da en az 22.13 veya 23.4 kullanın. CLI paketi bu sürümleri zorunlu tutar; kaynak paketin asgari sürümü Node.js 20.18.1'dir. SQLite seçenekleri, imzalı sürüm doğrulaması ve servis kurulumu için [kurulum kılavuzuna](docs/INSTALL.md) bakın.
 
 1. İmzalı sürüm arşivini ve sağlama toplamını kurulum kılavuzunda anlatıldığı gibi edinin ve doğrulayın.
 2. Doğrulanmış arşivi kurun: `npm install -g --offline --ignore-scripts ./proxyroute-<version>.tgz`.
@@ -115,14 +122,14 @@ Başlatıcı varsayılan olarak tüm ağ arayüzlerini dinler. Servisi erişime 
 
 1. Panelde bir sağlayıcı bağlantısı ekleyin.
 2. Bir ağ geçidi anahtarı oluşturun; erişim politikasını ve sınırlarını seçin.
-3. OpenAI uyumlu istemcinizi `http://localhost:20128/v1` adresine yönlendirin ve ağ geçidi anahtarını istemcinin kimlik bilgileri ayarına girin.
+3. OpenAI uyumlu istemcinizi `http://localhost:20128/v1` adresine, ekip sunucusunda `https://ai.example.com/v1` adresine yönlendirin ve ağ geçidi anahtarını istemcinin kimlik bilgileri ayarına girin.
 4. Yapılandırılmış bir model veya kombinasyon seçin. Kullanımı ve istek ayrıntılarını panelde inceleyin.
 
 Ağ geçidi anahtarları hassastır; bunları issue, günlük veya kabuk geçmişine yazmayın. Sağlayıcı istekleri yapılandırılmış üst servislere gider; sağlayıcı kimlik bilgilerini ve gözlemlenebilirlik sistemlerini koruyun.
 
 ### Kaynaktan derleme
 
-Bu çatalın çalışma kopyasını edinin ve `main` dalını seçin:
+Bu deponun çalışma kopyasını edinin ve `main` dalını seçin:
 
 ```sh
 git clone https://github.com/ckrkmz/proxyroute.git
@@ -152,24 +159,29 @@ Başlamadan önce örnek gizli değerleri değiştirin. Kaynak kodun `npm start`
 | `DATA_DIR` | Kalıcı veri dizini; Unix kullanıcısının ev dizinindeki `.proxyroute` varsayılandır. |
 | `TRUSTED_PROXIES` | Güvenilir proxy adımları için isteğe bağlı, virgülle ayrılmış IP veya CIDR listesi. |
 
-SQLite ana veritabanını `DATA_DIR/db/data.sqlite` altında tutar; geçişler başlangıçta çalışır. Güncellemeden önce verileri ve eşleşen gizli değerleri yedekleyin. Tutarlı yedekleme ve kurtarma için [operasyonlara](docs/OPERATIONS.md) bakın.
+SQLite ana veritabanını `DATA_DIR/db/data.sqlite` altında tutar; geçişler başlangıçta çalışır. Güncellemeden önce verileri ve eşleşen gizli değerleri yedekleyin. Sağlayıcı anahtarları ayrı bir dizindedir ve kendi arşivini gerektirir; bunlar olmadan sağlayıcı hesapları kurtarılamaz. Bkz. [yedekleme ve geri yükleme](docs/OPERATIONS.md#backup-and-restore).
 
 ### Ters proxy kontrol listesi
 
+Yukarıdaki ekip sunucusu komutu ilk dört maddeyi ayarlar. Kendi proxy'niz için [Nginx, Caddy ve Zoraxy talimatlarını](docs/TEAM_SERVER.md#use-your-own-reverse-proxy) izleyin ve şunları kontrol edin:
+
 1. Uygulamaya doğrudan erişimi sınırlandırın ve TLS bağlantısını güvenilir bir proxy üzerinde sonlandırın.
 2. Loopback dışı proxy adımları için `TRUSTED_PROXIES` ayarlayın; rastgele istemcilere güvenmeyin.
-3. Proxy'nin gözlemlediği istemci adresini `X-Forwarded-For` sonuna eklemesini veya başlığı değiştirmesini sağlayın; yalnız `X-Real-IP` kullanılıyorsa onu da üzerine yazın.
-4. Farklı istemciler için giriş ve hız sınırlama davranışını doğrulayın. Bu sürüm `TRUST_PROXY` okumaz.
-5. Proxy üzerinden panel yönetimine güvenmeden önce `tunnelDashboardAccess` ayarını inceleyin.
+3. Proxy'nin gözlemlediği istemci adresini `X-Forwarded-For` sonuna eklemesini veya başlığı değiştirmesini sağlayın; yalnız `X-Real-IP` kullanılıyorsa onun üzerine yazın. Özgün `Host` değerini koruyun ve `X-Forwarded-Proto` başlığını `https` yapın.
+4. Akış yanıtlarını arabelleğe almadan iletin, uzun sessizliklere izin verin ve 128 MiB'a kadar istek gövdelerini kabul edin.
+5. Farklı istemciler için giriş ve hız sınırlama davranışını doğrulayın. Bu sürüm `TRUST_PROXY` okumaz.
+6. Proxy üzerinden panel yönetimine güvenmeden önce `tunnelDashboardAccess` ayarını inceleyin.
+7. Security Center'ı genel adresten açın; ters proxy, güvenilir proxy ve doğrudan erişim kontrollerindeki uyarıları giderin.
 
 İmzalı güncellemeler, host güncelleyicisinin kurulumu ve panelden güncelleme için [kurulum](docs/INSTALL.md) ve [operasyonlar](docs/OPERATIONS.md) belgelerine bakın. Konteynerler ise imaj yeniden derlenip dağıtılarak güncellenir.
 
 ## Belgeler
 
+- [VPS üzerinde ekip sunucusu](docs/TEAM_SERVER.md)
 - [Kurulum](docs/INSTALL.md) ve [yapılandırma](docs/CONFIGURATION.md)
 - [Operasyon ve kurtarma](docs/OPERATIONS.md) ve [yönetim kılavuzu](docs/ADMINISTRATION.md)
 - [Mimari](docs/ARCHITECTURE.md) ve [proje durumu](docs/PROJECT_STATUS.md)
-- [Mevcut istek akışı](docs/architecture/current-state.md), [RBAC](docs/architecture/rbac.md) ve [bütçe çıkarımı](docs/architecture/budget-inference.md)
+- [Mevcut istek akışı](docs/architecture/current-state.md), [RBAC](docs/architecture/rbac.md) ve [bütçeli çıkarım](docs/architecture/budget-inference.md)
 - [CLI](cli/README.md) ve [testler](tests/README.md)
 - [Değişiklik günlüğü](CHANGELOG.md), [motor kuralları](open-sse/AGENTS.md) ve [geliştirici rehberi](CLAUDE.md)
 - [English](README.md)
