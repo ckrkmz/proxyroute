@@ -2,10 +2,10 @@
 // Each skill = 1 raw GitHub URL the user copies and pastes to any AI agent.
 
 const REPO = "ckrkmz/proxyroute";
-const BRANCH = "master";
+const BRANCH = "main";
 const SKILL_PATH = "skills";
 
-export const SKILLS_REPO_URL = `https://github.com/${REPO}`;
+export const SKILLS_TREE_URL = `https://github.com/${REPO}/tree/${BRANCH}/${SKILL_PATH}`;
 export const SKILLS_RAW_BASE = `https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}/${SKILL_PATH}`;
 export const SKILLS_BLOB_BASE = `https://github.com/${REPO}/blob/${BRANCH}/${SKILL_PATH}`;
 
@@ -33,9 +33,16 @@ export const SKILLS = [
     icon: "image",
   },
   {
+    id: "proxyroute-video",
+    name: "Video Generation",
+    description: "Text-to-video and image-to-video jobs via xAI Grok Imagine.",
+    endpoint: "/v1/videos/generations",
+    icon: "movie",
+  },
+  {
     id: "proxyroute-tts",
     name: "Text-to-Speech",
-    description: "OpenAI / ElevenLabs / Edge / Google / Deepgram voices.",
+    description: "OpenAI / ElevenLabs / Edge / Google / Gemini voices.",
     endpoint: "/v1/audio/speech",
     icon: "record_voice_over",
   },

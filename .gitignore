@@ -104,6 +104,8 @@ graphify-out/*
 # Kiro local workspace state
 .kiro/
 proxyroute-*
+# The pattern above also matches the published agent skills
+!skills/proxyroute-*/
 
 # Local sensitive / temp files
 .engine-token.txt

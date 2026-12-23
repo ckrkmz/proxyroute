@@ -5,7 +5,7 @@ import { useTf } from "@/i18n/runtime";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import {
   SKILLS,
-  SKILLS_REPO_URL,
+  SKILLS_TREE_URL,
   getSkillRawUrl,
   getSkillBlobUrl,
 } from "@/shared/constants/skills";
@@ -111,7 +111,7 @@ export default function SkillsPage() {
             </p>
           </div>
           <a
-            href={`${SKILLS_REPO_URL}/tree/master/skills`}
+            href={SKILLS_TREE_URL}
             target="_blank"
             rel="noreferrer"
             className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-3 text-[13px] text-text-main transition-colors hover:bg-surface-2"
