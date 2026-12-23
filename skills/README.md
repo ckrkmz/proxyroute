@@ -1,19 +1,20 @@
 # Agent Skills
 
-The [ProxyRoute skill](proxyroute/SKILL.md) teaches an AI agent how to reach the gateway: base URL, authorization, model discovery and common errors. This repository currently contains only this entry skill. For other capabilities, use the endpoints directly:
+The [ProxyRoute skill](proxyroute/SKILL.md) teaches an AI agent how to reach the gateway: base URL, authorization, model discovery and common errors. Start with it, then choose a capability:
 
-| Capability | Endpoint |
+| Skill | Endpoint |
 | --- | --- |
-| Chat (OpenAI format) | `POST /v1/chat/completions` |
-| Chat (Anthropic format) | `POST /v1/messages` |
-| Responses | `POST /v1/responses` |
-| Embeddings | `POST /v1/embeddings` |
-| Image generation | `POST /v1/images/generations` |
-| Speech transcription | `POST /v1/audio/transcriptions` |
-| Text to speech | `POST /v1/audio/speech` |
-| Video generation | `POST /v1/videos/generations` |
-| Web search | `POST /v1/search` |
-| Web fetch | `POST /v1/web/fetch` |
+| [Chat](proxyroute-chat/SKILL.md) (OpenAI format) | `POST /v1/chat/completions` |
+| [Chat](proxyroute-chat/SKILL.md) (Anthropic format) | `POST /v1/messages` |
+| [Embeddings](proxyroute-embeddings/SKILL.md) | `POST /v1/embeddings` |
+| [Image generation](proxyroute-image/SKILL.md) | `POST /v1/images/generations` |
+| [Speech transcription](proxyroute-stt/SKILL.md) | `POST /v1/audio/transcriptions` |
+| [Text to speech](proxyroute-tts/SKILL.md) | `POST /v1/audio/speech` |
+| [Video generation](proxyroute-video/SKILL.md) | `POST /v1/videos/generations` |
+| [Web search](proxyroute-web-search/SKILL.md) | `POST /v1/search` |
+| [Web fetch](proxyroute-web-fetch/SKILL.md) | `POST /v1/web/fetch` |
+
+The gateway also serves the OpenAI Responses format at `POST /v1/responses`, which has no separate skill.
 
 Configure a provider connection in the dashboard. API-key enforcement, provider support, and model availability depend on the installation; do not share gateway keys with untrusted services.
 
@@ -27,7 +28,7 @@ export PROXYROUTE_KEY="<gateway-key>"
 curl "$PROXYROUTE_URL/api/health"
 ```
 
-Use the `Authorization: Bearer` header when API-key enforcement is enabled. Discover models from the gateway instead of assuming an example model is configured. Web and media requests can be subject to outbound URL restrictions.
+Use the `Authorization: Bearer` header when API-key enforcement is enabled. Video generation always needs a key. Discover models from the gateway instead of assuming an example model is configured. Web and media requests can be subject to outbound URL restrictions.
 
 ## More information
 
@@ -39,7 +40,7 @@ Use the `Authorization: Bearer` header when API-key enforcement is enabled. Disc
 
 1. Start the gateway and connect an appropriate upstream provider in the dashboard.
 2. Read the [entry skill](proxyroute/SKILL.md) for discovery commands and authorization.
-3. Choose the endpoint for the request and inspect the model list for the installation.
+3. Open the capability skill matching the request and inspect the model list for the installation.
 4. Replace illustrative model IDs with an available ID and use the correct request format.
 5. Handle provider errors and limitations instead of assuming every option is supported everywhere.
 
