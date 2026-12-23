@@ -1,6 +1,6 @@
 ---
 name: proxyroute
-description: Entry point for ProxyRoute — local/remote AI gateway with OpenAI-compatible REST for chat, image, TTS, embeddings, web search, web fetch. Use when the user mentions ProxyRoute, PROXYROUTE_URL, or wants AI without writing provider boilerplate. This skill covers setup + indexes capability skills; read the relevant capability SKILL.md from the links below when needed.
+description: Entry point for ProxyRoute — local/remote AI gateway with OpenAI-compatible REST for chat, image, video, TTS, STT, embeddings, web search, web fetch. Use when the user mentions ProxyRoute, PROXYROUTE_URL, or wants AI without writing provider boilerplate. This skill covers setup + indexes capability skills; read the relevant capability SKILL.md from the links below when needed.
 ---
 
 # ProxyRoute
@@ -14,7 +14,7 @@ export PROXYROUTE_URL="http://localhost:20128"      # or VPS / tunnel URL
 export PROXYROUTE_KEY="<gateway-key>"                      # from Dashboard → Keys (only if requireApiKey=true)
 ```
 
-All requests: `${PROXYROUTE_URL}/v1/...` with header `Authorization: Bearer ${PROXYROUTE_KEY}` (omit if auth disabled).
+All requests: `${PROXYROUTE_URL}/v1/...` with header `Authorization: Bearer ${PROXYROUTE_KEY}` (omit if auth disabled; video generation always needs a key).
 
 Verify: `curl $PROXYROUTE_URL/api/health` → `{"ok":true}`
 
@@ -50,7 +50,6 @@ Response shape:
 - [Video generation](../proxyroute-video/SKILL.md)
 - [Web search](../proxyroute-web-search/SKILL.md)
 - [Web fetch](../proxyroute-web-fetch/SKILL.md)
-
 
 ## Errors
 

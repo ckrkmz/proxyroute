@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix the dashboard Skills page. Its links pointed to a branch that does not exist, and eight of the nine skill files were missing from the repository. The video generation skill is now listed too.
+- Correct outdated examples and provider lists in the agent skills.
+- Report the correct web fetch endpoint, `/v1/web/fetch`, in `/v1/models/info`.
+
 ## 1.1.8
 
 - Open a server to your team with one command: `--publish` followed by a domain name or public IPv4 address installs ProxyRoute if needed and serves the dashboard and API over HTTPS with automatic certificate renewal. The application port stays on loopback. See the [team server guide](docs/TEAM_SERVER.md).
