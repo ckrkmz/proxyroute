@@ -22,6 +22,9 @@ function processSSEMessage(msg, state) {
   try { parsed = JSON.parse(dataStr); }
   catch { return; }
 
+  // Clients verify the access program the provider applied; keep it as reported.
+  if (parsed.response?.access_programs) state.accessPrograms = parsed.response.access_programs;
+
   if (eventType === "response.created") {
     state.responseId = parsed.response?.id || state.responseId;
     state.created = parsed.response?.created_at || state.created;
@@ -98,6 +101,7 @@ export async function convertResponsesStreamToJson(stream) {
     created_at: state.created,
     status: state.status || "completed",
     output,
-    usage: state.usage
+    usage: state.usage,
+    ...(state.accessPrograms && { access_programs: state.accessPrograms })
   };
 }

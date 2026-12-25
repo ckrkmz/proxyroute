@@ -3,6 +3,8 @@ import { getProviderConnections, validateApiKey, updateProviderConnection, getSe
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { hasConfigurableProviderBase } from "@/lib/network/providerUrlPolicy";
 import { leastBusy, weightedChoice, holdSelection } from "./accountLoad.js";
+import { DAYBREAK_BLUE } from "open-sse/config/accessPrograms.js";
+import { daybreakBlueAccounts } from "@/shared/utils/keyConnections.js";
 import { needsReauth } from "@/lib/observability/providerHealth.js";
 import { routingLockUntil, formatRetryAfter, checkFallbackError, buildModelLockUpdate, isModelAccessDenied } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
@@ -92,7 +94,11 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     }
 
     const active = await getProviderConnections({ provider: providerId, isActive: true });
-    const scoped = allowed ? active.filter(connection => allowed.has(connection.id)) : active;
+    let scoped = allowed ? active.filter(connection => allowed.has(connection.id)) : active;
+    if (options.accessProgram === DAYBREAK_BLUE) {
+      const enrolled = new Set(daybreakBlueAccounts(await getProviderConnections({ provider: providerId })).map(connection => connection.id));
+      scoped = scoped.filter(connection => enrolled.has(connection.id));
+    }
     const eligible = options.requirePreferredConnection
       ? scoped.filter(connection => connection.id === preferredConnectionId)
       : scoped;

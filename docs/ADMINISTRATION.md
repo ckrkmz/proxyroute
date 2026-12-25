@@ -18,6 +18,14 @@ A budget can also include positive integer `tpmLimit` and `concurrencyLimit` val
 
 A key can be assigned the `daybreak_blue` access program. This is a restricted path for Codex chat requests using `cx/gpt-6-sol` or `cx/gpt-6-luna`, not a general-purpose routing option. Unsupported requests fail rather than silently falling back to an ordinary key. Verify model and account availability before deploying it. Ordinary keys retain normal routing behavior.
 
+OpenAI enrolls each account separately. In **Providers → Codex**, edit an enrolled account and select **Enrolled in Daybreak Blue**. The mark is a local setting; it neither enrolls the account nor checks its enrollment.
+
+- While no Codex account is marked, a Daybreak Blue key can try every Codex account that it is allowed to use.
+- Once an account is marked, Daybreak Blue keys list and use marked accounts only, even if the key also allows others. Pausing a marked account does not open the unmarked ones. Removing the last mark, or deleting the last marked account, does.
+- The key's **Allowed accounts** still apply, so a key can use fewer accounts than are marked. Signing in to a Codex account again keeps its mark.
+
+The management API sets the mark with `PUT /api/providers/:id` and `{"daybreakBlue": true}`.
+
 ## Local recovery and rollback
 
 If the initial dashboard password was not supplied, read `DATA_DIR/initial-password` on the host, sign in locally and change it. The CLI **Reset Password** action creates a new initial password and revokes existing sessions. Restrict access to the data directory and the environment file.

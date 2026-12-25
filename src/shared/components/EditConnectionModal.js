@@ -25,6 +25,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [awsData, setAwsData] = useState({ profile: "", region: "", accessKeyId: "", sessionToken: "" });
   const [clearAwsSessionToken, setClearAwsSessionToken] = useState(false);
   const [region, setRegion] = useState("");
+  const [daybreakBlue, setDaybreakBlue] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [validating, setValidating] = useState(false);
@@ -38,6 +39,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         priority: connection.priority || 1,
         apiKey: "",
       });
+      setDaybreakBlue(connection.daybreakBlue === true);
       // Load Azure-specific data if present
       if (connection.provider === "azure" && connection.providerSpecificData) {
         setAzureData({
@@ -73,6 +75,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
   const isOAuth = connection?.authType === "oauth";
   const isAzure = connection?.provider === "azure";
+  const isCodex = connection?.provider === "codex";
   const isCloudflareAi = connection?.provider === "cloudflare-ai";
   const usesAwsCredentialForm = AI_PROVIDERS?.[connection?.provider]?.credentialForm === "aws";
   const isCompatible = connection
@@ -143,6 +146,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       const updates = {
         name: formData.name,
         priority: formData.priority,
+        ...(isCodex && { daybreakBlue }),
       };
       if (!isOAuth && formData.apiKey) {
         updates.apiKey = formData.apiKey;
@@ -228,6 +232,23 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value, 10) || 1 })}
         />
+
+        {isCodex && (
+          <div>
+            <label className="inline-flex min-h-11 items-center gap-2 text-[13px] font-medium">
+              <input
+                type="checkbox"
+                checked={daybreakBlue}
+                aria-describedby="daybreak-blue-help"
+                onChange={(e) => setDaybreakBlue(e.target.checked)}
+              />
+              <span>Enrolled in Daybreak Blue</span>
+            </label>
+            <p id="daybreak-blue-help" className="text-xs text-text-muted">
+              Once an account is marked, Daybreak Blue keys use marked accounts only. This does not enroll the account at OpenAI.
+            </p>
+          </div>
+        )}
 
         {!isOAuth && (
           <>
@@ -378,6 +399,7 @@ EditConnectionModal.propTypes = {
     priority: PropTypes.number,
     authType: PropTypes.string,
     provider: PropTypes.string,
+    daybreakBlue: PropTypes.bool,
     providerSpecificData: PropTypes.object,
   }),
   proxyPools: PropTypes.arrayOf(PropTypes.shape({

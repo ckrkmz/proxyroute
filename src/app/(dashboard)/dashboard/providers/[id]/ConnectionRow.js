@@ -268,6 +268,7 @@ export default function ConnectionRow({ health, connection, proxyPools, isOAuth,
               </span>
             )}
             <span className={`${chip} border-border bg-surface-2 text-text-muted`}>{authLabel}</span>
+            {connection.daybreakBlue === true && <Badge size="sm" variant="info">Daybreak Blue</Badge>}
             {role === "admin" && Number.isInteger(connection.pinnedKeyCount) && connection.pinnedKeyCount > 0 && (
               connection.pinnedKeys?.length ? (
                 <Tooltip text={(

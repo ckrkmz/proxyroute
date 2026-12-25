@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.10
+
+- Mark the Codex accounts that are enrolled in Daybreak Blue under Providers → Codex → Edit. Once one is marked, Daybreak Blue keys list and use only marked accounts. Without a mark, nothing changes.
+- Keep the access program that OpenAI reports in non-streamed Codex responses, so clients can verify Daybreak Blue. Streamed responses already carried it.
+
 ## 1.1.9
 
 - Update Next.js to 16.5.3 and node-forge to 1.4.5, which contain upstream security fixes. In ProxyRoute, the published denial-of-service issue with `HEAD` requests to streaming endpoints needs a dashboard sign-in, unless dashboard login is disabled.

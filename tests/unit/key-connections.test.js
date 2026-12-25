@@ -249,3 +249,55 @@ describe("connection policy", () => {
     expect((await pick()).connectionId).toBe(other.id);
   });
 });
+
+describe("Daybreak Blue enrollment", () => {
+  const enroll = async (id, daybreakBlue) => {
+    const { PUT } = await import("@/app/api/providers/[id]/route.js");
+    return PUT(new NextRequest("http://localhost/api/providers/" + id, {
+      method: "PUT", body: JSON.stringify({ daybreakBlue }),
+    }), { params: Promise.resolve({ id }) });
+  };
+  const signIn = (name) => repo.createProviderConnection({
+    provider: "codex", authType: "oauth", name, email: name + "@example.org",
+    providerSpecificData: { chatgptAccountId: "ws-" + name },
+  });
+  const blue = { accessProgram: "daybreak_blue" };
+  // Every account a key can reach. The routing strategy decides the order, so sort.
+  const reachable = (key, options) => withKey(key, async () => {
+    const seen = new Set();
+    for (let next; (next = await select("codex", seen, "gpt-6-sol", options))?.connectionId;) seen.add(next.connectionId);
+    return [...seen].sort();
+  });
+
+  it("limits Blue keys to marked accounts and leaves other keys alone", async () => {
+    await repo.deleteProviderConnectionsByProvider("codex");
+    const [one, two, other] = [await signIn("one"), await signIn("two"), await signIn("other")];
+    const all = [one.id, two.id, other.id].sort();
+    const open = await repo.createApiKey("blue open", "test", blue);
+    const pinned = await repo.createApiKey("blue pinned", "test", { ...blue, allowedConnections: [two.id, other.id] });
+    expect(await reachable(open, blue)).toEqual(all);
+
+    for (const { id } of [one, two]) {
+      const response = await enroll(id, true);
+      expect(response.status).toBe(200);
+      expect((await response.json()).connection.daybreakBlue).toBe(true);
+    }
+    expect(await reachable(open, blue)).toEqual([one.id, two.id].sort());
+    expect(await reachable(pinned, blue)).toEqual([two.id]);
+    expect(await reachable(open, {})).toEqual(all);
+
+    // A new sign-in replaces providerSpecificData; the mark must survive it.
+    expect((await signIn("one")).id).toBe(one.id);
+    expect((await repo.getProviderConnectionById(one.id)).daybreakBlue).toBe(true);
+
+    // Pausing every marked account must not open the unmarked one.
+    for (const { id } of [one, two]) await repo.updateProviderConnection(id, { isActive: false });
+    expect(await reachable(open, blue)).toEqual([]);
+  });
+
+  it("rejects the mark on other providers and non-boolean values", async () => {
+    const account = await signIn("invalid");
+    expect((await enroll(account.id, "yes")).status).toBe(400);
+    expect((await enroll((await add("openai", "not codex")).id, true)).status).toBe(400);
+  });
+});

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import KeyAccountPicker from "@/app/(dashboard)/dashboard/endpoint/components/KeyAccountPicker";
@@ -95,4 +95,40 @@ it.each([
   expect(path).toBe("/api/keys");
   expect(options.method).toBe("POST");
   expect(JSON.parse(options.body)).toEqual(expected);
+});
+
+describe("Daybreak Blue keys", () => {
+  const codex = (id, fields) => ({ id, provider: "codex", name: id, ...fields });
+  const accounts = [
+    ...connections,
+    codex("enrolled", { daybreakBlue: true }),
+    codex("paused", { daybreakBlue: true, isActive: false }),
+    codex("ordinary"),
+  ];
+  const render = (props) => renderToStaticMarkup(createElement(KeyAccountPicker, {
+    connections: accounts, selected: [], onChange: vi.fn(), daybreakBlue: true, ...props,
+  }));
+
+  it("lists only active enrolled accounts", () => {
+    const html = render();
+    expect(html).toContain("All enrolled accounts");
+    expect(html).not.toMatch(/No account is marked|no restriction/);
+    expect([...switches.keys()]).toEqual(["enrolled"]);
+  });
+
+  it("keeps an unenrolled account of an existing key visible with a warning", () => {
+    expect(render({ selected: ["ordinary"] })).toContain("Not enrolled in Daybreak Blue");
+    expect(switches.get("enrolled").checked).toBe(false);
+    expect(switches.get("ordinary").checked).toBe(true);
+  });
+
+  it("lists every Codex account with a hint until one is marked", () => {
+    expect(render({ connections: [...connections, codex("first"), codex("second")] })).toContain("No account is marked");
+    expect([...switches.keys()]).toEqual(["first", "second"]);
+  });
+
+  it("does not filter other keys", () => {
+    render({ daybreakBlue: false });
+    expect(switches.size).toBe(accounts.length);
+  });
 });

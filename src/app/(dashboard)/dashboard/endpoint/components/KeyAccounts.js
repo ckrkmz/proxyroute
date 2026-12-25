@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { Badge, Button } from "@/shared/components";
 import { translate } from "@/i18n/runtime";
+import { DAYBREAK_BLUE } from "@/shared/constants/keyAccess.js";
 import KeyAccountPicker from "./KeyAccountPicker";
 import KeySection from "./KeySection";
 
 export default function KeyAccounts({ apiKey, connections, reload, onSaved }) {
+  const daybreakBlue = apiKey.accessProgram === DAYBREAK_BLUE;
   const ids = apiKey.allowedConnections || [];
   const blockedIds = apiKey.blockedProviders || [];
   const [draft, setDraft] = useState(null);
@@ -72,6 +74,8 @@ export default function KeyAccounts({ apiKey, connections, reload, onSaved }) {
             <span data-i18n-skip>
               {`${selection.length} ${translate(selection.length === 1 ? "account" : "accounts")} · ${providers.size} ${translate(providers.size === 1 ? "provider" : "providers")}`}
             </span>
+          ) : daybreakBlue && connections && connections.some((account) => account.daybreakBlue === true) ? (
+            "All enrolled accounts"
           ) : (
             "All accounts"
           )}
@@ -79,6 +83,7 @@ export default function KeyAccounts({ apiKey, connections, reload, onSaved }) {
       }
     >
       <KeyAccountPicker
+        daybreakBlue={daybreakBlue}
         connections={connections}
         selected={selection}
         blockedProviders={blocked}

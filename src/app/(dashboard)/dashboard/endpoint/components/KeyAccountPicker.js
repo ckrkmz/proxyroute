@@ -6,7 +6,7 @@ import ProviderIcon from "@/shared/components/ProviderIcon";
 import { translate } from "@/i18n/runtime";
 import { getStatusVariant } from "@/shared/utils/connectionStatus";
 import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers";
-import { accountLabel, toggleAccount } from "@/shared/utils/keyConnections";
+import { accountLabel, daybreakBlueAccounts, toggleAccount } from "@/shared/utils/keyConnections";
 
 function providerName(account) {
   return AI_PROVIDERS[account.provider]?.name || account.providerSpecificData?.nodeName || account.provider;
@@ -14,13 +14,14 @@ function providerName(account) {
 
 const capHint = "Account selection limit reached";
 
-function ProviderAccounts({ accounts, selected, blockedProviders, onChange, disabled, onOpen }) {
+function ProviderAccounts({ enrolled, accounts, selected, blockedProviders, onChange, disabled, onOpen }) {
   const id = useId();
   const ids = new Set(accounts.map((account) => account.id));
   const pinned = selected.filter((value) => ids.has(value));
   const providerId = resolveProviderId(accounts[0].provider);
   const blocked = blockedProviders.has(providerId);
   const restricted = pinned.length > 0 && !blocked;
+  const enrolledOnly = Boolean(enrolled) && accounts.some((account) => account.daybreakBlue === true);
   const [open, setOpen] = useState(restricted);
   const first = accounts[0];
   const name = providerName(first);
@@ -48,7 +49,7 @@ function ProviderAccounts({ accounts, selected, blockedProviders, onChange, disa
             <Badge size="sm" variant={blocked ? "default" : restricted ? "primary" : "default"}>
               {blocked ? "Disabled" : restricted ? (
                 <span data-i18n-skip>{`${pinned.length}/${accounts.length} ${translate(accounts.length === 1 ? "account" : "accounts")}`}</span>
-              ) : (
+              ) : enrolledOnly ? "All enrolled accounts" : (
                 "All accounts"
               )}
             </Badge>
@@ -73,7 +74,11 @@ function ProviderAccounts({ accounts, selected, blockedProviders, onChange, disa
       <div id={id} hidden={!open} className="border-t border-border px-3">
         {blocked ? (
           <p className="pt-2 text-xs text-text-muted">This key cannot use this provider</p>
-        ) : !restricted ? <p className="pt-2 text-xs text-text-muted">All accounts on: no restriction</p> : null}
+        ) : !restricted ? (
+          <p className="pt-2 text-xs text-text-muted">
+            {enrolledOnly ? "Only accounts marked as enrolled in Daybreak Blue are used" : "All accounts on: no restriction"}
+          </p>
+        ) : null}
         <ul className="divide-y divide-border">
           {accounts.map((account) => {
             const label = accountLabel(account);
@@ -90,7 +95,9 @@ function ProviderAccounts({ accounts, selected, blockedProviders, onChange, disa
                 : [...new Set([...blockedProviders, providerId])];
             const hint = next === selected && !blocked ? capHint : null;
             const warning =
-              account.isActive === false
+              enrolled && !enrolled.has(account.id)
+                ? "Not enrolled in Daybreak Blue"
+                : account.isActive === false
                 ? "Inactive"
                 : account.lastError || getStatusVariant(account.isActive, account.testStatus) === "error"
                   ? "Error"
@@ -134,15 +141,19 @@ function ProviderAccounts({ accounts, selected, blockedProviders, onChange, disa
   );
 }
 
-export default function KeyAccountPicker({ connections, selected, blockedProviders = [], onChange, disabled = false, onOpen }) {
+export default function KeyAccountPicker({ daybreakBlue = false, connections, selected, blockedProviders = [], onChange, disabled = false, onOpen }) {
   if (connections === null) return <p role="status">Loading accounts</p>;
   if (!Array.isArray(connections)) return <p role="alert">Could not load accounts</p>;
 
   const groups = new Map();
   const blocked = new Set(blockedProviders.map(resolveProviderId));
-  const available = new Set();
-  for (const account of connections) {
-    available.add(account.id);
+  const available = new Set(connections.map((account) => account.id));
+  const enrolled = daybreakBlue ? new Set(daybreakBlueAccounts(connections).map((account) => account.id)) : null;
+  // Accounts already pinned to the key stay visible so they can be reviewed and removed.
+  const visible = enrolled
+    ? connections.filter((account) => selected.includes(account.id) || (enrolled.has(account.id) && account.isActive !== false))
+    : connections;
+  for (const account of visible) {
     if (!groups.has(account.provider)) groups.set(account.provider, []);
     groups.get(account.provider).push(account);
   }
@@ -153,11 +164,17 @@ export default function KeyAccountPicker({ connections, selected, blockedProvide
 
   return (
     <div className="space-y-2">
-      {!connections.length && <p className="text-[13px] text-text-muted">No accounts available</p>}
+      {!visible.length && <p className="text-[13px] text-text-muted">No accounts available</p>}
+      {enrolled && visible.length > 0 && !connections.some((account) => account.daybreakBlue === true) && (
+        <p className="text-xs text-warning">
+          No account is marked as enrolled in Daybreak Blue, so every Codex account is listed. Mark enrolled accounts in Providers → Codex → Edit.
+        </p>
+      )}
       {ordered.map(([provider, accounts]) => (
         <ProviderAccounts
           key={provider}
           accounts={accounts}
+          enrolled={enrolled}
           onOpen={onOpen}
           selected={selected}
           blockedProviders={blocked}
