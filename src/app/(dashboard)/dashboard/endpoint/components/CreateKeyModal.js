@@ -172,6 +172,7 @@ export default function CreateKeyModal({ connections, onClose, onCreated }) {
               Only selected accounts are used; a provider with every account off is disabled for this key.
             </p>
             <KeyAccountPicker
+              daybreakBlue={daybreakBlue}
               connections={connections}
               selected={allowedConnections}
               blockedProviders={blockedProviders}

@@ -94,6 +94,10 @@ async function putHandler(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
+    if (body.daybreakBlue !== undefined && (typeof body.daybreakBlue !== "boolean" || existing.provider !== "codex")) {
+      return NextResponse.json({ error: "daybreakBlue must be true or false on a Codex account" }, { status: 400 });
+    }
+
     const proxyConfig = normalizeProxyConfig(body, { ...existing.providerSpecificData, ...providerSpecificData });
     if (proxyConfig.error) {
       return NextResponse.json({ error: proxyConfig.error }, { status: 400 });
@@ -107,6 +111,8 @@ async function putHandler(request, { params }) {
     const updateData = {};
     if (name !== undefined) updateData.name = name;
     if (body.weight !== undefined) updateData.weight = body.weight;
+    // Kept outside providerSpecificData, which a new Codex sign-in replaces.
+    if (body.daybreakBlue !== undefined) updateData.daybreakBlue = body.daybreakBlue;
     if (priority !== undefined) updateData.priority = priority;
     if (globalPriority !== undefined) updateData.globalPriority = globalPriority;
     if (defaultModel !== undefined) updateData.defaultModel = defaultModel;

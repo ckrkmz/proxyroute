@@ -60,7 +60,7 @@ export function usesAwsCredentialForm(provider) {
 
 export function toProviderConnectionResponse(connection) {
   const safe = publicScalars(connection, [
-    "id", "provider", "authType", "name", "email", "displayName", "weight",
+    "id", "provider", "authType", "name", "email", "displayName", "weight", "daybreakBlue",
     "priority", "globalPriority", "isActive", "defaultModel", "testStatus", "lastError",
     "lastErrorAt", "lastErrorType", "errorCode", "expiresAt", "lastUsedAt", "consecutiveUseCount",
     "createdAt", "updatedAt", "rateLimitedUntil", "backoffLevel",

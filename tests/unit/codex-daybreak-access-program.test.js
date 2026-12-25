@@ -198,3 +198,37 @@ describe("Daybreak Blue upstream rejection", () => {
     expect(mocks.upstream.mock.calls.map(auth)).toEqual([`Bearer token-${denied}`]);
   });
 });
+
+describe("Daybreak Blue account selection", () => {
+  it.each(sources)("asks for enrolled accounts only for a Blue key on %s", async (path, route, input) => {
+    await route(request(path, input, blueKey));
+    expect(mocks.getProviderCredentials.mock.calls[0][3].accessProgram).toBe("daybreak_blue");
+    mocks.getProviderCredentials.mockClear();
+    await route(request(path, input, ordinaryKey));
+    expect(mocks.getProviderCredentials.mock.calls[0][3].accessProgram ?? null).toBeNull();
+  });
+});
+
+describe("Daybreak Blue response proof", () => {
+  const reply = (access_programs) => new Response(["response.created", "response.completed"].map((type) =>
+    `event: ${type}\ndata: ${JSON.stringify({ type, response: { id: "resp_blue", object: "response", output: [], ...(access_programs && { access_programs }) } })}\n\n`,
+  ).join(""), { headers: { "Content-Type": "text/event-stream" } });
+  const respond = (upstream, stream) => {
+    mocks.upstream.mockResolvedValueOnce(upstream);
+    return responses(request(sources[1][0], { ...responsesInput, stream }, blueKey));
+  };
+
+  it("keeps the program the provider reported in a streamed response", async () => {
+    const text = await (await respond(reply(blueFlag), true)).text();
+    expect(text.match(/"access_programs":\{"cyber":"daybreak_blue"\}/g)).toHaveLength(2);
+  });
+
+  it("keeps the program the provider reported in a non-streamed response", async () => {
+    expect(await (await respond(reply(blueFlag), false)).json()).toMatchObject({ object: "response", access_programs: blueFlag });
+    expect((await (await respond(reply({ cyber: "standard" }), false)).json()).access_programs).toEqual({ cyber: "standard" });
+  });
+
+  it("never claims a program the provider did not report", async () => {
+    expect(await (await respond(reply(null), false)).json()).not.toHaveProperty("access_programs");
+  });
+});

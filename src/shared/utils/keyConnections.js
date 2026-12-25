@@ -39,6 +39,16 @@ export function groupKeyConnections(ids, providers, resolveProviderId) {
   return groups;
 }
 
+// Accounts that a Daybreak Blue key may use. OpenAI grants the program per account,
+// so administrators mark the enrolled ones. Until one is marked, every Codex account
+// stays a candidate. Pass inactive accounts too: pausing the only enrolled account
+// must not open the others.
+export function daybreakBlueAccounts(connections) {
+  const codex = connections.filter(account => account.provider === "codex");
+  const enrolled = codex.filter(account => account.daybreakBlue === true);
+  return enrolled.length ? enrolled : codex;
+}
+
 export function accountLabel(account) {
   const name = account.name || account.displayName;
   if (name && account.email && name !== account.email) return name + " · " + account.email;

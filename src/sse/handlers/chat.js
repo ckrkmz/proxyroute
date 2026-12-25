@@ -336,7 +336,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   while (true) {
     if (isPublicRequest(request) && request.signal.aborted) return errorResponse(499, "Client disconnected");
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, reserveSelection: true });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, reserveSelection: true, accessProgram: keyAccess?.accessProgram });
 
     if (credentials?.blockedProvider) {
       return errorResponse(HTTP_STATUS.FORBIDDEN, credentials.lastError);
