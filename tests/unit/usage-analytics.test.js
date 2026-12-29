@@ -49,7 +49,7 @@ it("aggregates measured samples, rotation, historical costs, hourly counts and e
   expect(result.totals).toEqual({ requests:101, success:91, failed:10, inputTokens:202, outputTokens:303,
     cachedTokens:100, reasoningTokens:200, estimatedCost:25.25, usageUnreported:1 });
   expect(result.latencyMs).toEqual({ avg:50.5, p50:50,p95:95,p99:99 });
-  expect(result.breakdowns.apiKey).toEqual([{ id:key.id,name:"Team",project:null,requests:101,tokens:505,cost:25.25,errorRate:10/101 }]);
+  expect(result.breakdowns.apiKey).toEqual([{ id:key.id,name:"Team",project:null,usageUnreported:1,unknownCosts:1,requests:101,tokens:505,cost:25.25,errorRate:10/101 }]);
   expect(result.heatmap).toEqual([{day:2,hour:8,requests:101}]);
   expect(result.timeSeries[0]).toMatchObject({requests:101,failed:10,tokens:505,cost:25.25});
   expect(result.errorConnections).toEqual([{name:"acme · abcd1234",failed:10,categories:{timeout:5,network:5}}]);
@@ -166,7 +166,7 @@ it("filters the entire report and download by current project, including retired
   expect(report.latencyMs.p99).toBe(5);
   expect(report.timeSeries[0].requests).toBe(2);
   expect(report.heatmap[0].requests).toBe(2);
-  expect(report.breakdowns.apiKey).toEqual([{ id:blue.id,name:"Blue key",project:"Blue",requests:2,tokens:0,cost:0,errorRate:1 }]);
+  expect(report.breakdowns.apiKey).toEqual([{ id:blue.id,name:"Blue key",project:"Blue",usageUnreported:0,unknownCosts:0,requests:2,tokens:0,cost:0,errorRate:1 }]);
   expect(report.breakdowns.provider.map(p => p.name).sort()).toEqual(["Claude proxy","Fake"]);
   expect(report.errorConnections.map(c => c.name)).toContain("Fake · openai-c");
   const rows = await usageExport(reports,range,"json").json();
@@ -182,4 +182,30 @@ it("filters the entire report and download by current project, including retired
     expect((await usageExport(reports,range,"json").json())[0].provider).toBe(oid);
     expect((await providerHealth()).find(c => c.id===oid).provider).toBe(oid);
   }
+});
+
+it("counts attempts separately and splits input without adding reasoning twice", () => {
+  db.run(`INSERT INTO usageHistory(timestamp,model,promptTokens,completionTokens,cost,tokens,meta)
+    VALUES(?,'fixture',100,20,0,'{"input_tokens_details":{"cached_tokens":88},"reasoning_tokens":15}',
+      '{"attempts":3,"fallbacks":2,"usageReported":true,"pricing":{"matched":false}}')`, [at]);
+  const report = reports.analytics(all);
+  expect(report.totals).toMatchObject({requests:1,inputTokens:100,outputTokens:20,reasoningTokens:15,estimatedCost:0});
+  const expected = {attempts:3,fallbacks:2,attemptSamples:1,fallbackSamples:1,splitCached:88,
+    newInput:12,cacheShare:88,missingTariffs:1,unknownCosts:1};
+  expect(report.measurements).toMatchObject(expected);
+  expect(report.breakdowns.model[0]).toMatchObject({...expected,tokens:120});
+});
+
+it("distinguishes partial and absent measurements from reported zero", () => {
+  const insert = (model, input, tokens, meta) => db.run(
+    "INSERT INTO usageHistory(timestamp,model,promptTokens,completionTokens,cost,tokens,meta) VALUES(?,?,?,0,0,?,?)",
+    [at,model,input,JSON.stringify(tokens),JSON.stringify(meta)]);
+  insert("unknown",0,{}, {usageReported:false});
+  expect(reports.analytics(all).measurements).toMatchObject({attempts:null,fallbacks:null,cacheShare:null,newInput:null,unknownCosts:1});
+  insert("zero",10,{cached_tokens:0},{usageReported:true,attempts:1,fallbacks:0,pricing:{source:"user"}});
+  insert("legacy",90,{}, {});
+  const result = reports.analytics(all);
+  expect(result.measurements).toMatchObject({attempts:1,attemptSamples:1,fallbacks:0,fallbackSamples:1,
+    splitInput:10,newInput:10,cacheShare:0,unknownCosts:1,missingTariffs:0});
+  expect(result.breakdowns.model.find(r=>r.name==="zero")).toMatchObject({cost:0,unknownCosts:0,usageUnreported:0});
 });

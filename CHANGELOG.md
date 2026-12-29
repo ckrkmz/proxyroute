@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.11
+
+- Show reported Codex quota windows, balances and reset times per account. Distinguish missing measurements and sign-in errors from exhausted quotas.
+- Separate cached and new input, requests and provider attempts in Analytics. Estimated API cost and subscription usage are displayed separately.
+
 ## 1.1.10
 
 - Mark the Codex accounts that are enrolled in Daybreak Blue under Providers → Codex → Edit. Once one is marked, Daybreak Blue keys list and use only marked accounts. Without a mark, nothing changes.

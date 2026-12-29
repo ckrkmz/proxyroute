@@ -25,7 +25,12 @@ const totals = {
   failed: "Failed",
   inputTokens: "Input tokens",
   outputTokens: "Output tokens",
-  cachedTokens: "Cached tokens",
+  splitCached: "Cached input",
+  newInput: "New input",
+  cacheShare: "Cache share",
+  attempts: "Observed attempts",
+  fallbacks: "Observed fallbacks",
+  missingTariffs: "Requests without a tariff",
   reasoningTokens: "Reasoning tokens",
   usageUnreported: "Usage not reported",
   estimatedCost: "Estimated cost",
@@ -33,7 +38,7 @@ const totals = {
 const totalColors = {
   inputTokens: "text-brand-500",
   outputTokens: "text-success",
-  cachedTokens: "text-indigo-300",
+  splitCached: "text-indigo-300",
   estimatedCost: "text-brand-500",
   failed: "text-danger",
 };
@@ -41,6 +46,31 @@ const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const fmt = (n, locale) => (n == null ? "—" : n.toLocaleString(locale, { maximumFractionDigits: 2 }));
 const money = (v, locale) =>
   v.toLocaleString(locale, { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+
+function measuredValue(value, missing, requests) {
+  if (requests && missing === requests) return translate("Unknown");
+  return missing ? value + " · " + translate("Partial") : value;
+}
+
+export function analyticsValue(row, key, locale) {
+  const value = row[key];
+  if (key === "estimatedCost" || key === "cost") {
+    return measuredValue(money(value, locale), row.unknownCosts, row.requests);
+  }
+  if (key === "attempts" || key === "fallbacks") {
+    const count = key === "attempts" ? row.attemptSamples : row.fallbackSamples;
+    return measuredValue(fmt(value, locale), row.requests - count, row.requests);
+  }
+  if (["inputTokens", "outputTokens", "tokens", "reasoningTokens"].includes(key)) {
+    return measuredValue(fmt(value, locale), row.usageUnreported, row.requests);
+  }
+  if (["splitCached", "newInput", "cacheShare"].includes(key)) {
+    if (value == null) return "—";
+    const partial = row.splitInput < (row.inputTokens ?? row.measuredInput) || row.usageUnreported > 0;
+    return fmt(value, locale) + (key === "cacheShare" ? "%" : "") + (partial ? " · " + translate("Partial") : "");
+  }
+  return fmt(value, locale);
+}
 
 function RangeControls({ query, setQuery }) {
   const [period, setPeriod] = useState("7d");
@@ -119,9 +149,15 @@ function Breakdown({ title, rows, locale }) {
     name: title,
     requests: "Requests",
     tokens: "Tokens",
+    ...(title === "Model" ? {
+      splitCached: totals.splitCached, newInput: totals.newInput, cacheShare: totals.cacheShare,
+      attempts: totals.attempts, fallbacks: totals.fallbacks, usageUnreported: totals.usageUnreported,
+      missingTariffs: totals.missingTariffs,
+    } : {}),
     cost: "Estimated cost",
     errorRate: "Error rate",
   };
+  const valueColumns = Object.keys(cols).slice(2, -1);
   const label = (row) => row.name ?? (row.id || translate("Unknown"));
   const maxRequests = Math.max(1, ...rows.map((r) => r.requests || 0));
   const visible = rows
@@ -199,8 +235,9 @@ function Breakdown({ title, rows, locale }) {
                     <ShareBar value={r.requests} max={maxRequests} className="hidden w-16 sm:block" />
                   </span>
                 </td>
-                <td className="metric-value pr-3 text-text-muted">{fmt(r.tokens, locale)}</td>
-                <td className="metric-value pr-3">{money(r.cost, locale)}</td>
+                {valueColumns.map(key => (
+                  <td key={key} className="metric-value pr-3">{analyticsValue(r, key, locale)}</td>
+                ))}
                 <td className="pr-3">
                   <span
                     className={`rounded-[5px] px-1.5 py-0.5 font-mono text-[11.5px] ${
@@ -236,7 +273,9 @@ function Activity({ data, locale }) {
   // A numeric UTC axis preserves gaps between occupied buckets.
   const series = data.timeSeries
     .map((row) => ({ ...row, time: Date.parse(row.timestamp) }))
-    .filter((row) => Number.isFinite(row.time));
+    .filter((row) => Number.isFinite(row.time))
+    .filter(row => (metric !== "cost" || row.unknownCosts < row.requests)
+      && (metric !== "tokens" || row.usageUnreported < row.requests));
   const counts = new Map(data.heatmap.map((r) => [r.day * 24 + r.hour, r.requests]));
   const max = Math.max(1, ...counts.values());
   return (
@@ -355,6 +394,7 @@ export default function Analytics() {
   }, [query]);
   const current = query && result?.query === query ? result : null;
   const data = current?.data;
+  const summary = { ...data?.totals, ...data?.measurements };
   const download =
     data &&
     new URLSearchParams(
@@ -407,14 +447,17 @@ export default function Analytics() {
       {data && (
         <>
           <p className="text-[13px] text-text-muted">
-            Costs are estimates at the recorded tariff, not invoices.
+            API costs use recorded rates in USD. Codex reports subscription quotas separately in Quota Tracker.
+          </p>
+          <p className="text-[13px] text-text-muted">
+            Input includes cached tokens. Output includes reasoning. Cache share uses only requests with a measured split.
+          </p>
+          <p className="text-[13px] text-text-muted">
+            One request can have several attempts. Partial values and charts include only known measurements. A dash means no measurement.
           </p>
           <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-5">
             {Object.entries(totals).map(([key, label]) => {
-              const value =
-                key === "estimatedCost"
-                  ? money(data.totals[key], locale)
-                  : fmt(data.totals[key], locale);
+              const value = analyticsValue(summary, key, locale);
               return (
                 <Card
                   key={key}

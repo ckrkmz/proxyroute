@@ -570,28 +570,35 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
-      case "codex":
-        if (data.quotas) {
-          Object.entries(data.quotas).forEach(([quotaType, quota]) => {
-            let displayName = quotaType;
-            if (quotaType === "spark_session") displayName = "Spark (5h)";
-            else if (quotaType === "spark_weekly") displayName = "Spark (Weekly)";
-            else if (quotaType === "session") displayName = "5h";
-            else if (quotaType === "weekly") displayName = "Weekly";
-            else if (quotaType === "review_session") displayName = "Review (5h)";
-            else if (quotaType === "review_weekly") displayName = "Review (Weekly)";
-
-            normalizedQuotas.push({
-              name: displayName,
-              quotaType,
-              used: quota.used || 0,
-              total: quota.total || 0,
-              remaining: quota.remaining,
-              resetAt: quota.resetAt || null,
-            });
+      case "codex": {
+        const periods = new Set();
+        function addWindow(quotaType, quota, prefix, displayOnly = false) {
+          const used = quota?.used;
+          if (!Number.isFinite(used) || used < 0 || used > 100) return;
+          const seconds = quota.seconds;
+          const period = seconds === 604800 ? "Weekly" : seconds === 86400 ? "Daily"
+            : seconds > 0 && Number.isSafeInteger(seconds)
+              ? seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`
+              : quotaType.endsWith("weekly") ? "Secondary window" : "Primary window";
+          const key = JSON.stringify([prefix, period]);
+          if (periods.has(key)) return;
+          periods.add(key);
+          normalizedQuotas.push({
+            name: prefix ? `${prefix} (${period})` : period,
+            prefix, period, quotaType, displayOnly, used, usedPercent: used,
+            total: 100, remaining: 100 - used, resetAt: quota.resetAt || null,
           });
         }
+        for (const [slot, row] of Object.entries(data.quotas || {})) {
+          const prefix = slot.startsWith("spark_") ? "Spark" : slot.startsWith("review_") ? "Review" : "";
+          addWindow(slot, row, prefix);
+        }
+        for (const row of data.additional || []) addWindow(row.slot, row, row.name, true);
+        if (data.monthly) normalizedQuotas.push({
+          ...data.monthly, name: "Monthly credits", period: "Monthly credits", displayOnly: true, monthly: true,
+        });
         break;
+      }
 
       case "kiro":
         if (data.quotas) {

@@ -1,11 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { SegmentBar } from "@/shared/components/charts";
-import { useTf } from "@/i18n/runtime";
+import { getCurrentLocale, useTf } from "@/i18n/runtime";
 import { formatResetTime, getRemainingPercentage } from "./utils";
 
 const PAGE_SIZE = 10;
+
+export function CodexBalance({ balance }) {
+  const tf = useTf();
+  if (!balance) return null;
+  const { amount, unit, unlimited } = balance;
+  const locale = getCurrentLocale();
+  return (
+    <div className="mb-1 text-[12px] text-text-main">
+      {amount > 0 && <div>{unit === "credits"
+        ? tf("Remaining credits · {amount}", { amount: Math.round(amount).toLocaleString(locale) })
+        : tf("Remaining balance · {amount}", {
+          amount: amount.toLocaleString(locale, { style: "currency", currency: "USD", currencyDisplay: "code" }),
+        })}</div>}
+      {unlimited && <div>{tf("Credits · Unlimited")}</div>}
+    </div>
+  );
+}
 
 /**
  * Format reset time display (Today, 12:00 PM)
@@ -94,13 +111,13 @@ export default function QuotaTable({
   onHideQuota = null,
 }) {
   const tf = useTf();
-  const [page, setPage] = useState(1);
+  const [selection, setSelection] = useState(null);
 
   const normalizedQuotas = useMemo(
     () => quotas.map((quota, index) => ({
       ...quota,
       index,
-      remaining: getRemainingPercentage(quota),
+      remaining: quota.usedPercent == null ? getRemainingPercentage(quota) : quota.remaining,
     })),
     [quotas],
   );
@@ -112,13 +129,9 @@ export default function QuotaTable({
 
   const totalPages = Math.max(1, Math.ceil(sortedQuotas.length / PAGE_SIZE));
 
-  useEffect(() => {
-    setPage(1);
-  }, [sortMode, quotas]);
-
-  useEffect(() => {
-    setPage((currentPage) => Math.min(currentPage, totalPages));
-  }, [totalPages]);
+  const page = selection?.quotas === quotas && selection.sortMode === sortMode
+    ? Math.min(selection.page, totalPages) : 1;
+  const setPage = next => setSelection({ quotas, sortMode, page: next });
 
   if (!quotas || quotas.length === 0) {
     return null;
@@ -142,7 +155,7 @@ export default function QuotaTable({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="text-[10px] text-text-muted">
-          {sortedQuotas.length} quota{sortedQuotas.length > 1 ? "s" : ""}
+          {tf(sortedQuotas.length === 1 ? "{count} quota" : "{count} quotas", { count: sortedQuotas.length })}
         </div>
         {showSortLabel && (
           <div className="rounded-[6px] border border-border bg-bg-alt px-2 py-1 text-[10px] text-text-muted bg-surface-2">
@@ -151,8 +164,15 @@ export default function QuotaTable({
         )}
       </div>
 
-      <div className="space-y-px">
+      <div className="@container space-y-px">
         {currentPageRows.map((quota) => {
+          const codex = quota.usedPercent != null;
+          const period = codex && tf(quota.period);
+          const displayName = codex ? (quota.prefix ? `${quota.prefix} (${period})` : period) : quota.name;
+          const hideLabel = tf("Hide quota {name}", { name: displayName });
+          const layout = codex
+            ? "grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto] @min-[400px]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.2fr)_auto] gap-x-2 gap-y-1"
+            : "flex gap-2";
           const isUnlimited = quota.unlimited === true;
           const isCreditBalance = quota.isCreditBalance === true;
           const colors = isCreditBalance
@@ -202,13 +222,13 @@ export default function QuotaTable({
           return (
             <div
               key={`${quota.name}-${quota.index}`}
-              className={`flex items-center gap-2 border-b border-border-subtle hover:bg-bg-alt hover:bg-surface-2 transition-colors ${cellPad}`}
+              className={`${layout} items-center border-b border-border-subtle hover:bg-bg-alt hover:bg-surface-2 transition-colors ${cellPad}`}
             >
               {/* Name */}
-              <div className="flex w-36 min-w-0 items-center gap-1.5">
+              <div className={`flex min-w-0 items-center gap-1.5 ${codex ? "" : "w-36"}`}>
                 <span className={`size-1.5 shrink-0 rounded-full ${colors.bg}`} />
-                <span className={`${nameText}  font-medium text-text-main truncate`}>
-                  {quota.name}
+                <span className={`${nameText} font-medium text-text-main ${codex ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}`}>
+                  {displayName}
                 </span>
               </div>
 
@@ -218,34 +238,48 @@ export default function QuotaTable({
                 <SegmentBar value={quota.remaining} segments={compact ? 24 : 32} className={compact ? "h-1.5" : "h-2.5"} />
                 )}
 
-                <div className={`flex items-center justify-between gap-1 min-w-0 ${compact ? "text-[10px]" : "text-[12px]"}`}>
-                  <span
-                    className="text-text-muted truncate"
-                    title={
-                      isUnlimited
+                {codex ? (
+                  <div className="text-[11px] tabular-nums text-text-muted [overflow-wrap:anywhere]">
+                    {quota.monthly && <div>{quota.used.toLocaleString()} / {quota.total.toLocaleString()}</div>}
+                    {tf("{used}% used · {remaining}% left", {
+                      used: quota.usedPercent.toLocaleString(), remaining: quota.remaining.toLocaleString(),
+                    })}
+                    {(quota.reached || quota.remaining === 0) && <div className="text-danger">{tf("Limit reached")}</div>}
+                  </div>
+                ) : (
+                  <div className={`flex items-center justify-between gap-1 min-w-0 ${compact ? "text-[10px]" : "text-[12px]"}`}>
+                    <span
+                      className="text-text-muted truncate"
+                      title={
+                        isUnlimited
+                          ? tf("{used} used · Unlimited", { used: quota.used.toLocaleString() })
+                          : isCreditBalance
+                          ? tf("Credit balance: {balance} {currency}", { balance: quota.total.toFixed(2), currency: quota.currency || "" })
+                          : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}`
+                      }
+                    >
+                      {isUnlimited
                         ? tf("{used} used · Unlimited", { used: quota.used.toLocaleString() })
                         : isCreditBalance
-                        ? tf("Credit balance: {balance} {currency}", { balance: quota.total.toFixed(2), currency: quota.currency || "" })
-                        : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}`
-                    }
-                  >
-                    {isUnlimited
-                      ? tf("{used} used · Unlimited", { used: quota.used.toLocaleString() })
-                      : isCreditBalance
-                      ? tf("Credit: {balance} {currency}", { balance: quota.total.toFixed(2), currency: quota.currency || "" })
-                      : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}${
-                          quota.unit ? ` ${quota.unit}` : ""
-                        }`}
-                  </span>
-                  <span className={`font-medium ${isUnlimited ? "text-success" : isCreditBalance ? "text-indigo-300" : colors.text}  shrink-0`}>
-                    {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%`}
-                  </span>
-                </div>
+                        ? tf("Credit: {balance} {currency}", { balance: quota.total.toFixed(2), currency: quota.currency || "" })
+                        : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}${
+                            quota.unit ? ` ${quota.unit}` : ""
+                          }`}
+                    </span>
+                    <span className={`font-medium ${isUnlimited ? "text-success" : isCreditBalance ? "text-indigo-300" : colors.text}  shrink-0`}>
+                      {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Reset time */}
-              <div className="min-w-0 shrink">
-                {countdown !== "-" || resetDisplay ? (
+              <div className={codex ? "min-w-0 order-last col-span-full @min-[400px]:order-none @min-[400px]:col-auto" : "min-w-0 shrink"}>
+                {codex ? (
+                  <div className={resetPrimary}>
+                    {quota.resetAt ? tf("Renews {time}", { time: new Date(quota.resetAt).toLocaleString() }) : tf("Renewal unknown")}
+                  </div>
+                ) : countdown !== "-" || resetDisplay ? (
                   compact ? (
                     <div
                       className={`${resetPrimary}  text-text-main font-medium truncate`}
@@ -278,8 +312,8 @@ export default function QuotaTable({
                   type="button"
                   onClick={() => onHideQuota(quota)}
                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
-                  title="Hide this quota row"
-                  aria-label={tf("Hide quota {name}", { name: quota.name })}
+                  title={hideLabel}
+                  aria-label={hideLabel}
                 >
                   <span className="material-symbols-outlined text-[15px]">
                     visibility_off
@@ -304,7 +338,7 @@ export default function QuotaTable({
           <div className="mt-1.5 flex items-center justify-end gap-1">
             <button
               type="button"
-              onClick={() => setPage((currentPage) => Math.max(1, currentPage - 1))}
+              onClick={() => setPage(page - 1)}
               disabled={page === 1}
               className="flex h-6 items-center rounded-[6px] border border-border px-2 text-[10px] text-text-main transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -312,7 +346,7 @@ export default function QuotaTable({
             </button>
             <button
               type="button"
-              onClick={() => setPage((currentPage) => Math.min(totalPages, currentPage + 1))}
+              onClick={() => setPage(page + 1)}
               disabled={page === totalPages}
               className="flex h-6 items-center rounded-[6px] border border-border px-2 text-[10px] text-text-main transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
             >

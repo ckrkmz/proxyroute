@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
-import QuotaTable from "./QuotaTable";
+import QuotaTable, { CodexBalance } from "./QuotaTable";
 import AutoResetModal from "./AutoResetModal";
 import { isAutoUseEnabled } from "@/shared/services/resetCreditAutoUseConfig";
 import Toggle from "@/shared/components/Toggle";
@@ -256,7 +256,7 @@ export default function ProviderLimits() {
         return [];
       }
     },
-    [accountFilter, expiringFirst, page, pageSize, providerFilter],
+    [accountFilter, page, pageSize, providerFilter],
   );
 
   // Fetch quota for a specific connection
@@ -265,9 +265,6 @@ export default function ProviderLimits() {
     setErrors((prev) => ({ ...prev, [connectionId]: null }));
 
     try {
-      console.log(
-        `[ProviderLimits] Fetching quota for ${provider} (${connectionId})`,
-      );
       const url = `/api/usage/${connectionId}${force ? "?force=1" : ""}`;
       const response = await fetch(url);
 
@@ -286,13 +283,9 @@ export default function ProviderLimits() {
 
         if (response.status === 401) {
           // Auth error - show message instead of throwing
-          console.warn(
-            `[ProviderLimits] Auth error for ${provider}:`,
-            errorMsg,
-          );
           const quotaEntry = {
             quotas: [],
-            message: errorMsg,
+            message: provider === "codex" ? "Codex authentication failed (401)" : errorMsg,
           };
           setQuotaData((prev) => ({
             ...prev,
@@ -306,7 +299,6 @@ export default function ProviderLimits() {
       }
 
       const data = await response.json();
-      console.log(`[ProviderLimits] Got quota for ${provider}:`, data);
 
       // Parse quota data using provider-specific parser
       const parsedQuotas = parseQuotaData(provider, data);
@@ -324,13 +316,9 @@ export default function ProviderLimits() {
       }));
       setQuotaCache(connectionId, quotaEntry);
     } catch (error) {
-      console.error(
-        `[ProviderLimits] Error fetching quota for ${provider} (${connectionId}):`,
-        error,
-      );
       setErrors((prev) => ({
         ...prev,
-        [connectionId]: error.message || "Failed to fetch quota",
+        [connectionId]: provider === "codex" ? "Codex quota unavailable" : error.message || "Failed to fetch quota",
       }));
     } finally {
       setLoading((prev) => ({ ...prev, [connectionId]: false }));
@@ -577,7 +565,7 @@ export default function ProviderLimits() {
     };
 
     initializeData();
-  }, [fetchConnections, fetchQuota, page]);
+  }, [fetchConnections, fetchQuota, page, expiringFirst]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -809,7 +797,7 @@ export default function ProviderLimits() {
     const quotas = quotaData[conn.id]?.quotas;
     if (!quotas?.length) return false;
     return quotas.some((q) => {
-      if (!q.total || q.total <= 0) return false;
+      if (q.displayOnly || !q.total || q.total <= 0) return false;
       return calculatePercentage(q.used, q.total) <= DEPLETED_QUOTA_THRESHOLD;
     });
   };
@@ -1406,6 +1394,15 @@ export default function ProviderLimits() {
               </div>
 
               <div className="px-2 py-1.5">
+                {isCodex && !isLoading && !error && <CodexBalance balance={quota?.raw?.creditBalance} />}
+                {isCodex && !isLoading && !error && quota?.raw?.measuredAt && (
+                  <div className="mb-1 text-[11px] text-text-muted">
+                    {tf("Codex · measured {time}", { time: new Date(quota.raw.measuredAt).toLocaleString() })}
+                    {quota.raw.reviewLimitReached && <span className="ml-2 text-danger">Review · {tf("Limit reached")}</span>}
+                    {quota.raw.sparkLimitReached && <span className="ml-2 text-danger">Spark · {tf("Limit reached")}</span>}
+                    {quota.raw.limitReached && <span className="ml-2 text-danger">{tf("Main limit reached")}</span>}
+                  </div>
+                )}
                 {isLoading ? (
                   <div className="text-center py-5 text-text-muted">
                     <span className="material-symbols-outlined text-[28px] animate-spin">
@@ -1417,11 +1414,11 @@ export default function ProviderLimits() {
                     <span className="material-symbols-outlined text-[28px] text-danger">
                       error
                     </span>
-                    <p className="mt-1.5 text-[12px] text-text-muted">{error}</p>
+                    <p className="mt-1.5 text-[12px] text-text-muted">{isCodex && error === "Codex quota unavailable" ? tf(error) : error}</p>
                   </div>
                 ) : quota?.message ? (
                   <div className="text-center py-5">
-                    <p className="text-[12px] text-text-muted">{quota.message}</p>
+                    <p className="text-[12px] text-text-muted">{isCodex ? tf(quota.message) : quota.message}</p>
                   </div>
                 ) : (
                   <QuotaTable
@@ -1433,11 +1430,6 @@ export default function ProviderLimits() {
                     }
                     onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
                   />
-                )}
-                {quota?.message && !error && !isLoading && (
-                  <p className="mt-2 px-1 text-[10px] leading-relaxed text-text-muted">
-                    {quota.message}
-                  </p>
                 )}
                 {hiddenQuotaRows.length > 0 && (
                   <div className="mt-2 flex min-w-0 items-center gap-1 border-t border-border-subtle pt-2 text-[10px] text-text-muted">
