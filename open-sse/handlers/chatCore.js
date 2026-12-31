@@ -20,7 +20,7 @@ import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { getExecutor, hasSpecializedExecutor } from "../executors/index.js";
 import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
-import { buildRequestDetail, extractRequestConfig } from "./chatCore/requestDetail.js";
+import { buildRequestDetail, captureChatTariff, extractRequestConfig } from "./chatCore/requestDetail.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
 import { handleStreamingResponse, buildOnStreamComplete } from "./chatCore/streamingHandler.js";
@@ -179,6 +179,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
   }
 
   const upstreamModel = getModelUpstreamId(alias, model, body);
+  const routedModel = stripThinkingSuffix(upstreamModel);
 
   // Per-request opt-out: client can bypass all token savers via header
   const tokenSaverEnabled = clientRawRequest?.headers?.[TOKEN_SAVER_HEADER]?.toLowerCase() !== "off";
@@ -243,7 +244,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
   let customToolNames;
   if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
-    translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel) };
+    translatedBody = { ...body, model: routedModel };
     if (provider === "codex") {
       const suffixThinking = {};
       applyThinking(sourceFormat, upstreamModel, suffixThinking, provider);
@@ -267,7 +268,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
     delete translatedBody._toolNameMap;
     customToolNames = translatedBody._customToolNames;
     delete translatedBody._customToolNames;
-    translatedBody.model = stripThinkingSuffix(upstreamModel);
+    translatedBody.model = routedModel;
     stripContinuityFields(translatedBody);
   }
 
@@ -440,6 +441,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
   // Most executors return their registry format. Cursor AgentService is an
   // exception: it is decoded by the executor into OpenAI-compatible output.
   let providerResponseFormat = targetFormat;
+  const tariffEvidence = await captureChatTariff(provider, model, routedModel, requestStartTime);
   try {
     onAttempt?.();
     const result = await executor.execute({
@@ -594,7 +596,7 @@ async function dispatchChatCore(startPending, finishPending, { publicOutputLimit
     return { ...createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers)), catalogRejection, accountWide, headerReset, failure, skipAccountFallback };
   }
 
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
+  const sharedCtx = { provider, model, routedModel, tariffEvidence, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   const trackDone = finishPending;
 

@@ -1,4 +1,4 @@
-import { logText } from "../../lib/observability/logPrivacy.js";
+import { logLabel, logText } from "../../lib/observability/logPrivacy.js";
 import { currentInference } from "../../lib/observability/requestContext.js";
 // Logger utility for cloud
 
@@ -14,7 +14,7 @@ const LEVEL = LOG_LEVELS[process.env.LOG_LEVEL?.toUpperCase?.()] ?? LOG_LEVELS.I
 function formatTime() {
   const time = new Date().toLocaleTimeString("en-US", { hour12: false });
   const id = currentInference()?.requestId;
-  return id ? `${time} ${id}` : time;
+  return id ? `${time} ${logLabel(id)}` : time;
 }
 
 // Colored-dot tags to correlate request lines by session (same session → same color)

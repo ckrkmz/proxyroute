@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -153,6 +153,43 @@ export const TABLES = {
     },
     primaryKey: "PRIMARY KEY (scope, key)",
     indexes: ["CREATE INDEX IF NOT EXISTS idx_kv_scope ON kv(scope)"],
+  },
+  tariffSourceState: {
+    columns: {
+      source: "TEXT NOT NULL PRIMARY KEY CHECK (source IN ('litellm', 'models.dev'))",
+      lastCheckedAt: "TEXT NOT NULL",
+      lastVerifiedAt: "TEXT",
+      lastSyncedAt: "TEXT",
+      lastChangedAt: "TEXT",
+      etag: "TEXT",
+      contentHash: "TEXT",
+      status: "TEXT NOT NULL",
+      lastError: "TEXT",
+    },
+  },
+  tariffVersions: {
+    columns: {
+      version: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      source: "TEXT NOT NULL REFERENCES tariffSourceState(source)",
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      effectiveFrom: "TEXT NOT NULL",
+      effectiveTo: "TEXT CHECK (effectiveTo IS NULL OR effectiveTo >= effectiveFrom)",
+      unit: "TEXT NOT NULL DEFAULT 'usd_per_million_tokens' CHECK (unit = 'usd_per_million_tokens')",
+      syncedAt: "TEXT NOT NULL",
+      rates: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_tariff_versions_effective ON tariffVersions(source, provider, model, effectiveFrom DESC, version DESC)",
+    ],
+  },
+  tariffCurrent: {
+    columns: {
+      source: "TEXT NOT NULL REFERENCES tariffSourceState(source)",
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (source, provider, model)",
   },
   usageHistory: {
     columns: {

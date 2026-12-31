@@ -8,7 +8,10 @@ import OverviewCards from "@/app/(dashboard)/dashboard/usage/components/Overview
 import UsageTable, { fmt, fmtTime } from "@/app/(dashboard)/dashboard/usage/components/UsageTable";
 import { fmtCompactTokens } from "@/app/(dashboard)/dashboard/usage/components/tokenDisplay";
 import dynamic from "next/dynamic";
-import { useTf } from "@/i18n/runtime";
+import { translate, useTf } from "@/i18n/runtime";
+import {
+  addCoverage, cachedMetric, compareValues, costMetric, directionMetric, readCoverage, recentTokens, sharesComplete, tokenMetric, totalsRow,
+} from "@/app/(dashboard)/dashboard/usage/components/usageCoverage";
 // Live route map uses browser EventSource and SVG animation.
 const LiveRoutes = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/live-routes/LiveRoutes"), { ssr: false });
 const UsageChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/UsageChart"), { ssr: false });
@@ -36,7 +39,7 @@ function TimeAgo({ timestamp }) {
 }
 
 /** Input vs output share as one thin bar: amber = in, white = out. */
-function TokenSplit({ input = 0, output = 0 }) {
+function TokenSplit({ input, output }) {
   const total = input + output;
   const inPct = total ? (input / total) * 100 : 0;
   return (
@@ -52,6 +55,7 @@ function TokenSplit({ input = 0, output = 0 }) {
  * scrolls inside its own column instead of taking a full-width table row.
  */
 function RecentRequests({ requests = [] }) {
+  const tf = useTf();
   const failed = requests.filter((r) => r.status && r.status !== "ok" && r.status !== "success").length;
   return (
     <section className="flex h-full min-h-[360px] min-w-0 flex-col overflow-hidden rounded-[10px] border border-border bg-surface">
@@ -87,23 +91,26 @@ function RecentRequests({ requests = [] }) {
         <ul className="divider-dashed min-h-0 flex-1 overflow-y-auto border-t border-border px-4">
           {requests.map((r, i) => {
             const ok = !r.status || r.status === "ok" || r.status === "success";
+            const tokens = recentTokens(r);
+            const tokenLabel = (value) => value === null ? translate("Not measured") : fmtCompactTokens(value);
             return (
               <li key={i} className="flex items-center gap-2.5 py-2">
                 <span className={`size-1.5 shrink-0 rounded-full ${ok ? "bg-success" : "bg-danger"}`} />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1.5">
                     {r.provider && (
-                      <span className="shrink-0 rounded-[4px] border border-border bg-surface-2 px-1 py-px font-mono text-[10px] text-text-subtle">
+                      <span className="max-w-[45%] shrink-0 truncate rounded-[4px] border border-border bg-surface-2 px-1 py-px font-mono text-[10px] text-text-subtle">
                         {r.provider}
                       </span>
                     )}
                     <span className="truncate font-mono text-[12px] text-text-main" title={r.model}>{r.model}</span>
                   </div>
-                  <div className="mt-1 flex items-center gap-2">
-                    <TokenSplit input={r.promptTokens || 0} output={r.completionTokens || 0} />
-                    <span className="truncate font-mono text-[10.5px] text-text-subtle">
-                      {fmtCompactTokens(r.promptTokens || 0)} → {fmtCompactTokens(r.completionTokens || 0)}
-                    </span>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10.5px] text-text-subtle">
+                    {tokens.split && <TokenSplit input={tokens.input} output={tokens.output} />}
+                    {tokens.total !== null && (
+                      <span>{tf("{input} → {output}", { input: tokenLabel(tokens.input), output: tokenLabel(tokens.output) })}</span>
+                    )}
+                    {tokens.status && <span>{translate(tokens.status)}</span>}
                   </div>
                 </div>
                 <span className="shrink-0 whitespace-nowrap text-[11px] text-text-subtle">
@@ -118,31 +125,42 @@ function RecentRequests({ requests = [] }) {
   );
 }
 
+const metricSort = {
+  promptTokens: (row) => directionMetric(row, row.promptTokens, row.inputUnreported).value,
+  completionTokens: (row) => directionMetric(row, row.completionTokens, row.outputUnreported).value,
+  cachedTokens: (row) => cachedMetric(row).value,
+  totalTokens: (row) => tokenMetric(row).value,
+  cost: (row) => costMetric(row).value,
+  inputCost: (row) => sharesComplete(row) ? row.inputCost : null,
+  cachedCost: (row) => sharesComplete(row) ? row.cachedCost : null,
+  outputCost: (row) => sharesComplete(row) ? row.outputCost : null,
+};
+
 function sortData(dataMap, pendingMap = {}, sortBy, sortOrder) {
+  const sortValue = (row) => {
+    if (Object.hasOwn(metricSort, sortBy)) return metricSort[sortBy](row);
+    const value = row[sortBy];
+    return typeof value === "string" ? value.toLowerCase() : value;
+  };
   return Object.entries(dataMap || {})
     .map(([key, data]) => {
       const totalTokens = (data.promptTokens || 0) + (data.completionTokens || 0);
-      const totalCost = data.cost || 0;
-      // ponytail: cost split is a token-share allocation of the (rate-accurate)
-      // server total, not a per-rate recompute. cached is a subset of prompt, so
-      // peel it out of the input share. Upgrade to a stored per-component cost
-      // breakdown if exact cached-rate cost display is needed.
       const cachedTokens = data.cachedTokens || 0;
       const nonCachedInput = Math.max(0, (data.promptTokens || 0) - cachedTokens);
-      const inputCost = totalTokens > 0 ? nonCachedInput * (totalCost / totalTokens) : 0;
-      const cachedCost = totalTokens > 0 ? cachedTokens * (totalCost / totalTokens) : 0;
-      const outputCost = totalTokens > 0 ? (data.completionTokens || 0) * (totalCost / totalTokens) : 0;
-      return { ...data, key, totalTokens, totalCost, inputCost, cachedCost, outputCost, pending: pendingMap[key] || 0 };
+      // Estimate cost shares from measured tokens, with cached tokens included in the input count.
+      const complete = sharesComplete(data);
+      const rate = complete && totalTokens > 0 ? (data.cost || 0) / totalTokens : 0;
+      return {
+        ...data,
+        key,
+        totalTokens,
+        inputCost: complete ? nonCachedInput * rate : null,
+        cachedCost: complete ? cachedTokens * rate : null,
+        outputCost: complete ? (data.completionTokens || 0) * rate : null,
+        pending: pendingMap[key] || 0,
+      };
     })
-    .sort((a, b) => {
-      let valA = a[sortBy];
-      let valB = b[sortBy];
-      if (typeof valA === "string") valA = valA.toLowerCase();
-      if (typeof valB === "string") valB = valB.toLowerCase();
-      if (valA < valB) return sortOrder === "asc" ? -1 : 1;
-      if (valA > valB) return sortOrder === "asc" ? 1 : -1;
-      return 0;
-    });
+    .sort((a, b) => compareValues(sortValue(a), sortValue(b), sortOrder));
 }
 
 function getGroupKey(item, keyField) {
@@ -155,7 +173,7 @@ function getGroupKey(item, keyField) {
   }
 }
 
-function groupDataByKey(data, keyField) {
+function groupDataByKey(data, keyField, sortBy, sortOrder) {
   if (!Array.isArray(data)) return [];
   const groups = {};
   data.forEach((item) => {
@@ -168,22 +186,28 @@ function groupDataByKey(data, keyField) {
       };
     }
     const s = groups[gk].summary;
+    addCoverage(s, item);
     s.requests += item.requests || 0;
     s.promptTokens += item.promptTokens || 0;
     s.completionTokens += item.completionTokens || 0;
     s.cachedTokens += item.cachedTokens || 0;
     s.totalTokens += item.totalTokens || 0;
     s.cost += item.cost || 0;
-    s.inputCost += item.inputCost || 0;
-    s.cachedCost += item.cachedCost || 0;
-    s.outputCost += item.outputCost || 0;
+    for (const field of ["inputCost", "cachedCost", "outputCost"]) {
+      s[field] = s[field] === null || item[field] === null ? null : s[field] + item[field];
+    }
     s.pending += item.pending || 0;
     if (item.lastUsed && (!s.lastUsed || new Date(item.lastUsed) > new Date(s.lastUsed))) {
       s.lastUsed = item.lastUsed;
     }
     groups[gk].items.push(item);
   });
-  return Object.values(groups);
+  const grouped = Object.values(groups);
+  if (Object.hasOwn(metricSort, sortBy)) {
+    const value = metricSort[sortBy];
+    grouped.sort((a, b) => compareValues(value(a.summary), value(b.summary), sortOrder));
+  }
+  return grouped;
 }
 
 const MODEL_COLUMNS = [
@@ -267,7 +291,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       .then((data) => {
         if (data) {
           hasLoadedStats.current = true;
-          setStats((prev) => ({ ...prev, ...data }));
+          setStats((prev) => ({ ...prev, ...data, ...readCoverage(data) }));
         }
       })
       .catch(() => {})
@@ -325,7 +349,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         const pendingMap = stats.pending?.byModel || {};
         return {
           columns: MODEL_COLUMNS,
-          groupedData: groupDataByKey(sortData(stats.byModel, pendingMap, sortBy, sortOrder), "rawModel"),
+          groupedData: groupDataByKey(sortData(stats.byModel, pendingMap, sortBy, sortOrder), "rawModel", sortBy, sortOrder),
           storageKey: "usage-stats:expanded-models",
           emptyMessage: "No usage recorded yet.",
           renderSummaryCells: (group) => (
@@ -358,7 +382,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         }
         return {
           columns: ACCOUNT_COLUMNS,
-          groupedData: groupDataByKey(sortData(stats.byAccount, pendingMap, sortBy, sortOrder), "accountName"),
+          groupedData: groupDataByKey(sortData(stats.byAccount, pendingMap, sortBy, sortOrder), "accountName", sortBy, sortOrder),
           storageKey: "usage-stats:expanded-accounts",
           emptyMessage: "No account-specific usage recorded yet.",
           renderSummaryCells: (group) => (
@@ -383,7 +407,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       case "apiKey": {
         return {
           columns: API_KEY_COLUMNS,
-          groupedData: groupDataByKey(sortData(stats.byApiKey, {}, sortBy, sortOrder), "keyName"),
+          groupedData: groupDataByKey(sortData(stats.byApiKey, {}, sortBy, sortOrder), "keyName", sortBy, sortOrder),
           storageKey: "usage-stats:expanded-apikeys",
           emptyMessage: "No API key usage recorded yet.",
           renderSummaryCells: (group) => (
@@ -409,7 +433,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       default: {
         return {
           columns: ENDPOINT_COLUMNS,
-          groupedData: groupDataByKey(sortData(stats.byEndpoint, {}, sortBy, sortOrder), "endpoint"),
+          groupedData: groupDataByKey(sortData(stats.byEndpoint, {}, sortBy, sortOrder), "endpoint", sortBy, sortOrder),
           storageKey: "usage-stats:expanded-endpoints",
           emptyMessage: "No endpoint usage recorded yet.",
           renderSummaryCells: (group) => (
@@ -490,6 +514,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
           <ProviderBarChart byProvider={stats.byProvider} />
           <TopModelsChart byModel={stats.byModel} />
+          {tokenMetric(totalsRow(stats)).status && (
+            <p className="text-[11px] text-text-muted lg:col-span-2">{translate("Charts include only known measurements.")}</p>
+          )}
         </div>
       )}
 

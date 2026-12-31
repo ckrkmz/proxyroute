@@ -11,8 +11,12 @@ import Badge from "@/shared/components/Badge";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
 import { cn } from "@/shared/utils/cn";
-import { translate, useTf } from "@/i18n/runtime";
-import { compact, money, timeAgo, isOkStatus } from "./format";
+import { getCurrentLocale, translate, useTf } from "@/i18n/runtime";
+import { compact, timeAgo, isOkStatus } from "./format";
+import {
+  awaitingPriceText, compareValues, costMetric, directionMetric, metricText, recentTokens,
+  sumChartMetric, summaryMoney, tabParts, tokenMetric, totalsRow, unitCostMetric,
+} from "../usage/components/usageCoverage";
 
 const PERIODS = [
   { value: "today", label: "Today", export: "24h" },
@@ -116,8 +120,9 @@ LegendChip.propTypes = { tone: PropTypes.string, children: PropTypes.node };
  * KPI tile
  * ------------------------------------------------------------------------- */
 
-function KpiCard({ label, value, sub, series, labels, href, formatValue, pending }) {
+function KpiCard({ label, value, sub, series, labels, href, formatValue, pending, status, awaiting, unavailable, coverageCaption }) {
   const tf = useTf();
+  const incomplete = series.some((metric) => metric.status);
   return (
     <div className="flex min-w-0 flex-col rounded-[10px] border border-border bg-surface p-3 sm:p-4">
       <div className="flex items-start justify-between gap-2">
@@ -131,19 +136,33 @@ function KpiCard({ label, value, sub, series, labels, href, formatValue, pending
       {pending ? (
         <div className="mt-3 skeleton h-[26px] w-28" />
       ) : (
-        <div className="metric-value mt-3 truncate text-[21px] leading-none text-text-main sm:text-[26px]" title={String(value)}>
+        <div
+          className={cn("metric-value mt-3 leading-none text-text-main", unavailable
+            ? "text-[15px] [overflow-wrap:anywhere]"
+            : "truncate text-[21px] sm:text-[26px]")}
+          title={String(value)}
+        >
           {value}
         </div>
       )}
-      <div className="mt-1.5 text-[11px] text-text-subtle">{sub}</div>
+      <div className="mt-1.5 text-[11px] text-text-subtle">
+        {sub}
+        {!pending && status && <div>{translate(status)}</div>}
+        {!pending && awaiting && <div>{awaiting}</div>}
+      </div>
       <Sparkbars
-        className="mt-4"
-        data={series}
-        labels={labels}
+        className={cn("mt-4", incomplete && "[&_div:has(>.avg-flag)]:hidden")}
+        data={series.map((metric) => metric.value ?? -1)}
+        labels={labels.map((label, i) => series[i].status === "Partial"
+          ? tf("{value} · {status}", { value: label, status: translate("Partial") })
+          : label)}
         startLabel={labels?.[0]}
         endLabel={labels?.[labels.length - 1]}
-        formatValue={formatValue}
+        formatValue={(value) => value < 0
+          ? translate(label === "Total Tokens" ? "Not measured" : "Unknown")
+          : formatValue(value)}
       />
+      {incomplete && coverageCaption && <p className="mt-1.5 text-[11px] text-text-subtle">{translate(coverageCaption)}</p>}
     </div>
   );
 }
@@ -152,11 +171,15 @@ KpiCard.propTypes = {
   label: PropTypes.string,
   value: PropTypes.node,
   sub: PropTypes.node,
-  series: PropTypes.arrayOf(PropTypes.number),
+  series: PropTypes.arrayOf(PropTypes.object).isRequired,
   labels: PropTypes.arrayOf(PropTypes.string),
   href: PropTypes.string,
   formatValue: PropTypes.func,
   pending: PropTypes.bool,
+  status: PropTypes.string,
+  awaiting: PropTypes.string,
+  unavailable: PropTypes.bool,
+  coverageCaption: PropTypes.string,
 };
 
 /* ----------------------------------------------------------------------------
@@ -171,15 +194,37 @@ const SERIES = [
 
 function TokensUsage({ chart }) {
   const [hidden, setHidden] = useState({});
-  const rows = useMemo(
-    () => chart.map((b) => ({ label: b.label, input: b.input || 0, output: b.output || 0, total: b.tokens || 0 })),
-    [chart],
-  );
-  const totals = useMemo(() => {
-    const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
-    return { input: sum("input"), output: sum("output"), total: rows.length ? sum("total") / rows.length : 0 };
-  }, [rows]);
+  const tf = useTf();
+  const measurements = chart.map((b) => ({
+    input: directionMetric(b, b.input, b.inputUnreported),
+    output: directionMetric(b, b.output, b.outputUnreported),
+    total: tokenMetric(b, b.tokens === undefined ? 0 : b.tokens),
+  }));
+  const incomplete = measurements.some((row) => SERIES.some(({ key }) => row[key].status));
+  const rows = measurements.map((row, i) => ({
+    label: chart[i].label, input: row.input.value, output: row.output.value, total: row.total.value,
+  }));
   const visible = SERIES.filter((s) => !hidden[s.key]).map((s) => ({ ...s, name: s.name || s.label }));
+  const hasData = rows.some((row, i) => SERIES.some(({ key }) =>
+    row[key] > 0 || (incomplete && chart[i].requests > 0 && row[key] !== null)));
+  const items = SERIES.map((s) => {
+    const metric = sumChartMetric(chart, measurements.map((row) => row[s.key]));
+    const average = s.key === "total" && !incomplete;
+    if (average && rows.length) metric.value /= rows.length;
+    const text = metricText(metric, compact, tf);
+    const tab = tabParts(metric, compact);
+    return {
+      key: s.key,
+      label: translate(s.key === "total" && !average ? s.name : s.label),
+      value: (
+        <span className="block whitespace-normal" title={text}>
+          <span className={tab.className}>{tab.value}</span>
+          {tab.status && <span className="mt-1 block text-[11px] leading-normal text-text-muted">{tab.status}</span>}
+        </span>
+      ),
+      color: s.color,
+    };
+  });
 
   return (
     <Panel
@@ -189,17 +234,18 @@ function TokensUsage({ chart }) {
     >
       <StatTabs
         mode="toggle"
-        items={SERIES.map((s) => ({ key: s.key, label: s.label, value: compact(totals[s.key]), color: s.color }))}
+        items={items}
         active={hidden}
         onChange={(k) => setHidden((h) => ({ ...h, [k]: !h[k] }))}
       />
       <div className="mt-4">
-        {rows.some((r) => r.total > 0) ? (
+        {hasData ? (
           <StepChart data={rows} series={visible} height={260} formatter={(v) => compact(v).replace(" ", "")} />
         ) : (
-          <ChartEmpty height={260}>No token traffic in this period</ChartEmpty>
+          <ChartEmpty height={260}>{translate(incomplete ? "Not measured" : "No token traffic in this period")}</ChartEmpty>
         )}
       </div>
+      {incomplete && <p className="mt-2 text-[11px] text-text-muted">{translate("Charts include only known measurements.")}</p>}
     </Panel>
   );
 }
@@ -282,6 +328,7 @@ ActivityCard.propTypes = { chart: PropTypes.array };
  * ------------------------------------------------------------------------- */
 
 function RecentRequests({ recent }) {
+  const tf = useTf();
   return (
     <Panel
       title="Recent requests"
@@ -298,18 +345,24 @@ function RecentRequests({ recent }) {
         <ul className="divider-dashed">
           {recent.slice(0, 8).map((r, i) => {
             const ok = isOkStatus(r.status);
-            const tokens = (r.promptTokens || 0) + (r.completionTokens || 0);
+            const tokens = recentTokens(r);
             return (
               <li key={`${r.timestamp}-${i}`} className="flex items-center gap-3 py-2.5">
                 <span className={cn("size-1.5 shrink-0 rounded-full", ok ? "bg-success" : "bg-rose-500")} />
-                <span className="shrink-0 rounded-[5px] border border-border bg-surface-2 px-1.5 py-px font-mono text-[11px] text-text-muted">
+                <span className="max-w-[25%] shrink-0 truncate rounded-[5px] border border-border bg-surface-2 px-1.5 py-px font-mono text-[11px] text-text-muted">
                   {r.provider || "—"}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[13px] text-text-main" title={r.model}>
                   {r.model}
                 </span>
-                <span className="shrink-0 whitespace-nowrap text-[12px] text-text-muted">
-                  <span className="metric-value">{compact(tokens)}</span> tok · {timeAgo(r.timestamp)}
+                <span className="max-w-[50%] text-right text-[12px] text-text-muted">
+                  {tokens.total !== null && (
+                    <span className="metric-value">{tf("{count} tok", { count: compact(tokens.total) })}</span>
+                  )}
+                  {tokens.status && <span className="block">{translate(tokens.status)}</span>}
+                  <span className={tokens.status ? "block" : undefined}>
+                    {tokens.status ? timeAgo(r.timestamp) : ` · ${timeAgo(r.timestamp)}`}
+                  </span>
                 </span>
               </li>
             );
@@ -364,13 +417,16 @@ function ModelsTable({ models, recent }) {
   const onSort = (field) =>
     setSort((s) => ({ field, dir: s.field === field && s.dir === "desc" ? "asc" : "desc" }));
 
+  const tf = useTf();
   const rows = useMemo(() => {
-    const base = tab === "cost" ? [...models].sort((a, b) => b.cost - a.cost) : models;
-    if (tab === "cost") return base.slice(0, 8);
-    const dir = sort.dir === "desc" ? -1 : 1;
-    return [...base]
-      .sort((a, b) => (a[sort.field] > b[sort.field] ? dir : a[sort.field] < b[sort.field] ? -dir : 0))
-      .slice(0, 8);
+    const field = tab === "cost" ? "cost" : sort.field;
+    const order = tab === "cost" ? "desc" : sort.dir;
+    const value = (model) => {
+      if (field === "tokens") return model.tokens.value;
+      if (field === "cost") return model.cost.value;
+      return model[field];
+    };
+    return [...models].sort((a, b) => compareValues(value(a), value(b), order)).slice(0, 8);
   }, [models, tab, sort]);
   const errors = recent.filter((r) => !isOkStatus(r.status)).slice(0, 8);
 
@@ -436,8 +492,11 @@ function ModelsTable({ models, recent }) {
                     </td>
                     <td className="px-3 py-2.5"><Badge mono variant="success" size="sm">{m.provider}</Badge></td>
                     <td className="metric-value px-3 py-2.5 text-[13px] text-text-main">{m.requests.toLocaleString("en-US")}</td>
-                    <td className="metric-value px-3 py-2.5 text-[13px] text-text-muted">{compact(m.tokens)}</td>
-                    <td className="metric-value px-3 py-2.5 text-[13px] text-text-main">{money(m.cost)}</td>
+                    <td className="metric-value px-3 py-2.5 text-[13px] text-text-muted">{metricText(m.tokens, compact, tf)}</td>
+                    <td className="metric-value px-3 py-2.5 text-[13px] text-text-main">
+                      {metricText(m.cost, summaryMoney, tf)}
+                      {m.pendingCosts > 0 && <div className="text-[11px] text-text-muted">{awaitingPriceText(m, tf)}</div>}
+                    </td>
                     <td className="px-3 py-2.5">
                       <span className="block h-1.5 w-24 overflow-hidden rounded-full bg-surface-3">
                         <span className="block h-full rounded-full bg-brand-500" style={{ width: `${m.share}%` }} />
@@ -505,6 +564,7 @@ Combos.propTypes = { combos: PropTypes.array };
  * ------------------------------------------------------------------------- */
 
 export default function OverviewPageClient() {
+  const tf = useTf();
   const [period, setPeriod] = useState("30d");
   const [stats, setStats] = useState(null);
   const [chart, setChart] = useState([]);
@@ -563,10 +623,12 @@ export default function OverviewPageClient() {
   };
 
   const labels = chart.map((b) => b.label);
-  const periodLabel = PERIODS.find((p) => p.value === period)?.label.toLowerCase();
-  const totalTokens = (stats?.totalPromptTokens || 0) + (stats?.totalCompletionTokens || 0);
-  const totalRequests = stats?.totalRequests || 0;
-  const costPerReq = totalRequests ? (stats?.totalCost || 0) / totalRequests : 0;
+  const periodLabel = translate(PERIODS.find((p) => p.value === period)?.label)?.toLocaleLowerCase(getCurrentLocale());
+  const totals = totalsRow(stats);
+  const tokens = tokenMetric(totals);
+  const cost = costMetric(totals);
+  const unitCost = unitCostMetric(totals);
+  const awaiting = awaitingPriceText(totals, tf);
 
   const topModels = useMemo(() => {
     const all = Object.values(stats?.byModel || {}).reduce((a, m) => a + (m.requests || 0), 0) || 1;
@@ -576,8 +638,9 @@ export default function OverviewPageClient() {
       provider: m.provider,
       providerId: key.match(/\(([^)]+)\)$/)?.[1] || m.provider,
       requests: m.requests || 0,
-      tokens: (m.promptTokens || 0) + (m.completionTokens || 0),
-      cost: m.cost || 0,
+      tokens: tokenMetric(m),
+      cost: costMetric(m),
+      pendingCosts: m.pendingCosts,
       lastUsed: m.lastUsed,
       share: Math.round(((m.requests || 0) / all) * 100),
     }));
@@ -658,9 +721,9 @@ export default function OverviewPageClient() {
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <KpiCard
           label="Total Requests"
-          value={compact(totalRequests)}
+          value={compact(totals.requests)}
           sub={periodLabel}
-          series={chart.map((b) => b.requests || 0)}
+          series={chart.map((b) => ({ value: b.requests ?? 0 }))}
           labels={labels}
           href="/dashboard/usage"
           formatValue={compact}
@@ -668,9 +731,11 @@ export default function OverviewPageClient() {
         />
         <KpiCard
           label="Total Tokens"
-          value={compact(totalTokens)}
+          value={tokens.value === null ? translate(tokens.status) : compact(tokens.value)}
+          status={tokens.value === null ? null : tokens.status}
+          unavailable={tokens.value === null}
           sub={periodLabel}
-          series={chart.map((b) => b.tokens || 0)}
+          series={chart.map((b) => tokenMetric(b, b.tokens === undefined ? 0 : b.tokens))}
           labels={labels}
           href="/dashboard/usage"
           formatValue={compact}
@@ -678,22 +743,28 @@ export default function OverviewPageClient() {
         />
         <KpiCard
           label="Total Cost (Est.)"
-          value={money(stats?.totalCost)}
+          value={cost.value === null ? translate(cost.status) : summaryMoney(cost.value)}
+          status={cost.value === null ? null : cost.status}
+          unavailable={cost.value === null}
+          coverageCaption="Charts include only known costs."
+          awaiting={awaiting}
           sub={periodLabel}
-          series={chart.map((b) => b.cost || 0)}
+          series={chart.map(costMetric)}
           labels={labels}
           href="/dashboard/usage"
-          formatValue={money}
+          formatValue={summaryMoney}
           pending={!stats}
         />
         <KpiCard
           label="Cost per request"
-          value={money(costPerReq)}
+          value={unitCost.value === null ? "—" : summaryMoney(unitCost.value)}
+          status={unitCost.status}
+          awaiting={awaiting}
           sub={periodLabel}
-          series={chart.map((b) => (b.requests ? (b.cost || 0) / b.requests : 0))}
+          series={chart.map(unitCostMetric)}
           labels={labels}
           href="/dashboard/quota"
-          formatValue={money}
+          formatValue={summaryMoney}
           pending={!stats}
         />
       </div>

@@ -1,6 +1,8 @@
-import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
-import { COLORS } from "../../utils/stream.js";
-import { canonicalizeUsage } from "../../utils/usageTracking.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
+import { captureRequestTariff } from "@/lib/observability/requestTariff.js";
+import { currentInference } from "@/lib/observability/requestContext.js";
+import { parseSuffix } from "../../translator/concerns/thinkingUnified.js";
+import { canonicalizeUsage, extractUsage } from "../../utils/usageTracking.js";
 
 const OPTIONAL_PARAMS = [
   "temperature", "top_p", "top_k",
@@ -22,63 +24,7 @@ export function extractRequestConfig(body, stream) {
 }
 
 export function extractUsageFromResponse(responseBody) {
-  if (!responseBody || typeof responseBody !== "object") return null;
-
-  // Claude format
-  // Note: OpenAI Responses usage ({input_tokens, input_tokens_details:{cached_tokens}})
-  // also matches this branch. Its prompt is cache-INCLUSIVE and its cache rides in
-  // input_tokens_details, so emit it as cached_tokens — the convention
-  // canonicalizeUsage() passes through without folding. Reading it here keeps
-  // cache accounting correct for /v1/responses and codex traffic.
-  if (responseBody.usage?.input_tokens !== undefined) {
-    return {
-      prompt_tokens: responseBody.usage.input_tokens || 0,
-      completion_tokens: responseBody.usage.output_tokens || 0,
-      cached_tokens: responseBody.usage.cached_tokens ?? responseBody.usage.input_tokens_details?.cached_tokens,
-      cache_read_input_tokens: responseBody.usage.cache_read_input_tokens,
-      cache_creation_input_tokens: responseBody.usage.cache_creation_input_tokens
-    };
-  }
-
-  // OpenAI format
-  if (responseBody.usage?.prompt_tokens !== undefined) {
-    return {
-      prompt_tokens: responseBody.usage.prompt_tokens || 0,
-      completion_tokens: responseBody.usage.completion_tokens || 0,
-      cached_tokens: responseBody.usage.cached_tokens ?? responseBody.usage.prompt_tokens_details?.cached_tokens,
-      reasoning_tokens: responseBody.usage.completion_tokens_details?.reasoning_tokens
-    };
-  }
-
-  // Gemini format. Antigravity / gemini-cli wrap the payload in { response: {...} }.
-  const usageMetadata = responseBody.usageMetadata || responseBody.response?.usageMetadata;
-  if (usageMetadata) {
-    return {
-      prompt_tokens: usageMetadata.promptTokenCount || 0,
-      // Gemini reports thinking apart from the answer; both are billed as output,
-      // and the canonical contract is completion_tokens INCLUDING reasoning.
-      completion_tokens: (usageMetadata.candidatesTokenCount || 0) + (usageMetadata.thoughtsTokenCount || 0),
-      cached_tokens: usageMetadata.cachedContentTokenCount || 0,
-      reasoning_tokens: usageMetadata.thoughtsTokenCount || 0
-    };
-  }
-
-  // Ollama format: prompt_eval_count/eval_count at top level (not nested under usage).
-  // prompt_eval_cached_count is a cache-read subset of prompt_eval_count (cache-INCLUSIVE).
-  if (responseBody.done === true &&
-      (responseBody.prompt_eval_count !== undefined || responseBody.eval_count !== undefined)) {
-    const prompt = responseBody.prompt_eval_count || 0;
-    const completion = responseBody.eval_count || 0;
-    const cached = responseBody.prompt_eval_cached_count || 0;
-    return {
-      prompt_tokens: prompt,
-      completion_tokens: completion,
-      total_tokens: prompt + completion,
-      cached_tokens: cached
-    };
-  }
-
-  return null;
+  return extractUsage(responseBody);
 }
 
 export function buildRequestDetail(base, overrides = {}) {
@@ -118,33 +64,47 @@ export function formatDoneLine({ usage, latency }) {
   return `DONE ${latency?.total ?? 0}ms${ttftStr} · ${inStr} · OUT ${outTok}`;
 }
 
-export function saveUsageStats({ provider, model, tokens, usageReported, connectionId, apiKey, endpoint, ttftMs = null, label = "USAGE", silent = false }) {
-  if (!tokens || typeof tokens !== "object") return;
+// Only normalize spacing around a recognized thinking suffix in the pricing key.
+function pricingModelFor(model) {
+  if (!parseSuffix(model).override) return model;
+  const start = model.lastIndexOf("(");
+  return model.slice(0, start).trimEnd() + model.slice(start).trimEnd();
+}
 
-  const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
-  const outTokens = tokens.output_tokens ?? tokens.completion_tokens ?? 0;
+export function captureChatTariff(provider, model, routedModel, requestStartTime) {
+  return captureRequestTariff({ provider, model, pricingModel: pricingModelFor(model), routedModel, requestStartTime });
+}
 
-  // A zero explicitly reported by a JSON provider is still a measurement.
-  if (inTokens === 0 && outTokens === 0 && !usageReported) return;
+export function saveUsageStats({
+  provider, model, routedModel, tokens, usageKind, serviceTier, resolvedModel, finalBody, translatedBody,
+  connectionId, apiKey, endpoint, requestStartTime, tariffEvidence, ttftMs = null,
+}) {
+  // The inference wrapper or another accounting owner may already have saved
+  // this request. saveRequestUsage claims it synchronously through usageTrace.
+  const inference = currentInference();
+  if (inference?.usageStarted) return;
 
-  if (!silent) {
-    const time = new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    const accountSuffix = connectionId ? ` | account=${connectionId.slice(0, 8)}...` : "";
-    console.log(`${COLORS.green}[${time}] 📊 [${label}] ${provider.toUpperCase()} | in=${inTokens} | out=${outTokens}${accountSuffix}${COLORS.reset}`);
-  }
+  // A retry may start after the tariff changed. Keep the original request clock.
+  const startedAt = inference?.startedAt ?? requestStartTime;
+  const pricingAt = Number.isFinite(startedAt) ? new Date(startedAt).toJSON() : null;
 
-  // Canonicalize to one storage convention (prompt_tokens cache-inclusive) so
-  // cached/cache-creation tokens survive to cost calc + stats. See canonicalizeUsage.
-  const normalized = canonicalizeUsage(tokens) || {
-    prompt_tokens: tokens.prompt_tokens ?? tokens.input_tokens ?? 0,
-    completion_tokens: tokens.completion_tokens ?? tokens.output_tokens ?? 0
-  };
-
+  const normalized = canonicalizeUsage(tokens);
+  const kind = usageKind ?? (!normalized ? "missing" : tokens.estimated ? "estimated" : "reported");
+  const upstreamModel = resolvedModel ?? finalBody?.model ?? translatedBody?.model;
+  const pricingModel = pricingModelFor(model);
   return saveRequestUsage({
     provider: provider || "unknown",
     model: model || "unknown",
+    // Keep the selected product intact even when the provider reports a different name.
+    ...(pricingModel && { pricingModel }),
+    ...(routedModel && routedModel !== pricingModel && { routedModel }),
+    ...(pricingAt && { pricingAt }),
+    ...(tariffEvidence && { tariffEvidence }),
     tokens: normalized,
-    usageReported: usageReported ?? !tokens.estimated,
+    usageReported: kind === "reported" || kind === "partial",
+    usageKind: kind,
+    serviceTier: serviceTier ?? null,
+    ...(upstreamModel && upstreamModel !== model && { resolvedModel: upstreamModel }),
     timestamp: new Date().toISOString(),
     connectionId: connectionId || undefined,
     apiKey: apiKey || undefined,

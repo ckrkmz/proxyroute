@@ -1,7 +1,18 @@
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-const periods = new Map([["1h", HOUR], ["24h", DAY], ["7d", 7 * DAY], ["30d", 30 * DAY],
-  ["60d", 60 * DAY], ["90d", 90 * DAY]]);
+const periods = new Map([["1h", HOUR], ["24h", DAY], ["90d", 90 * DAY]]);
+const calendarPeriods = new Map([["today", 1], ["7d", 7], ["30d", 30], ["60d", 60]]);
+export const usageCalendarDays = period => calendarPeriods.get(period);
+
+export function localCalendarBounds(days, now = Date.now()) {
+  const start = new Date(now);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  end.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - days + 1);
+  start.setHours(0, 0, 0, 0);
+  return { start, end };
+}
 
 export class UsageInputError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -17,12 +28,13 @@ function instant(value) {
   return ms;
 }
 
-// Half-open UTC windows: consecutive exports never duplicate a boundary row.
+// Keep all query bounds half-open so export can reuse the exact analytics range.
 export function parseUsageRange(params, now = Date.now()) {
   for (const key of ["period", "from", "to"])
     if (params.getAll(key).length > 1) throw new UsageInputError("Duplicate time filter");
-  let from, to = now;
+  let from, to = now, bucketSeconds, localBuckets, includesNow;
   const period = params.get("period");
+  const days = usageCalendarDays(period ?? "7d");
   if (params.has("from") || params.has("to")) {
     if (period !== null || !params.has("from") || !params.has("to"))
       throw new UsageInputError("Use period or both from and to");
@@ -33,14 +45,21 @@ export function parseUsageRange(params, now = Date.now()) {
     if (to <= from || to > +limit) throw new UsageInputError("Expected a positive range of at most two years");
   } else if (period === "all") {
     return { from: null, to: null, bucketSeconds: 86400 };
-  } else if (period === "today") {
-    from = now - now % DAY;
+  } else if (days) {
+    const { start, end } = localCalendarBounds(days, now);
+    from = +start;
+    to = +end;
+    bucketSeconds = days === 1 ? 3600 : 86400;
+    localBuckets = days === 1 ? "hour" : "day";
   } else {
     const span = periods.get(period ?? "7d");
     if (!span) throw new UsageInputError("Invalid period");
     from = now - span;
+    includesNow = period === "1h" || period === "24h";
   }
   const span = to - from;
-  return { from: new Date(from).toISOString(), to: new Date(to).toISOString(),
-    bucketSeconds: span <= HOUR ? 300 : span <= DAY ? 3600 : 86400 };
+  return { from: new Date(from).toISOString(), to: new Date(to + (includesNow ? 1 : 0)).toISOString(),
+    bucketSeconds: bucketSeconds ?? (span <= HOUR ? 300 : span <= DAY ? 3600 : 86400),
+    ...(includesNow && { includesNow }),
+    ...(localBuckets && { localBuckets }) };
 }

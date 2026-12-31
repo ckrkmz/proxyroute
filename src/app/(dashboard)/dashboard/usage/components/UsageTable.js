@@ -3,10 +3,13 @@
 import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
-import Badge from "@/shared/components/Badge";
+import { translate, useTf } from "@/i18n/runtime";
+import {
+  awaitingPriceText, cachedMetric, costMetric, directionMetric, metricText, sharesComplete, summaryMoney, tokenMetric,
+} from "./usageCoverage";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
+const fmtCost = summaryMoney;
 
 function fmtTime(iso) {
   if (!iso) return "Never";
@@ -31,38 +34,42 @@ SortIcon.propTypes = {
 /**
  * Render 3 token or cost cells based on viewMode
  */
-function ValueCells({ item, viewMode, isSummary = false }) {
+function ValueCells({ item, viewMode }) {
+  const tf = useTf();
+  const input = directionMetric(item, item.promptTokens, item.inputUnreported);
+  const output = directionMetric(item, item.completionTokens, item.outputUnreported);
+  const cached = cachedMetric(item);
+  const total = tokenMetric(item);
   if (viewMode === "tokens") {
     return (
       <>
+        <td className="metric-value px-6 py-3 text-right text-text-muted">{metricText(input, fmt, tf)}</td>
         <td className="metric-value px-6 py-3 text-right text-text-muted">
-          {isSummary && item.promptTokens === undefined ? "—" : fmt(item.promptTokens)}
+          {cached.value === 0 && item.usageUnreported == null && item.partialUsage == null && !cached.status
+            ? "—" : metricText(cached, fmt, tf)}
         </td>
-        <td className="metric-value px-6 py-3 text-right text-text-muted">
-          {item.cachedTokens ? fmt(item.cachedTokens) : "—"}
-        </td>
-        <td className="metric-value px-6 py-3 text-right text-text-muted">
-          {isSummary && item.completionTokens === undefined ? "—" : fmt(item.completionTokens)}
-        </td>
-        <td className="metric-value px-6 py-3 text-right font-medium">
-          {fmt(item.totalTokens)}
-        </td>
+        <td className="metric-value px-6 py-3 text-right text-text-muted">{metricText(output, fmt, tf)}</td>
+        <td className="metric-value px-6 py-3 text-right font-medium">{metricText(total, fmt, tf)}</td>
       </>
     );
   }
+  const cost = costMetric(item);
+  const complete = sharesComplete(item) && item.inputCost !== null;
+  const awaiting = awaitingPriceText(item, tf);
   return (
     <>
       <td className="metric-value px-6 py-3 text-right text-text-muted">
-        {isSummary && item.inputCost === undefined ? "—" : fmtCost(item.inputCost)}
+        {complete ? fmtCost(item.inputCost ?? 0) : "—"}
       </td>
       <td className="metric-value px-6 py-3 text-right text-text-muted">
-        {item.cachedCost ? fmtCost(item.cachedCost) : "—"}
+        {complete && item.cachedCost ? fmtCost(item.cachedCost) : "—"}
       </td>
       <td className="metric-value px-6 py-3 text-right text-text-muted">
-        {isSummary && item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
+        {complete ? fmtCost(item.outputCost ?? 0) : "—"}
       </td>
       <td className="metric-value px-6 py-3 text-right font-medium text-brand-500">
-        {fmtCost(item.totalCost || item.cost)}
+        {metricText(cost, fmtCost, tf)}
+        {awaiting && <div className="text-[11px] text-text-muted">{awaiting}</div>}
       </td>
     </>
   );
@@ -71,7 +78,6 @@ function ValueCells({ item, viewMode, isSummary = false }) {
 ValueCells.propTypes = {
   item: PropTypes.object.isRequired,
   viewMode: PropTypes.string.isRequired,
-  isSummary: PropTypes.bool,
 };
 
 /**
@@ -112,6 +118,7 @@ export default function UsageTable({
   useEffect(() => {
     try {
       const saved = localStorage.getItem(storageKey);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore expanded groups from browser storage.
       if (saved) setExpanded(new Set(JSON.parse(saved)));
     } catch (e) {
       console.error(`Failed to load ${storageKey}:`, e);
@@ -145,9 +152,9 @@ export default function UsageTable({
       ];
     }
     return [
-      { field: "promptTokens", label: "Input Cost" },
-      { field: "cachedCost", label: "Cached Cost" },
-      { field: "completionTokens", label: "Output Cost" },
+      { field: "inputCost", label: "Input share (est.)" },
+      { field: "cachedCost", label: "Cached share (est.)" },
+      { field: "outputCost", label: "Output share (est.)" },
       { field: "cost", label: "Total Cost" },
     ];
   }, [viewMode]);
@@ -169,7 +176,7 @@ export default function UsageTable({
                   className={`px-6 py-3 cursor-pointer hover:bg-bg-alt/50 ${col.align === "right" ? "text-right" : ""}`}
                   onClick={() => onToggleSort(tableType, col.field)}
                 >
-                  {col.label}{" "}
+                  {translate(col.label)}{" "}
                   <SortIcon field={col.field} currentSort={sortBy} currentOrder={sortOrder} />
                 </th>
               ))}
@@ -179,7 +186,7 @@ export default function UsageTable({
                   className="px-6 py-3 text-right cursor-pointer hover:bg-bg-alt/50"
                   onClick={() => onToggleSort(tableType, col.field)}
                 >
-                  {col.label}{" "}
+                  {translate(col.label)}{" "}
                   <SortIcon field={col.field} currentSort={sortBy} currentOrder={sortOrder} />
                 </th>
               ))}
@@ -204,7 +211,7 @@ export default function UsageTable({
                     </div>
                   </td>
                   {renderSummaryCells(group)}
-                  <ValueCells item={group.summary} viewMode={viewMode} isSummary />
+                  <ValueCells item={group.summary} viewMode={viewMode} />
                 </tr>
                 {/* Detail rows */}
                 {expanded.has(group.groupKey) && group.items.map((item) => (

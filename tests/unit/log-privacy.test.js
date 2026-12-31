@@ -84,6 +84,20 @@ describe("request log storage boundary", () => {
     expect(parsed.providerRequest._truncated).toBe(true);
     await stop();
   });
+  it("redacts unsafe model fields, response IDs, dynamic keys and pricing refs in captured logs", async () => {
+    expect((await start()).status).toBe(200);
+    try {
+      await repo.saveRequestDetail({ ...detail("redacted-labels"), model: "https://fixture.invalid/stored-model",
+        response: {
+          response_id: "prefixsk-fixture-1234567890", id: "person@example.invalid", model: "vendor/model:free(low)",
+          ["C:/diagnostics/private.json"]: 7, pricing: { ref: "vendor/model-vx08fixture1234567890" },
+        } });
+      const parsed = JSON.parse(row("redacted-labels").data);
+      expect(parsed.model).toBe("[REDACTED]");
+      expect(parsed.response).toEqual({ response_id: "[REDACTED]", id: "[REDACTED]", model: "vendor/model:free(low)",
+        "[REDACTED]": 7, pricing: { ref: "[REDACTED]" } });
+    } finally { await stop(); }
+  });
   it("checks expiry on every write; clears only bodies 24h after the window", async () => {
     const { debugBodyLoggingUntil } = await (await start()).json();
     const until = Date.parse(debugBodyLoggingUntil);

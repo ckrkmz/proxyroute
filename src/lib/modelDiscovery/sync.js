@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { isBrokerKey } from "open-sse/utils/credentialBroker.js";
 import { AI_PROVIDERS, getProviderStorageAlias } from "@/shared/constants/providers.js";
 import { addCustomModel, getCustomModels } from "@/lib/db/repos/aliasRepo.js";
 import { getProviderConnections } from "@/lib/db/repos/connectionsRepo.js";
@@ -11,6 +12,7 @@ import {
 } from "@/lib/db/repos/modelDiscoveryRepo.js";
 import { diffDiscoveryModels } from "./diff.js";
 import { listConnectionModels, supportsConnectionModels } from "./listConnectionModels.js";
+import { requestPricingRefresh } from "@/lib/modelCatalog/sync.js";
 
 const HOUR = 60 * 60_000;
 const STARTUP_DELAY = 2 * 60_000;
@@ -25,9 +27,14 @@ function scheduleEnabled() {
   return process.env.MODEL_DISCOVERY?.trim().toLowerCase() !== "off";
 }
 
+function discoveryAllowed() {
+  return !globalThis.__proxyRouteHandoff &&
+    !["phase-production-build", "phase-export", "phase-static"].includes(process.env.NEXT_PHASE);
+}
+
 function intervalMs() {
-  const hours = Number(process.env.MODEL_DISCOVERY_INTERVAL_HOURS || 6);
-  return (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 6) * HOUR;
+  const hours = Number(process.env.MODEL_DISCOVERY_INTERVAL_HOURS || 1);
+  return (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 1) * HOUR;
 }
 
 function maxNewModels() {
@@ -40,20 +47,18 @@ export async function getModelDiscoveryState() {
   return { ...run, running: state.running, scheduled: scheduleEnabled() };
 }
 
-function selectConnections(connections) {
+function groupConnections(connections) {
   const healthRank = ({ testStatus }) => testStatus === "active" ? 2
     : testStatus === "error" || testStatus === "unavailable" ? 0 : 1;
-  const selected = new Map();
+  const groups = new Map();
   for (const connection of connections) {
     if (connection.isActive === false) continue;
-    const current = selected.get(connection.provider);
-    // The DB returns connections in priority order. Prefer a connection
-    // that has passed its health check over one whose status is unknown.
-    if (!current || healthRank(connection) > healthRank(current)) {
-      selected.set(connection.provider, connection);
-    }
+    const group = groups.get(connection.provider) ?? [];
+    group.push(connection);
+    groups.set(connection.provider, group);
   }
-  return [...selected.values()];
+  // Keep routing priority for equal health ranks.
+  return [...groups.values()].map(group => group.sort((a, b) => healthRank(b) - healthRank(a)));
 }
 
 async function listWithTimeout(connection) {
@@ -74,11 +79,12 @@ async function listWithTimeout(connection) {
   }
 }
 
-async function discoverProvider(connection, limit, additions) {
+async function discoverProvider([connection, ...otherConnections], limit, additions) {
   const { provider } = connection;
   let added = 0;
   try {
     if (!supportsConnectionModels(provider)) return { status: "skip", reason: "unsupported" };
+    if (isBrokerKey(connection.apiKey)) return { status: "skip", reason: "account-scoped catalog" };
     const kinds = AI_PROVIDERS[provider]?.serviceKinds;
     if (Array.isArray(kinds) && !kinds.includes("llm")) return { status: "skip", reason: "non-chat" };
 
@@ -96,7 +102,7 @@ async function discoverProvider(connection, limit, additions) {
     const [customModels, disabledIds, seenIds] = await Promise.all([
       getCustomModels(), getDisabledByProvider(providerAlias), getSeenModelIds(provider),
     ]);
-    const fresh = diffDiscoveryModels({
+    let fresh = diffDiscoveryModels({
       provider,
       liveModels: result.models,
       registryModels: getModelsByProviderId(provider),
@@ -107,6 +113,19 @@ async function discoverProvider(connection, limit, additions) {
     if (fresh.length > limit) {
       const available = await recordDiscoveryFlood(provider, fresh.map(({ id }) => id), Date.now());
       return { status: "skip", reason: "flood guard", available };
+    }
+
+    // The custom model list is provider-wide. Confirm new candidates across
+    // active accounts before inserting them there.
+    for (const other of otherConnections) {
+      if (!fresh.length) break;
+      if (isBrokerKey(other.apiKey)) return { status: "skip", reason: "account-scoped catalog" };
+      const catalog = await listWithTimeout(other);
+      if (catalog.error || catalog.warning || !Array.isArray(catalog.models)) {
+        return { status: "skip", reason: "account catalog unavailable" };
+      }
+      const available = new Set(diffDiscoveryModels({ provider, liveModels: catalog.models }).map(({ id }) => id));
+      fresh = fresh.filter(({ id }) => available.has(id));
     }
 
     for (const { id, name } of fresh) {
@@ -127,23 +146,24 @@ async function discoverProvider(connection, limit, additions) {
 }
 
 export async function runModelDiscovery() {
-  if (state.running) return null;
+  if (state.running || !discoveryAllowed()) return null;
   state.running = true;
   const statuses = new Map();
   const additions = [];
   let lastError = null;
   try {
-    const work = selectConnections(await getProviderConnections()).values();
+    const work = groupConnections(await getProviderConnections()).values();
     const limit = maxNewModels();
     await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-      for (const connection of work) {
-        statuses.set(connection.provider, await discoverProvider(connection, limit, additions));
+      for (const group of work) {
+        statuses.set(group[0].provider, await discoverProvider(group, limit, additions));
       }
     }));
     await notifyDiscoveryAdditions(additions, Date.now());
   } catch {
     lastError = "Model discovery could not finish";
   }
+  if (additions.length) requestPricingRefresh();
 
   const run = {
     lastRun: new Date().toISOString(),
@@ -162,14 +182,15 @@ export async function runModelDiscovery() {
 }
 
 export function startModelDiscovery() {
-  if (state.timer || !scheduleEnabled()) return;
+  if (state.timer || !scheduleEnabled() || !discoveryAllowed()) return;
   const schedule = (delay) => {
     state.timer = setTimeout(async () => {
+      const began = Date.now();
       const result = await runModelDiscovery();
       // Retry early only when the run itself failed. One provider with an expired
       // token must not make every other upstream get polled every 30 minutes.
       const failed = !result || result.lastError;
-      schedule(failed ? RETRY_DELAY : intervalMs());
+      schedule(failed ? RETRY_DELAY : Math.max(0, began + intervalMs() - Date.now()));
     }, delay);
     state.timer.unref();
   };

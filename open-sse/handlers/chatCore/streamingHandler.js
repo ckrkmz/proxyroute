@@ -111,10 +111,14 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, routedModel, tariffEvidence, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
   const streamDetailId = globalThis.crypto.randomUUID();
 
-  const onStreamComplete = (contentObj, usage, ttftAt) => {
+  let finalized = false;
+  const onStreamComplete = (contentObj, _displayUsage, ttftAt, measurement) => {
+    if (finalized) return;
+    finalized = true;
+    const { tokens: usage } = measurement;
     const latency = {
       ttft: ttftAt ? ttftAt - requestStartTime : Date.now() - requestStartTime,
       total: Date.now() - requestStartTime
@@ -137,7 +141,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
     });
 
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, ttftMs: ttftAt ? ttftAt - requestStartTime : null, label: "STREAM USAGE", silent: true });
+    saveUsageStats({ ...measurement, provider, model, routedModel, tariffEvidence, requestStartTime, finalBody, translatedBody, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, ttftMs: ttftAt ? ttftAt - requestStartTime : null });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency }));
   };
 

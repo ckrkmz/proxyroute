@@ -27,6 +27,7 @@ function serializeRequestBody(requestBody) {
  * @param {function} [options.onCredentialsRefreshed]
  * @param {function} [options.onRequestSuccess]
  * @param {function} [options.onUsage] - Receives exact provider-reported usage when available
+ * @param {function} [options.onRoutedModel] - Receives the Codex token-producing model before dispatch
  * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string }>}
  */
 export async function handleImageGenerationCore({
@@ -39,6 +40,7 @@ export async function handleImageGenerationCore({
   onCredentialsRefreshed,
   onRequestSuccess,
   onUsage,
+  onRoutedModel,
 }) {
   const { provider, model } = modelInfo;
 
@@ -105,6 +107,9 @@ export async function handleImageGenerationCore({
   let url;
   let headers;
   let requestBody;
+  const captureRoutedModel = async (payload) => {
+    if (provider === "codex" && typeof payload?.model === "string") await onRoutedModel?.(payload.model);
+  };
   const fetchUpstream = (url, options) => credentials?.providerSpecificData?.baseUrl
     ? fetchProviderUrl(url, { ...options, signal: options.signal ?? AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) })
     : fetch(url, options);
@@ -124,6 +129,7 @@ export async function handleImageGenerationCore({
 
   let providerResponse;
   try {
+    await captureRoutedModel(requestBody);
     providerResponse = await fetchUpstream(url, {
       method: "POST",
       headers,
@@ -159,6 +165,7 @@ export async function handleImageGenerationCore({
         const retryBody = await adapter.buildBody(model, body);
         const retryHeaders = adapter.buildHeaders(credentials, retryBody, model, body);
         const retryUrl = adapter.buildUrl(model, credentials, body);
+        await captureRoutedModel(retryBody);
         providerResponse = await fetchUpstream(retryUrl, {
           method: "POST",
           headers: retryHeaders,
@@ -180,6 +187,7 @@ export async function handleImageGenerationCore({
       log?.warn?.("IMAGE", `${provider.toUpperCase()} | ${model} | retrying with fallback request`);
       try {
         const fallbackHeaders = adapter.buildHeaders(credentials, fallbackBody, model, body);
+        await captureRoutedModel(fallbackBody);
         providerResponse = await fetchUpstream(url, {
           method: "POST",
           headers: fallbackHeaders,

@@ -6,45 +6,140 @@ Reports reflect stored usage and pricing information, not necessarily complete u
 
 ## Ranges and interpretation
 
-Analytics and export default to `7d`. The range parser supports `1h`, `24h`, `7d`, `30d`, `60d`, `90d`, `today` and `all`. Alternatively supply both `from` and `to`; the interval includes the start and excludes the end. Bare dates mean UTC midnight; timestamps require a timezone. Duplicate filters, mixed period and explicit range, invalid dates, reverse ranges and ranges over two years are rejected.
+Analytics and export default to `7d`. The panel, charts, analytics and export
+use the server's local calendar for `today` and the last 7, 30 or 60 calendar
+days, including today. These ranges start at local midnight and end at the
+next local midnight after today. `1h`, `24h` and `90d` are rolling durations.
+`1h` and `24h` include usage recorded in the current millisecond. Their
+exclusive end is one millisecond after the report clock, so downloading the
+same bounds preserves the result. The panel still shows 12 five-minute
+buckets or 24 one-hour buckets.
+`all` includes all retained usage. To specify an explicit interval, supply
+both `from` and `to`. The interval includes the start and excludes the end.
+Bare dates mean UTC midnight. Timestamps require a timezone. Duplicate
+filters, mixed period and explicit range, invalid dates, reverse ranges and
+ranges over two years are rejected.
 
 ```text
 /api/usage/analytics?period=24h
 /api/usage/export?format=csv&from=2026-11-01&to=2026-12-01
 ```
 
-Missing usage or latency is not fabricated. Costs are based on recorded pricing information and may be estimates; historical pricing availability varies. Rotated keys retain a stable ID for attribution. Stored request history and in-process live routes have different retention and lifecycle semantics.
-
 ## Export behavior
 
 Exports are scoped to a starting snapshot boundary and read in batches instead of holding a long-running read transaction. Concurrent deletion may remove rows during an export. Exported data excludes raw key values, account email and request bodies; CSV protects cells that could be interpreted as spreadsheet formulas. The implementation rejects an export above its row limit before sending the download. See `src/lib/usage/export.js`.
 
-## Repricing historical usage
-
-The source-checkout script can preview and, when explicitly requested, update eligible historical zero-cost usage. It does not rewrite settled budget records. Use a verified backup and review the preview first:
-
-```sh
-TZ=UTC DATA_DIR=/opt/proxyroute_data node scripts/ops/reprice-usage.mjs --provider codex
-TZ=UTC DATA_DIR=/opt/proxyroute_data node scripts/ops/reprice-usage.mjs --provider codex --apply
-```
-
-Replace the example data path with the actual installation path. Set `TZ` to the server's timezone when reconciling daily counters. `--from` and `--to` select inclusive local dates; `--db` selects another database. The script uses native Node SQLite; check its runtime requirements before use. `--apply` creates a database backup and updates history and existing daily counters. Stop a server using sql.js before applying because its independent in-memory database can overwrite external changes. See the script and [operations](../OPERATIONS.md) before modifying live data.
-
 ## Aggregation and export details
 
-The analytics time series uses buckets appropriate to the selected range. Only stored observations can contribute token or latency metrics; absent measurements should not be silently interpreted as measured zero. Rankings and error summaries are aggregations, not a replacement for examining individual incidents. Pricing metadata distinguishes known pricing from an unmatched rate.
+The analytics time series uses buckets appropriate to the selected range. Rankings and error summaries aggregate stored observations.
 
 Exports reject more than 1,000,000 rows with 413 before streaming begins and page through up to 256 rows at a time. They exclude raw credentials, key fingerprints, free-form request bodies and endpoint query parameters. CSV formatting also protects spreadsheet formula-leading cells. Snapshot boundaries exclude later inserted rows but concurrent deletions can still make an export incomplete.
-
-The repricing preview can create normal SQLite WAL sidecars without changing history. Applying it saves a private database backup and updates qualifying history and existing daily cost counters together. Positive recorded costs and budget settlements are not repriced. The script is shipped in the source checkout; review its flags and Node version requirements before use.
 
 ## Report semantics
 
 The analytics endpoint groups persisted usage by provider, model, connection and key. The most active groups are limited to 20. Rotated gateway keys are grouped by their stable key identity through current and retired fingerprints; unassociated entries are reported without an identified key. Connection labels use a provider and shortened connection ID rather than an arbitrary account email. The reported error rate is a fraction between 0 and 1.
 
-The heatmap uses UTC weekdays and hours (`0` is Sunday). Time-series buckets contain observed data rather than invented zero-filled points, and the response supplies `range.bucketSeconds`. Percentiles use the nearest-rank method, `ceil(percentile × sample count)`. If no relevant measurements were recorded, optional token or latency measures remain absent or null rather than being inferred from unrelated fields.
+The heatmap uses UTC weekdays and hours (`0` is Sunday). Analytics time-series
+buckets contain observed data. Named calendar ranges use the server's local
+hours or days, including daylight-saving transitions. The response supplies
+`range.bucketSeconds` with the nominal bucket size. Percentiles use the
+nearest-rank method, `ceil(percentile × sample count)`. If no relevant
+measurements were recorded, optional token or latency measures remain absent
+or null. Requests without a provider still contribute to request totals and
+appear in the panel's unknown provider group.
 
-Analytics reports estimated costs based on the value saved with each row. Pricing metadata identifies user prices, model catalog prices or the fallback source and its version when known. Historical rows without sufficient price metadata should not be assigned an invented historical tariff. A later price edit is not itself a retrospective recalculation of stored usage.
+Measured totals exclude missing and estimated usage. A partial response keeps
+the reported side. For example, 80 input tokens and 10 reasoning tokens leave
+total output unknown. Under `measurements`, `partialUsage` counts partial
+samples and `usageUnreported` counts requests with no measured sample.
+`inputUnreported` and `outputUnreported` count missing directions independently.
+A reported zero is a measurement.
+
+Analytics adds stored costs and labels the result an estimate. Use the usage
+and price coverage counters to interpret incomplete totals. The export
+includes `usageKind` when recorded and leaves `cost` blank in CSV or null
+in JSON for pending, unknown, partial, missing or estimated costs. It preserves
+numeric zero for recorded free or zero costs. Estimated tokens
+are excluded from measured-cost reconciliation. Subscription routes can use
+an API-equivalent model price for reporting. Treat that figure as a reference
+value for the model and consult the provider for subscription charges.
+
+Complete custom rates take precedence for the matched provider/model. Vendor
+rates prefer LiteLLM, gateway rates prefer models.dev, and an eligible bundled
+rate can serve as a fallback. The applied source and version are recorded when
+known. The [pricing configuration](../CONFIGURATION.md#pricing-sources)
+describes refresh and coverage status.
+
+## Historical pricing and pending usage
+
+New writers can supply the selected product as `pricingModel`, the
+provider-local product sent by routing as `routedModel` when it differs, and
+the request's UTC start as `pricingAt` with millisecond precision. The same
+provider, time and service tier apply to both product IDs. Pricing checks the
+selected product's custom tariff, the routed product's custom tariff, the
+selected product's source tariff, then the routed product's source tariff.
+A routing choice such as `gpt-qa-5(high)` can use the base product's tariff
+when routing explicitly supplies `gpt-qa-5`. The thinking suffix does not
+imply a billing service tier.
+
+Before dispatch, chat, embeddings, System One and image generation capture
+the applicable token tariffs and their versions for the selected and routed
+products using local data. The capture
+also records when there is no applicable tariff. Retries of the same product
+reuse that capture. A fallback to another provider or routed product uses
+its own first attempt time and takes its own capture before dispatch.
+Response-reported service tier and measured
+input tokens choose the service and context rates from those options. Client
+fields cannot supply pricing evidence. A capture failure leaves usage cost
+unverified and allows the provider request to proceed.
+
+Embedding usage requires a positive integer input count equal to the
+reported total and no output tokens. This allows zero output for an
+embedding without inferring zero for other operations. In System One,
+a missing output count leaves output unmeasured. An explicit zero counts
+as a measurement. Estimates and incomplete measurements cannot establish
+a final token charge. Image generation prices only measured tokens, even
+when the usage callback runs at the end of a stream. Image counts and
+dimensions do not generate charges. A settled budget remains authoritative.
+
+Captured rows store `tariffBasis: "request-v1"` and keep the request's
+`pricingAt` even if the system clock moves backward before completion.
+The usage timestamp still controls reporting and daily attribution. The
+response model remains in `resolvedModel`. Older writes without
+`pricingModel` use the response model when present and otherwise use the
+requested model. Older writes without `pricingAt` use the usage timestamp.
+Invalid routed IDs are ignored. Invalid explicit `pricingModel` or
+`pricingAt` leaves pricing unverified. Report and export redaction still
+applies to published labels and pricing evidence.
+
+Current custom overrides come from SQLite's `pricing` scope, with effective
+intervals in `pricingHistory`. Updates, resets and configuration restores
+record changed rates and removals at the time of the operation. A restore
+updates current pricing and records its changes in the same transaction.
+The saved configuration date has no effect on when a restored rate starts.
+Rewriting the same rates preserves the existing effective time and revision.
+An in-flight request retains the version and rates captured before a later
+write, removal or restore, including when the operations share a timestamp.
+
+A legacy writer can change current pricing without recording an interval.
+If it supplies a valid effective date, the current override applies from
+that date and earlier intervals still come from history. An undated
+override can price a new usage write. When a legacy writer leaves an open
+interval uncertain by editing or deleting its override without a date,
+pending usage in that interval stays pending. Closed historical intervals
+remain usable.
+
+Automatic reconciliation processes pending rows with reported usage and
+atomically updates existing daily coverage and any proven historical cost.
+For captured rows it requires a source-supplied effective date on the
+covering SQLite tariff version and proof received after capture. A linked
+catalog alias needs proof for both the alias and its target. An observation
+timestamp, a mirror file or a local
+override cannot fill a captured gap. Older pending rows continue to use the
+existing historical-interval and dated-override rules. Missing or estimated
+usage, settled budgets and already priced or free rows are outside
+reconciliation. The Pricing page previews pending costs using today's
+tariff, leaving stored totals intact.
 
 ## Range examples
 
@@ -55,7 +150,9 @@ Analytics reports estimated costs based on the value saved with each row. Pricin
 /api/usage/export?format=json&period=30d
 ```
 
-`today` is based on UTC midnight. A period and an explicit date range cannot be combined, and both date endpoints are required for the latter. The interval is half-open, so adjacent exports do not duplicate a boundary record. `all` includes all retained usage, not records already deleted by retention. The special `project` filter is an exact project label and requires a safe value.
+Adjacent explicit date ranges share a single boundary without duplicating a
+record. The special `project` filter is an exact project label and requires a
+safe value.
 
 ## CSV and JSON export
 
@@ -63,11 +160,37 @@ Before streaming, the report takes a count and maximum row ID from the same filt
 
 CSV fields are quoted where necessary, embedded quotes are doubled, and cells that could begin a spreadsheet formula are prefixed for safety. JSON and CSV do not export the request body, free-form metadata, raw gateway key, fingerprint, account email or endpoint query parameters. Export still contains operational metadata and must be protected as a sensitive administrative artifact.
 
-## Repricing prerequisites and limits
+## Repricing CLI
 
-The repricing tool uses Node's built-in SQLite support, available from Node 22.5. Earlier Node 22 builds may require `--experimental-sqlite`; before 22.7, module detection may also require `--experimental-detect-module`. The script and its source imports are in the checkout rather than the packaged CLI distribution.
+`node scripts/ops/reprice-usage.mjs --help` lists the source-checkout tool's
+options. The packaged CLI does not ship this script. Use Node 22.5 or newer
+with built-in SQLite. Use `--experimental-sqlite` before Node 22.13 and
+`--experimental-detect-module` before Node 22.7 if needed. The default
+database is `DATA_DIR/db/data.sqlite`. Use `--db` to select a file,
+`--provider` to narrow scope, and `--from` and `--to` for inclusive daily
+dates. Match `TZ` to the server's timezone for rows without a stored usage day.
 
-The preview reports qualifying records, tokens and the estimated cost increase. It does not update history, although opening SQLite may create normal sidecar files. `--apply` takes a mode-0600 database backup under the database backup directory and updates eligible history and existing daily cost counters together. The report identifies missing daily rows. Positive-cost entries and budget settlements are left unchanged, as are the lifetime count, request details, budget data and audit records. This is not a substitute for a complete application backup.
+Preview is the default and can create SQLite sidecar files. It reports eligible
+settlements, cost increases and skips. Eligibility requires an explicitly
+pending zero-cost row, complete reported token measurements, a tariff proven
+to apply at the pricing time, and usable existing daily counters. The CLI
+requires explicit cache-read and cache-write counts, including zero counts.
+A free or zero settlement additionally requires tracked pending coverage on
+the usage row and a SQLite catalog tariff version covering the exact product
+and pricing time. For captured rows, preview and apply both require the same
+source effective-date proof as automatic reconciliation. Stored catalog
+history takes precedence over local mirrors when history is available.
+
+For older pending rows, automatic reconciliation can accept a dated custom
+zero rate and treats absent cache counts as zero. The CLI leaves a row with
+only that custom zero rate pending and skips rows without explicit cache
+counts. These extra checks apply to both preview and write operations.
+
+After reviewing a preview and verifying a separate [full backup](../OPERATIONS.md#backup-and-restore),
+`--apply` creates a private mode-0600 database copy under its `backups`
+directory before atomically updating eligible history and daily cost counters.
+Stop a server using SQL.js before applying because it can overwrite external
+writes from its in-memory copy.
 
 ## Historical Test Failures
 

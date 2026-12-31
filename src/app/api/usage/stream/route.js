@@ -1,27 +1,31 @@
+import { publicStats } from "@/lib/usage/modelDisplay.js";
 import { getUsageStats, statsEmitter, getActiveRequests } from "@/lib/usageDb";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const encoder = new TextEncoder();
-  const state = { closed: false, keepalive: null, send: null, sendPending: null, cachedStats: null };
+  const state = { closed: false, keepalive: null, send: null, sendPending: null, cachedStats: null, pending: null };
 
   const stream = new ReadableStream({
     async start(controller) {
+      // Only pending counters and recent rows change between full refreshes.
+      const pushActivity = async () => {
+        const { activeRequests, recentRequests, errorProvider } = await getActiveRequests();
+        const activity = publicStats({ activeRequests, recentRequests, errorProvider, pending: state.pending });
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...state.cachedStats, ...activity })}\n\n`));
+      };
+
       // Full stats refresh (heavy) + immediate lightweight push
       state.send = async () => {
         if (state.closed) return;
         try {
           // Push lightweight update immediately so UI reflects changes fast
-          if (state.cachedStats) {
-            const { activeRequests, recentRequests, errorProvider } = await getActiveRequests();
-            const quickStats = { ...state.cachedStats, activeRequests, recentRequests, errorProvider };
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(quickStats)}\n\n`));
-          }
-          // Then do full recalc and update cache
+          if (state.cachedStats) await pushActivity();
           const stats = await getUsageStats();
-          state.cachedStats = stats;
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(stats)}\n\n`));
+          state.pending = stats.pending;
+          state.cachedStats = publicStats(stats);
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(state.cachedStats)}\n\n`));
         } catch {
           state.closed = true;
           statsEmitter.off("update", state.send);
@@ -34,9 +38,7 @@ export async function GET() {
       state.sendPending = async () => {
         if (state.closed || !state.cachedStats) return;
         try {
-          const { activeRequests, recentRequests, errorProvider } = await getActiveRequests();
-          const stats = { ...state.cachedStats, activeRequests, recentRequests, errorProvider };
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(stats)}\n\n`));
+          await pushActivity();
         } catch {
           state.closed = true;
           statsEmitter.off("update", state.send);

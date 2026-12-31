@@ -41,7 +41,8 @@ export function inferenceRoute(handler) {
         if (trace.usageStarted) return;
         if (error) trace.failure ??= classifyInferenceError({ error });
         await saveRequestUsage({ status: trace.failure ? "error" : "ok", provider: trace.provider,
-          model: trace.model, connectionId: trace.connectionId, apiKey: trace.apiKey, endpoint: new URL(request.url).pathname });
+          model: trace.model, connectionId: trace.connectionId, apiKey: trace.apiKey,
+          tariffEvidence: trace.tariffEvidence, endpoint: new URL(request.url).pathname });
       });
       const headers = new Headers(response.headers);
       headers.set("X-Request-Id", trace.requestId);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { detectClientDetails } from "../../open-sse/utils/clientDetector.js";
 import { getClientSessionId } from "../../open-sse/utils/sessionManager.js";
 import {
@@ -7,6 +7,8 @@ import {
   resetLiveRoutes,
   startLiveRoute,
   noteLiveAttempt,
+  subscribeLiveRoutes,
+  updateLiveRoute,
 } from "../../src/lib/observability/liveRoutes.js";
 import {
   aggregateRouteLinks,
@@ -80,6 +82,25 @@ describe("live route lifecycle", () => {
     expect(snapshot.find(record => record.id === "error").status).toBe("error");
     expect(snapshot.find(record => record.id === "aborted").status).toBe("aborted");
     expect(snapshot.find(record => record.id === "stale").status).toBe("aborted");
+  });
+
+  it("publishes safe labels in events and snapshots while tracking original fallback identities", async () => {
+    const trace = { requestId: "route-privacy", requestedModel: "https://example.invalid/request-name", endpoint: "/v1/chat/completions" };
+    const events = [];
+    const unsubscribe = subscribeLiveRoutes(batch => events.push(...batch));
+    try {
+      startLiveRoute(trace);
+      updateLiveRoute(trace, { combo: "<i>combo-name</i>", sessionId: "person@example.invalid", keyName: "Local dev" });
+      noteLiveAttempt(trace, "lab", "../first-route", "account-1");
+      noteLiveAttempt(trace, "lab", "../second-route", "account-1");
+      endLiveRoute(trace, { model: "lab/m@preset", tokens: { input_tokens: 8 } });
+      await vi.waitFor(() => expect(events).toHaveLength(5));
+      expect(events[0].record.requestedModel).toBe("[REDACTED]");
+      expect(events[1].record).toMatchObject({ combo: "[REDACTED]", sessionId: "[REDACTED]", keyName: "Local dev" });
+      expect(events[3].record).toMatchObject({ model: "[REDACTED]", attempts: 2, fallbacks: 1 });
+      expect(getLiveRoutesSnapshot()[0]).toEqual(events[4].record);
+      expect(events[4].record).toMatchObject({ model: "lab/m@preset", endpoint: "/v1/chat/completions", inputTokens: 8 });
+    } finally { unsubscribe(); }
   });
 
   it("keeps at most 5000 records", () => {

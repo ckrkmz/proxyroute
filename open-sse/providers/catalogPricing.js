@@ -1,25 +1,14 @@
-// Model prices from the models.dev catalog — build side (pure) and lookup side.
-//
-// models.dev publishes per-provider prices in USD per 1M tokens:
-//   cost: { input, output, cache_read, cache_write, reasoning?,
-//           tiers?: [{ input, output, cache_read, cache_write, tier: { type: "context", size } }] }
-// The same first-party prices are mirrored by LiteLLM and OpenRouter (verified
-// 2026-12-01 for the OpenAI / Anthropic / Google models proxyroute routes), so this
-// is the source of truth for "what the model costs".
-//
-// Two ways a request is priced from the catalog:
-//   1. Metered gateways (openrouter, deepseek, xai, groq …) — the gateway's own row,
-//      including a deliberate $0 for free models.
-//   2. Subscription / OAuth providers (codex, claude code, copilot, kiro …) do not
-//      bill per token; their "estimated cost" is the model vendor's list price.
-//      Any provider without its own row falls back to the vendor row too.
-//
-// This file must stay free of node:fs so it can be bundled anywhere; the server
-// reader (catalogPricingFile.js) feeds it the parsed file.
+// models.dev normalization and provider-scoped lookup. Safe to import without node:fs.
+import { PRICING_VERSION, hasBaseRates, hasTokenUnit, isContextThreshold, isRecord, own, rateFields, selectServiceRates, sortContextTiers, validateRateSchedule } from "./pricingRates.js";
 
 // proxyroute provider id -> models.dev provider id.
 export const PRICING_PROVIDER_ALIASES = {
   github: "github-copilot",
+  gh: "github-copilot",
+  ag: "antigravity",
+  cx: "codex",
+  cc: "anthropic",
+  gc: "google",
   glm: "zai",
   "glm-cn": "zhipuai",
   claude: "anthropic",
@@ -31,12 +20,14 @@ export const PRICING_PROVIDER_ALIASES = {
   zhipu: "zhipuai",
   hunyuan: "tencent",
   doubao: "volcengine",
+  mistralai: "mistral",
+  muse: "meta",
   "cloudflare-ai": "cloudflare-workers-ai",
 };
 
 // Flat-fee / OAuth providers: priced at the model vendor's list price.
 export const SUBSCRIPTION_PROVIDERS = new Set([
-  "codex", "claude", "github", "gitlab", "cursor", "kiro", "antigravity", "gemini-cli",
+  "codex", "cx", "claude", "cc", "github", "gh", "gitlab", "cursor", "kiro", "antigravity", "ag", "gemini-cli", "gc",
   "qoder", "qoder-cn", "windsurf", "trae", "zed", "cline", "clinepass", "kilocode",
   "devin-cli", "grok-cli", "iflow", "codebuddy-cn", "codebuddy-intl", "alicode",
   "alicode-intl", "minimax-code", "minimax-code-global", "xiaomi-tokenplan",
@@ -55,120 +46,173 @@ const VENDOR_RULES = [
   [/^(qwen|qwq-)/, "alibaba"],
   [/^(mistral-|codestral-|devstral-|magistral-|ministral-|pixtral-|open-mistral)/, "mistral"],
   [/^(minimax-|abab)/, "minimax"],
+  [/^muse-/, "meta"],
 ];
 export const VENDOR_PROVIDERS = [...new Set(VENDOR_RULES.map(([, id]) => id))];
 
-// Reasoning-effort / mode suffixes that do not change the per-token price.
-// "-fast" and "-pro" are NOT here: they are separately priced products.
-const EFFORT_SUFFIX = /-(thinking|xhigh|high|medium|low|minimal|none|max|auto)$/;
-const DATE_SUFFIX = /-(\d{8}|\d{4}-\d{2}-\d{2})$/;
+const MANUFACTURERS = new Set([
+  ...VENDOR_PROVIDERS, "alibaba-cn", "zhipuai", "moonshotai-cn", "minimax-cn", "tencent", "volcengine",
+  "cohere", "nvidia", "xiaomi",
+]);
 
-// "anthropic/claude-opus-4.6:free" -> "claude-opus-4.6"
-export function baseModelId(model) {
-  if (!model) return "";
-  const id = String(model);
-  const withoutVendor = id.includes("/") ? id.split("/").pop() : id;
-  return withoutVendor.toLowerCase().split(":")[0].trim();
+const VENDOR_NAMESPACES = {
+  gemini: "google", "x-ai": "xai", "z-ai": "zai", qwen: "alibaba", mistralai: "mistral",
+};
+
+const COST_FIELDS = {
+  input: "input", output: "output", cached: "cache_read",
+  cache_creation: "cache_write", cache_creation_1h: "cache_write_1h", reasoning: "reasoning",
+};
+
+export function isModelId(id) {
+  return typeof id === "string" && id.length > 0 && !/[\s\x00-\x1f\x7f]/u.test(id) &&
+    id.split("/").every(part => part && part !== "." && part !== "..");
 }
 
-// Candidate ids to try in order, most specific first.
-export function modelIdCandidates(model) {
-  const out = [];
-  const add = (x) => { if (x && !out.includes(x)) out.push(x); };
-  const base = baseModelId(model);
-  add(base);
-  // claude-opus-4.6 -> claude-opus-4-6 (Anthropic ids use dashes; gateways use dots)
-  add(base.replace(/(\d)\.(\d)/g, "$1-$2"));
-  for (const id of [...out]) {
-    let x = id;
-    // strip stacked suffixes: "-thinking-high", then a date stamp
-    for (let i = 0; i < 3 && EFFORT_SUFFIX.test(x); i++) x = x.replace(EFFORT_SUFFIX, "");
-    add(x);
-    add(x.replace(DATE_SUFFIX, ""));
-  }
-  return out;
+// A provider prefix is only removable when its identity is verified by the
+// provider table. Product suffixes, punctuation and case are part of the ID.
+function qualifiedVendor(model) {
+  const slash = model.indexOf("/");
+  if (slash < 0) return null;
+  const name = model.slice(0, slash);
+  return own(VENDOR_NAMESPACES, name) || name;
 }
 
 export function vendorForModel(model) {
-  const base = baseModelId(model);
-  for (const [re, vendor] of VENDOR_RULES) if (re.test(base)) return vendor;
-  return null;
+  if (!isModelId(model)) return null;
+  const explicit = qualifiedVendor(model);
+  if (explicit) return MANUFACTURERS.has(explicit) ? explicit : null;
+  return VENDOR_RULES.find(([rule]) => rule.test(model.toLowerCase()))?.[1] ?? null;
 }
 
-const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+export function pricingTarget(provider, model) {
+  if (!isModelId(provider) || provider.includes("/") || !isModelId(model)) return null;
+  const upstream = own(PRICING_PROVIDER_ALIASES, provider) || provider;
+  if (SUBSCRIPTION_PROVIDERS.has(provider)) {
+    const vendor = vendorForModel(model);
+    return vendor ? { provider: vendor, kind: "vendor", requestProvider: provider } : null;
+  }
+  return { provider: upstream, kind: MANUFACTURERS.has(upstream) ? "vendor" : "gateway" };
+}
 
-// models.dev cost object -> the internal rate shape used by calculateCostFromTokens.
+// models.dev publishes USD per million tokens. The explicit threshold array
+// supersedes the legacy context_over_200k field when both are present.
 export function toRates(cost) {
-  if (!cost || num(cost.input) === undefined || num(cost.output) === undefined) return null;
-  const rates = { input: num(cost.input), output: num(cost.output) };
-  if (num(cost.cache_read) !== undefined) rates.cached = num(cost.cache_read);
-  if (num(cost.cache_write) !== undefined) rates.cache_creation = num(cost.cache_write);
-  if (num(cost.reasoning) !== undefined) rates.reasoning = num(cost.reasoning);
-  const tiers = (Array.isArray(cost.tiers) ? cost.tiers : [])
-    .filter((t) => t?.tier?.type === "context" && num(t.tier.size) > 0 && num(t.input) !== undefined)
-    .map((t) => {
-      const tier = { above: num(t.tier.size), input: num(t.input), output: num(t.output) ?? rates.output };
-      if (num(t.cache_read) !== undefined) tier.cached = num(t.cache_read);
-      if (num(t.cache_write) !== undefined) tier.cache_creation = num(t.cache_write);
-      return tier;
-    })
-    .sort((a, b) => a.above - b.above);
-  if (tiers.length) rates.tiers = tiers;
+  const rates = toRateSchedule(cost);
+  if (!rates) return null;
+  if (isRecord(cost.service_tiers)) {
+    const serviceTiers = Object.fromEntries(Object.entries(cost.service_tiers)
+      .map(([tier, schedule]) => [tier, toRateSchedule(schedule)])
+      .filter(([, schedule]) => schedule));
+    if (Object.keys(serviceTiers).length) rates.serviceTiers = serviceTiers;
+  }
   return rates;
 }
 
-/**
- * Build the trimmed pricing table written next to the database.
- * @param {object} catalog   models.dev api.json
- * @param {string[]} localIds proxyroute provider ids from the registry
- * @returns {{ providers: Record<string, Record<string, object>> }}
- */
+function toRateSchedule(cost) {
+  if (!hasTokenUnit(cost, "usd_per_million_tokens")) return null;
+  const rates = rateFields(cost, COST_FIELDS);
+  if (!hasBaseRates(rates)) return null;
+  const tiers = [];
+  const rows = cost.tiers ?? (isRecord(cost.context_over_200k)
+    ? [{ ...cost.context_over_200k, tier: { type: "context", size: 200_000 } }]
+    : []);
+  if (!Array.isArray(rows)) return null;
+  for (const row of rows) {
+    const threshold = row?.tier?.size;
+    if (row?.tier?.type !== "context" || !isContextThreshold(threshold) ||
+        !hasTokenUnit(row, "usd_per_million_tokens")) continue;
+    const parsed = rateFields(row, COST_FIELDS);
+    if (hasBaseRates(parsed)) tiers.push({ above: threshold, ...parsed });
+  }
+  const sorted = sortContextTiers(tiers);
+  if (!sorted) return null;
+  if (sorted.length) rates.tiers = sorted;
+  return rates;
+}
+
 export function buildPricing(catalog, localIds = []) {
   const keep = new Set(VENDOR_PROVIDERS);
-  for (const id of localIds) {
-    const upstream = PRICING_PROVIDER_ALIASES[id] || id;
-    if (catalog?.[upstream]) keep.add(upstream);
-  }
-  const providers = {};
+  for (const id of localIds) keep.add(own(PRICING_PROVIDER_ALIASES, id) || id);
+
+  const providers = Object.create(null);
   for (const upstream of keep) {
-    const models = catalog?.[upstream]?.models;
-    if (!models) continue;
-    const table = {};
-    for (const [modelId, model] of Object.entries(models)) {
+    const provider = own(catalog, upstream);
+    if (provider?.id !== undefined && provider.id !== upstream) continue;
+    const models = provider?.models;
+    if (!isRecord(models)) continue;
+    const rows = Object.entries(models).flatMap(([id, model]) => {
+      if (!isModelId(id) || (model?.id !== undefined && model.id !== id)) return [];
       const rates = toRates(model?.cost);
-      if (!rates) continue;
-      const id = baseModelId(modelId);
-      // first wins: "vendor/x" and "x" can collapse to the same id on gateways
-      if (!table[id]) table[id] = rates;
-    }
-    if (Object.keys(table).length) providers[upstream] = table;
+      return rates ? [[id, rates]] : [];
+    });
+    if (rows.length) providers[upstream] = Object.fromEntries(rows);
   }
   return { providers };
 }
 
-function findIn(table, model) {
-  if (!table) return null;
-  for (const id of modelIdCandidates(model)) {
-    if (table[id]) return { id, rates: table[id] };
+// Check exact IDs first. A bare gateway ID may refer to a qualified ID only
+// when precisely one full identity in the gateway table has that same leaf.
+export function catalogModelIds(table, target, model, exactOnly = false) {
+  const rows = own(table?.providers, target.provider);
+  if (!isRecord(rows)) return [];
+  // The selected provider may sell another publisher's product under its full ID.
+  // Namespace checks only govern fallback to a different spelling.
+  if (own(rows, model) !== undefined) return [model];
+  if (target.kind === "vendor") {
+    const namespace = qualifiedVendor(model);
+    if (namespace && namespace !== target.provider) return [];
+    if (namespace) {
+      const bare = model.slice(model.indexOf("/") + 1);
+      return own(rows, bare) !== undefined ? [bare] : [];
+    }
+    if (exactOnly) return [];
+    return Object.keys(rows).filter(id => qualifiedVendor(id) === target.provider &&
+      id.slice(id.indexOf("/") + 1) === model);
   }
-  return null;
+  if (exactOnly || model.includes("/")) return [];
+  return Object.keys(rows).filter(id => id.endsWith("/" + model));
 }
 
-/**
- * Resolve a request's price from a built pricing table.
- * @returns {{ rates: object, provider: string, model: string, kind: "gateway"|"vendor" } | null}
- */
-export function lookupCatalogPricing(table, provider, model) {
-  if (!table?.providers || !model) return null;
-  if (provider && !SUBSCRIPTION_PROVIDERS.has(provider)) {
-    const upstream = PRICING_PROVIDER_ALIASES[provider] || provider;
-    const hit = findIn(table.providers[upstream], model);
-    if (hit) return { rates: hit.rates, provider: upstream, model: hit.id, kind: "gateway" };
+// Even an explicit source alias must stay within its publisher and billing variant.
+export function compatibleAlias(alias, target) {
+  const namespace = id => id.slice(0, id.lastIndexOf("/") + 1);
+  const variant = id => id.match(/:[^/]+$|-(?:pro|fast|flex|\d{8}|\d{4}-\d{2}-\d{2})$/i)?.[0];
+  return isModelId(alias) && isModelId(target) && namespace(alias) === namespace(target) &&
+    variant(alias) === variant(target);
+}
+
+export function catalogRateHit(table, target, id, options) {
+  if (!isModelId(id)) return null;
+  const rows = own(table?.providers, target.provider);
+  const requested = own(rows, id);
+  const model = requested?.aliasOf ?? id;
+  if (model !== id && !compatibleAlias(id, model)) return null;
+  const raw = own(rows, model);
+  if (raw?.aliasOf !== undefined || !hasTokenUnit(raw, "usd_per_million_tokens")) return null;
+  const selected = selectServiceRates(raw, options?.serviceTier, target.requestProvider ?? target.provider);
+  const rates = validateRateSchedule(selected);
+  if (!rates) return null;
+  if (selected === raw && isRecord(raw.serviceTiers)) {
+    const serviceTiers = Object.fromEntries(Object.entries(raw.serviceTiers)
+      .map(([tier, schedule]) => [tier, validateRateSchedule(schedule)])
+      .filter(([, schedule]) => schedule));
+    if (Object.keys(serviceTiers).length) rates.serviceTiers = serviceTiers;
   }
-  const vendor = vendorForModel(model);
-  if (vendor) {
-    const hit = findIn(table.providers[vendor], model);
-    if (hit) return { rates: hit.rates, provider: vendor, model: hit.id, kind: "vendor" };
-  }
-  return null;
+  return {
+    provider: target.provider, kind: target.kind, model, rates,
+    ...(options?.serviceTier ? { serviceTier: options.serviceTier } : {}),
+    ...Object.fromEntries([
+      ["version", selected.version ?? raw.version],
+      ["validFrom", selected.validFrom ?? raw.validFrom ?? raw.effectiveFrom],
+      ["validTo", selected.validTo ?? raw.validTo ?? raw.effectiveTo],
+    ].filter(([, value]) => typeof value === "string" && value.length)),
+  };
+}
+
+export function lookupCatalogPricing(table, provider, model, options) {
+  const target = pricingTarget(provider, model);
+  if (!target || (table?.v !== undefined && table.v !== PRICING_VERSION)) return null;
+  const ids = catalogModelIds(table, target, model);
+  return ids.length === 1 ? catalogRateHit(table, target, ids[0], options) : null;
 }

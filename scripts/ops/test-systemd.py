@@ -30,9 +30,14 @@ case "$url" in
   https://github.com/ckrkmz/proxyroute/releases/download/*) cp "/mnt/fixture/$(basename "$url")" "$dest";;
   http://127.0.0.1:20128/api/health)
     /usr/bin/curl "${args[@]}"
-    if [[ -f /run/reject-candidate ]] && grep -qF -f /run/reject-candidate /usr/lib/node_modules/proxyroute/package.json; then
-      touch /run/candidate-ready
-      exit 22
+    if [[ -f /run/reject-candidate ]]; then
+      # Match only the installed version. Even 1.1.0 depends on node-machine-id 1.1.12.
+      installed=$(node -p 'JSON.stringify(require(process.argv[1]).version)' /usr/lib/node_modules/proxyroute/package.json)
+      rejected=$(cat /run/reject-candidate)
+      if [[ "$installed" == "$rejected" ]]; then
+        touch /run/candidate-ready
+        exit 22
+      fi
     fi;;
   *) exit 22;;
 esac

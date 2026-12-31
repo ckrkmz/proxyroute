@@ -1,10 +1,11 @@
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
 import { chatBodyLimit, publicOutputPolicy, isPublicRequest } from "@/sse/config/publicRequests.js";
-import { bindInference, currentInference, noteAttempt } from "@/lib/observability/requestContext.js";
+import { bindInference, currentInference, noteAttempt, runFusionPanel } from "@/lib/observability/requestContext.js";
 import { endLiveRoute, updateLiveRoute } from "@/lib/observability/liveRoutes.js";
 import { observeConnection } from "@/lib/observability/providerHealth.js";
 import { classifyInferenceError } from "open-sse/services/inferenceError.js";
 import { inferenceRoute } from "@/lib/observability/inferenceRoute.js";
+import { logLabel } from "@/lib/observability/logPrivacy.js";
 import "open-sse/index.js";
 
 import {
@@ -172,7 +173,7 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 
     if (comboStrategy === "fusion") {
-      log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+      log.info("CHAT", `Combo "${logLabel(modelStr)}" with ${comboModels.length} models (strategy: fusion)`);
       return handleFusionChat({
         body,
         models: comboModels,
@@ -182,7 +183,8 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+          const run = () => handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+          return isPanel ? runFusionPanel(run) : run();
         },
         log,
         comboName: modelStr,
@@ -193,7 +195,7 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[modelStr] || {};
-    log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+    log.info("CHAT", `Combo "${logLabel(modelStr)}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
     return handleComboChat({
       body,
       models: augmentedModels,
@@ -220,7 +222,7 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
   const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
-    log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
+    log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${logLabel(modelStr)}" → trying ${soloAugmented.map(logLabel).join(", ")}`);
     return handleComboChat({
       body,
       models: soloAugmented,
@@ -273,7 +275,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 
       if (comboStrategy === "fusion") {
-        log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+        log.info("CHAT", `Combo "${logLabel(modelStr)}" with ${comboModels.length} models (strategy: fusion)`);
         return handleFusionChat({
           body,
           models: comboModels,
@@ -283,7 +285,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+            const run = () => handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+            return isPanel ? runFusionPanel(run) : run();
           },
           log,
           comboName: modelStr,
@@ -296,7 +299,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const comboCfg = comboStrategies[modelStr] || {};
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
       const nestedSessionId = nestedSession?.sessionId || null;
-      log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+      log.info("CHAT", `Combo "${logLabel(modelStr)}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
       return handleComboChat({
         body,
         models: augmentedModels,
@@ -350,7 +353,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         }
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
-        log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
+        const safeModel = logLabel(model);
+        const safeError = model && safeModel !== model ? String(errorMsg).replaceAll(model, safeModel) : errorMsg;
+        log.warn("CHAT", `[${logLabel(`${provider}/${model}`)}] ${safeError} (${credentials.retryAfterHuman})`);
         return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
       }
       if (excludeConnectionIds.size === 0) {
@@ -481,7 +486,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Access-program rejection: try the next account without locking the model.
       if (!keyAccess?.accessProgram) return result.response;
       accessProgramDenied.set(deniedKey(credentials.connectionId, model), Date.now() + ACCESS_PROGRAM_DENY_MS);
-      log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} access program rejected → NEXT ACCOUNT`);
+      log.warn("FALLBACK", `⇄ ACC:${logLabel(credentials.connectionName || "-")} access program rejected → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;
       lastStatus = result.status;
@@ -497,7 +502,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     await observeConnection(credentials.connectionId, failure, reportedQuota);
     if (shouldFallback) {
-      log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
+      log.warn("FALLBACK", `⇄ ACC:${logLabel(credentials.connectionName || "-")} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;
       lastStatus = result.status;

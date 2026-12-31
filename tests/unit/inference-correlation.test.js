@@ -61,6 +61,41 @@ it("correlates concurrent JSON and SSE, validates separate client IDs and joins 
   }
 });
 
+it.each([false, true])("records each fusion panel and the repeated judge exactly once (stream=%s)", async stream => {
+  const name = "fusion-accounting";
+  const models = ["panel-a", "panel-b"];
+  const combo = await repo.createCombo({ name, models: models.map(m => provider + "/" + m) });
+  const rates = input => ({ [provider]: { "panel-a": { input, output: 2 }, "panel-b": { input: 3, output: 4 } } });
+  const start = db.get("SELECT coalesce(max(id),0) AS id FROM usageHistory").id;
+  try {
+    await repo.updatePricing(rates(1));
+    await repo.updateSettings({ comboStrategies: { [name]: { fallbackStrategy:"fusion" } } });
+    fake.execute.mockClear().mockImplementation(async ({ stream: streaming }) => {
+      // The default judge repeats panel-a. Its original quote must survive the intervening edit.
+      if (fake.execute.mock.calls.length === 2) await repo.updatePricing(rates(9));
+      return { response: upstream(streaming), url:"fixture", headers:{}, transformedBody:{} };
+    });
+    const response = await post(request(stream, {}, name));
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(stream ? "[DONE]" : "hello");
+    expect(fake.execute).toHaveBeenCalledTimes(3);
+    expect(await repo.getPricingForModel(provider, "panel-a")).toMatchObject({ input: 9 });
+    const history = db.all("SELECT * FROM usageHistory WHERE id > ? ORDER BY model", [start]);
+    expect(history.map(r => r.model)).toEqual(["panel-a", "panel-a", "panel-b"]);
+    expect(history.map(r => r.cost)).toEqual([0.000007, 0.000007, 0.000017]);
+    expect(new Set(history.map(r => r.requestId)).size).toBe(3);
+    expect(rows(response.headers.get("x-request-id"))).toMatchObject([{ model:"panel-a" }]);
+    for (const row of history) {
+      expect(row).toMatchObject({ promptTokens:3, completionTokens:2 });
+      expect(JSON.parse(row.meta)).toMatchObject({ attempts:1, fallbacks:0 });
+    }
+  } finally {
+    await repo.updateSettings({ comboStrategies: {} });
+    await repo.deleteCombo(combo.id);
+    for (const model of models) await repo.resetPricing(provider, model);
+  }
+});
+
 it("least-connections sends three overlapping requests to three accounts", async () => {
   const third = await repo.createProviderConnection({ provider, authType:"apikey", name:"third", apiKey:"fake",
     providerSpecificData: { apiType:"chat", baseUrl:"https://fixture.invalid" } });
@@ -140,9 +175,10 @@ it("keeps one budget reservation and one charge through an explicit 429 fallback
     expect(fake.budget).toHaveBeenCalledTimes(2);
     expect(db.all("SELECT state,actualMicros FROM budgetReservations WHERE requestId=?", [id])).toEqual([{state:"settled",actualMicros:7}]);
     await vi.waitFor(() => expect(rows(id)).toHaveLength(1));
-    expect(JSON.parse(rows(id)[0].meta)).toMatchObject({attempts:2, fallbacks:1, finalConnectionId:second.id});
+    const meta = JSON.parse(rows(id)[0].meta);
+    expect(meta).toMatchObject({attempts:2, fallbacks:1, finalConnectionId:second.id, costStatus:"priced"});
     expect(rows(id)[0].cost).toBe(7e-6);
-    expect(JSON.parse(rows(id)[0].meta).pricing).toEqual({source:"user",version:policy.tariffDate});
+    expect(meta.pricing).toEqual({source:"user",version:policy.tariffDate,settled:true,promptTokens:usage.prompt_tokens});
   } finally { await repo.updateProviderConnection(first.id,{testStatus:"active"}); }
 });
 
@@ -199,16 +235,18 @@ it("one usage row after 429 then second connection success", async () => {
     response: credentials.connectionId === first.id ? Response.json({ error:"too many requests" }, { status:429, headers:{"retry-after":"30"} }) : upstream(stream),
     headers:{}, url:"fixture", transformedBody:{},
   }));
-  const response = await post(request(false));
-  expect(response.status).toBe(200);
-  const id = response.headers.get("x-request-id");
-  await vi.waitFor(() => expect(rows(id)).toHaveLength(1));
-  expect(JSON.parse(rows(id)[0].meta)).toMatchObject({ attempts:2, fallbacks:1, finalConnectionId:second.id, errorCategory:null });
-  const locked = await repo.getProviderConnectionById(first.id);
-  expect(locked.lastErrorCategory).toBe("rate_limited");
-  const remaining = Date.parse(locked.modelLock___all) - Date.now();
-  expect(remaining).toBeGreaterThan(28000);
-  expect(remaining).toBeLessThanOrEqual(30000);
+  try {
+    const response = await post(request(false));
+    expect(response.status).toBe(200);
+    const id = response.headers.get("x-request-id");
+    await vi.waitFor(() => expect(rows(id)).toHaveLength(1));
+    expect(JSON.parse(rows(id)[0].meta)).toMatchObject({ attempts:2, fallbacks:1, finalConnectionId:second.id, errorCategory:null });
+    const locked = await repo.getProviderConnectionById(first.id);
+    expect(locked.lastErrorCategory).toBe("rate_limited");
+    const remaining = Date.parse(locked.modelLock___all) - Date.now();
+    expect(remaining).toBeGreaterThan(28000);
+    expect(remaining).toBeLessThanOrEqual(30000);
+  } finally { await repo.updateProviderConnection(first.id,{testStatus:"active"}); }
 });
 
 it.each([false,true])("joins settled tariff, usage and reservation for stream=%s", async stream => {
@@ -248,13 +286,18 @@ it.each([
   if (outcome instanceof Error) fake.refresh.mockRejectedValue(outcome);
   else fake.refresh.mockResolvedValue(outcome);
   fake.execute.mockResolvedValue({ response: Response.json({ error: "unauthorized" }, { status: 401 }), headers: {}, url: "fixture" });
-  const response = await post(request(false));
-  expect(response.ok).toBe(false);
-  expect(fake.refresh).toHaveBeenCalled();
-  expect(JSON.parse(rows(response.headers.get("x-request-id"))[0].meta).errorCategory).toBe(category);
-  const { providerHealth } = await import("@/lib/observability/providerHealth.js");
-  expect((await providerHealth()).find(c => c.id === oauth.id)).toMatchObject({ state, lastErrorCategory: category, isActive: true, quota: { known: false } });
-  await repo.updateProviderConnection(oauth.id, { isActive: false });
+  try {
+    const response = await post(request(false));
+    expect(response.ok).toBe(false);
+    expect(fake.refresh).toHaveBeenCalled();
+    expect(JSON.parse(rows(response.headers.get("x-request-id"))[0].meta).errorCategory).toBe(category);
+    const { providerHealth } = await import("@/lib/observability/providerHealth.js");
+    expect((await providerHealth()).find(c => c.id === oauth.id)).toMatchObject({ state, lastErrorCategory: category, isActive: true, quota: { known: false } });
+  } finally {
+    await repo.updateProviderConnection(oauth.id, { isActive: false });
+    await repo.updateProviderConnection(first.id, { isActive: true });
+    await repo.updateProviderConnection(second.id, { isActive: true });
+  }
 });
 
 it.each([1, 6])("routes Codex chat with %i of six accounts missing the model", async missing => {

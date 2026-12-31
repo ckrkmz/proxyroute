@@ -3,9 +3,15 @@ const MASK = "[REDACTED]";
 const MAX_DEPTH = 48;
 const nativeStack = Object.getOwnPropertyDescriptor(new Error(), "stack")?.get;
 const stackFormatter = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace")?.value;
-const secretValue = /-----BEGIN [\w -]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w -]*PRIVATE KEY-----|$)|\b(?:Bearer|Basic)\s+(?!\[REDACTED\])[^\s"',;}]+|\b(?:sk-[\w-]+|AIza[\w-]+|gh[pousr]_[\w-]+|github_pat_[\w-]+|eyJ[\w-]*\.[\w-]*(?:\.[\w-]*){1,3})|(?<![\w])[a-f0-9]{24}(?![\w])/gi;
+const secretValue = /-----BEGIN [\w -]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w -]*PRIVATE KEY-----|$)|\b(?:Bearer|Basic)\s+(?!\[REDACTED\])[^\s"',;}]+|\b(?:xox[baprs]-[\w-]+|sk-[\w-]+|AIza[\w-]+|gh[pousr]_[\w-]+|github_pat_[\w-]+|eyJ[\w-]*\.[\w-]*(?:\.[\w-]*){1,3})|(?<![\w])[a-f0-9]{24}(?![\w])/gi;
+const embeddedSecret = /(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{10,}|AIza[\w-]{30,}|(?:AKIA|ASIA)[a-z0-9]{16}|eyJ[\w-]{8,}(?:\.[\w-]{4,}){2}/gi;
 const absoluteUrl = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\x60|]+|(?<![\w:/])\/\/[^\s"'<>\x60|]+/gi;
 const relativeUrl = /(?<![\w:/])\/(?!\/)[^\s"'<>\x60|]+/g;
+const email = /(?<![\w.!#$%&'*+\-=?^`{|}~])[\w.!#$%&'*+\-=?^`{|}~]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}/gi;
+const unsafeLabel = /[<>\\?#\x00-\x1f\x7f]|:\/\/|(?:^|[\s/])(?:\/{1,2}|\.{1,2}\/|~\/|[a-z]:\/|(?:data|mailto|otpauth(?:-migration)?):)/i;
+// Dated model labels use short digit runs. Mask long mixed opaque suffixes.
+const opaqueSuffix = /(?:^|[\s/@._-])(?=[a-z\d]{16,}(?![a-z\d]))(?=[a-z\d]*[a-z])[a-z\d]*\d{10,}(?![a-z\d])/i;
+const labelField = /^(?:(?:raw|requested|routed|resolved|upstream|actual|pricing)?model(?:id|name|version)?|(?:previous)?responseid|(?:request|connection|session)?id|pricing(?:ref|reference|key)|tariff(?:ref|reference|key)|ref|combo)$/;
 const pathSecret = /^(?:apikey|accesstoken|refreshtoken|proxytoken|recoverycode|resetpassword|password|secret)$/;
 const authField = /(?:authorization|cookie)$/i;
 const labeledField = /(?<![\w-])([a-z_][\w.-]{0,95}(?:[ \t]+(?:api[ \t]+key|key|code|codes|token|secret|assertion|verifier|response|password)){0,2})(["']?[ \t]*[:=][ \t]*)/gi;
@@ -24,9 +30,75 @@ function decoded(text) {
   try { return decodeURIComponent(text); } catch { return text; }
 }
 
+function fieldName(key) {
+  return decoded(key).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 function secretField(key) {
-  const normalized = decoded(key).toLowerCase().replace(/[^a-z0-9]/g, "");
-  return sensitiveNames.some(pattern => pattern.test(normalized));
+  return sensitiveNames.some(pattern => pattern.test(fieldName(key)));
+}
+
+function logLabel(value) {
+  if (typeof value !== "string") return MASK;
+  const plain = decoded(value);
+  return unsafeLabel.test(plain) || opaqueSuffix.test(plain) || plain.search(email) !== -1 ||
+    redactSecrets(plain) !== plain ? MASK : value;
+}
+
+function redactLineLabels(value) {
+  // Chat and stream summaries embed model identifiers in otherwise free-form lines.
+  const hidden = new Set();
+  function modelLabel(label) {
+    const safe = logLabel(label);
+    if (label !== safe) {
+      hidden.add(label);
+      const slash = label.indexOf("/");
+      if (slash > 0 && logLabel(label.slice(slash + 1)) === MASK) hidden.add(label.slice(slash + 1));
+    }
+    return safe;
+  }
+  const result = value
+    .replace(/(\bPOST )([^\r\n]+?)( → )([^\r\n]+?)(?= · |$)/gm,
+      (_match, prefix, requested, arrow, routed) => prefix + modelLabel(requested) + arrow + modelLabel(routed))
+    .replace(/(\b(?:ERROR|BLOCKED) \d+ · |\b(?:TOKEN REFRESHED|ABORTED) · | · (?=[^\r\n]+ · \d+ms$))([^\r\n]+?)(?= · |$)/gm,
+      (_match, prefix, model) => prefix + modelLabel(model))
+    .replace(/(\] (?:✗|⚡) )([^\r\n]+?)(?= · (?:ABORTED|ERROR:))/g,
+      (_match, prefix, model) => prefix + modelLabel(model))
+    .replace(/(\b[A-Z][A-Z0-9_-]* \| )([^\r\n]+?)(?= \| (?:\d+ msgs|conn=|blocked pipe:))/gi,
+      (_match, prefix, model) => prefix + logLabel(model))
+    .replace(/(\[DBG:CTRL\] )([^\r\n]+?)(?= \| disconnect=)/g, (_match, prefix, model) => prefix + logLabel(model))
+    .replace(/(\b(?:Trying model \d+\/\d+: |(?:[Mm]odel|Panel) |empty-peek error on |smart-router selected |Judging \d+ answers with ))([^\r\n]+?)(?= (?:succeeded|returned|failed|rejected|transient|threw|timed|dropped|ok|unparseable|\(confidence:)|, returning|$)/gm,
+      (_match, prefix, model) => prefix + logLabel(model))
+    .replace(/(\b(?:Combo|model|session) ")([^"\r\n]*)(")/gi,
+      (_match, prefix, label, quote) => prefix + logLabel(label) + quote)
+    .replace(/(\b(?:fallback to order: |panel=\d+ )\[)([^\r\n]*?)(\])(?= \||$)/gm,
+      (_match, prefix, labels, bracket) => prefix + labels.split(", ").map(logLabel).join(", ") + bracket);
+  // A provider error can repeat the same model in its diagnostic text.
+  let safe = result;
+  for (const label of hidden) safe = safe.replaceAll(label, MASK);
+  return safe;
+}
+
+function redactLabelFields(value) {
+  const fields = /(?<![\w./@-])([\w.-]+)["']?[ \t]*[:=][ \t]*/g;
+  const unquotedLabel = /[^\s,;|}\]]+/y;
+  let offset = 0;
+  let result = "";
+  for (let match; (match = fields.exec(value)); ) {
+    if (!labelField.test(fieldName(match[1].split(".").at(-1)))) continue;
+    const start = fields.lastIndex;
+    if (value[start] === "[" || value[start] === "{") continue;
+    const quote = /^["']/.test(value[start] || "") ? value[start] : "";
+    unquotedLabel.lastIndex = start;
+    const end = quote ? valueEnd(value, start, match[1]) : start + (unquotedLabel.exec(value)?.[0].length ?? 0);
+    const raw = value.slice(start, end);
+    const label = quote ? raw.slice(1, raw.endsWith(quote) ? -1 : undefined) : raw;
+    fields.lastIndex = end;
+    if (logLabel(label) === label) continue;
+    result += value.slice(offset, start) + quote + MASK + quote;
+    offset = end;
+  }
+  return result + value.slice(offset);
 }
 
 // Preserve path text and origin while removing userinfo, query, and fragment.
@@ -35,7 +107,7 @@ function safePath(input) {
   let hideNext = false;
   return input.split("/").map(segment => {
     const plain = decoded(segment);
-    const safe = plain.replace(secretValue, MASK);
+    const safe = plain.replace(secretValue, MASK).replace(embeddedSecret, MASK);
     const result = (hideNext && segment) || plain !== safe ? MASK : segment;
     hideNext = pathSecret.test(plain.toLowerCase().replace(/[-_]/g, ""));
     return result;
@@ -82,11 +154,7 @@ function valueEnd(text, start, key) {
   return end.exec(text)?.index ?? text.length;
 }
 
-function redactText(value, depth, seen) {
-  if (/^\s*[[{"]/.test(value)) {
-    try { return JSON.stringify(visit(JSON.parse(value), depth + 1, seen)); } catch { /* free text */ }
-  }
-  const text = value.replace(absoluteUrl, withoutUrlSecrets).replace(relativeUrl, withoutUrlSecrets);
+function redactSecrets(text) {
   // Do assignments before value patterns so schemes and cookie pairs are consumed together.
   const fields = new RegExp(labeledField);
   let offset = 0;
@@ -98,7 +166,27 @@ function redactText(value, depth, seen) {
     safe += text.slice(offset, fields.lastIndex) + quote + MASK + quote;
     offset = fields.lastIndex = valueEnd(text, fields.lastIndex, key);
   }
-  return (safe + text.slice(offset)).replace(secretValue, MASK);
+  return (safe + text.slice(offset)).replace(secretValue, MASK).replace(embeddedSecret, MASK);
+}
+
+function redactText(value, depth, seen) {
+  if (/^\s*[[{"]/.test(value)) {
+    try { return JSON.stringify(visit(JSON.parse(value), depth + 1, seen)); } catch { /* free text */ }
+  }
+  const text = redactLabelFields(redactLineLabels(value)).replace(absoluteUrl, withoutUrlSecrets).replace(relativeUrl, withoutUrlSecrets);
+  return redactSecrets(text).replace(email, MASK);
+}
+
+// Different labels can redact to the same key. Keep their counts separate.
+function distinctEntries(entries) {
+  const result = Object.create(null);
+  let ordinal = 0;
+  for (const [key, value] of entries) {
+    let label = key;
+    while (Object.hasOwn(result, label)) label = MASK + " " + (++ordinal);
+    result[label] = value;
+  }
+  return { ...result };
 }
 
 function visit(value, depth, seen) {
@@ -113,8 +201,8 @@ function visit(value, depth, seen) {
     if (typeof URL === "function" && value instanceof URL)
       return withoutUrlSecrets(URL.prototype.toString.call(value));
     if (typeof Headers === "function" && value instanceof Headers)
-      return Object.fromEntries(Array.from(Headers.prototype.entries.call(value), ([k, v]) =>
-        [k, secretField(k) ? MASK : visit(v, depth + 1, seen)]));
+      return distinctEntries(Array.from(Headers.prototype.entries.call(value), ([k, v]) =>
+        [logLabel(k), secretField(k) ? MASK : visit(v, depth + 1, seen)]));
     if (typeof ArrayBuffer === "function" && (ArrayBuffer.isView(value) || value instanceof ArrayBuffer))
       return MASK;
     if (value instanceof Date) return Date.prototype.toJSON.call(value);
@@ -153,10 +241,14 @@ function visit(value, depth, seen) {
       const val = nativeErrorStack ? nativeStack.call(value) : descriptor.value;
       const otp = key === "code" && (authCode ||
         /^(?:\d{6}|[a-f0-9]{24})$/i.test(typeof val === "string" || typeof val === "number" ? String(val) : ""));
-      out.push([redactText(key, depth, seen), secretField(key) || otp || (!nativeErrorStack && !Object.hasOwn(descriptor, "value"))
-        ? MASK : visit(val, depth + 1, seen)]);
+      const safeKey = logLabel(key) === MASK ? MASK : redactText(key, depth, seen);
+      const isLabel = labelField.test(fieldName(key));
+      const hidden = secretField(key) || otp || (!nativeErrorStack && !Object.hasOwn(descriptor, "value")) ||
+        (isLabel && val && typeof val === "object");
+      const safeValue = hidden ? MASK : isLabel && typeof val === "string" ? logLabel(val) : visit(val, depth + 1, seen);
+      out.push([safeKey, safeValue]);
     }
-    return Object.fromEntries(out);
+    return distinctEntries(out);
   } catch {
     return MASK;
   } finally {
@@ -177,4 +269,4 @@ function logTarget(value) {
   return logText(typeof value === "string" ? withoutUrlSecrets(value) : value);
 }
 
-module.exports = { redactLogValue, logText, logTarget };
+module.exports = { redactLogValue, logText, logTarget, logLabel };

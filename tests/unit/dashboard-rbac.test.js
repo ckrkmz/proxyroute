@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from "vitest";
+import { beforeAll, afterAll, beforeEach, onTestFinished, describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { SignJWT } from "jose";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -29,6 +29,7 @@ const passwordRequest = (url, body) => new NextRequest(origin + url, { method: "
 
 beforeAll(async () => {
   vi.stubEnv("DATA_DIR", dir); vi.stubEnv("HOME", dir); vi.stubEnv("JWT_SECRET", secret);
+  vi.stubEnv("MODEL_CATALOG_SYNC", "off");
   vi.stubEnv("BASE_URL", "http://localhost");
   vi.stubEnv("INITIAL_PASSWORD", "fixture-dashboard-password");
   vi.stubEnv("PROXYROUTE_PEER_TOKEN", "rbac-peer");
@@ -314,13 +315,25 @@ it("invalidates sessions on password change and CLI reset, prevents epoch rollba
   expect((await repo.getSettings()).sessionEpoch).toBe(before + 3);
 });
 
+// These tests share an otherwise empty temporary usage database. Keep both
+// aggregation paths and the gateway key inventory independent of test order.
+async function usageFixtureKey(...args) {
+  const key = await repo.createApiKey(...args);
+  onTestFinished(async () => {
+    driver.run("DELETE FROM usageHistory");
+    driver.run("DELETE FROM usageDaily");
+    await repo.deleteApiKey(key.id);
+  });
+  return key;
+}
+
 it("serves only viewer-safe fields, even with credentials in connections and nested imported data", async () => {
   const marker = "fixture-hidden-secret";
   await repo.createProviderConnection({ provider: "fixture-provider", authType: "oauth", accessToken: marker,
     refreshToken: marker, lastError: marker, apiKey: marker, providerSpecificData: { connectionProxyUrl: marker } });
   await repo.createCombo({ name: "fixture-combo", models: ["fixture-provider/chat", { token: marker }] });
   await repo.addCustomModel({ id: "rbac-fixture", providerAlias: "fixture-provider", caps: { secret: marker } });
-  const key = await repo.createApiKey("Read-only fixture", "fixture-machine");
+  const key = await usageFixtureKey("Read-only fixture", "fixture-machine");
   await repo.saveRequestUsage({ apiKey: key.key, endpoint: marker, model: "rbac-fixture", provider: "fixture-provider",
     tokens: { prompt_tokens: 1, completion_tokens: 1 } });
   const routes = [
@@ -342,17 +355,97 @@ it("serves only viewer-safe fields, even with credentials in connections and nes
     });
     if (path === "/api/usage/stats") expect(JSON.parse(body)).toEqual({
       totalRequests: 1, totalCost: 0, totalCachedTokens: 0, totalCompletionTokens: 1, totalPromptTokens: 1,
+      partialUsage: 0, usageUnreported: 0, inputUnreported: 0, outputUnreported: 0, unknownCosts: 1, pendingCosts: 0,
     });
   }
   expect((await gate("/dashboard", "POST")).status).toBe(403);
   expect((await gate("/API/keys?view=summary")).status).toBe(403);
 });
 
+it("serves exact SQLite usage coverage totals to viewers and keeps request dimensions with admins", async () => {
+  const { GET } = await import("@/app/api/usage/stats/route");
+  const provider = "viewer-coverage-fixture";
+  const model = "gemini-private-fixture";
+  const endpoint = "/private-usage-endpoint-fixture";
+  const key = await usageFixtureKey("Private usage key", "fixture-machine", { project: "Private usage team" });
+  const connection = await repo.createProviderConnection({ provider: "gemini", name: "Private usage account" });
+  await repo.updatePricing({ [provider]: {
+    "custom-zero": { input: 0, output: 0 },
+    "custom-priced": { input: 1, output: 2 },
+  } });
+
+  const timestamp = new Date().toISOString();
+  const common = { timestamp, apiKey: key.key, endpoint };
+  const gemini = [
+    ["partial", { prompt_tokens: 80, reasoning_tokens: 10 }],
+    ["reported", { prompt_tokens: 0, completion_tokens: 0 }],
+    ["missing", null],
+    ["estimated", { prompt_tokens: 17, completion_tokens: 3 }],
+  ];
+  for (const [usageKind, tokens] of gemini) {
+    await repo.saveRequestUsage({
+      ...common, provider: "gemini", model, connectionId: connection.id, usageKind, tokens,
+      requestId: `viewer-gemini-${usageKind}`,
+    });
+  }
+  for (const model of ["no-tariff", "custom-zero", "custom-priced"]) {
+    await repo.saveRequestUsage({
+      ...common, provider, model, usageKind: "reported", tokens: { prompt_tokens: 3, completion_tokens: 2 },
+    });
+  }
+
+  const path = "/api/usage/stats?period=24h";
+  const response = await GET(req(path));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const body = await response.json();
+  expect(body).toEqual({
+    totalRequests: 7, totalPromptTokens: 89, totalCompletionTokens: 6, totalCachedTokens: 0, totalCost: 0.000007,
+    partialUsage: 1, usageUnreported: 2, inputUnreported: 2, outputUnreported: 3, unknownCosts: 4, pendingCosts: 1,
+  });
+
+  expect(await (await GET(req("/api/usage/stats"))).json()).toEqual(body);
+  const adminResponse = await GET(req(path, "GET", admin));
+  expect(adminResponse.status).toBe(200);
+  expect(adminResponse.headers.get("cache-control")).toBe("no-store");
+  const adminStats = await adminResponse.json();
+  expect(adminStats).toMatchObject(body);
+  expect(Object.values(adminStats.byModel)).toContainEqual(expect.objectContaining({ rawModel: model }));
+  expect(Object.values(adminStats.byAccount)).toContainEqual(expect.objectContaining({ accountName: "Private usage account" }));
+  expect(Object.values(adminStats.byApiKey)).toContainEqual(expect.objectContaining({ keyName: "Private usage key" }));
+  expect(Object.values(adminStats.byEndpoint)).toContainEqual(expect.objectContaining({ endpoint }));
+  expect((await GET(req(path, "GET", null))).status).toBe(401);
+  expect((await GET(req("/api/usage/stats?period=invalid"))).status).toBe(400);
+});
+
+it("omits unsafe coverage counts and exposes the boolean flag for legacy daily usage", async () => {
+  const { GET } = await import("@/app/api/usage/stats/route");
+  const dateKey = "2000-01-01";
+  driver.run("INSERT INTO usageDaily (dateKey, data) VALUES (?, ?)", [dateKey, JSON.stringify({
+    partialUsage: { detail: "private-imported-fixture" },
+    usageUnreported: 0.25,
+    inputUnreported: -100,
+    outputUnreported: Number.MAX_SAFE_INTEGER + 1,
+  })]);
+  try {
+    const response = await GET(req("/api/usage/stats?period=all"));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.costCoverageIncomplete).toBe(true);
+    for (const field of ["partialUsage", "usageUnreported", "inputUnreported", "outputUnreported"]) {
+      expect(body).not.toHaveProperty(field);
+    }
+    expect(JSON.stringify(body)).not.toContain("private-imported-fixture");
+  } finally {
+    driver.run("DELETE FROM usageDaily WHERE dateKey = ?", [dateKey]);
+  }
+});
+
 it("applies the project query to analytics and export and rejects unsafe or ambiguous filters", async () => {
   const { GET: analytics } = await import("@/app/api/usage/analytics/route");
   const { GET: download } = await import("@/app/api/usage/export/route");
   const project = "Blue & Green";
-  const key = await repo.createApiKey("Query test", "fixture", { project });
+  const key = await usageFixtureKey("Query test", "fixture", { project });
   await repo.saveRequestUsage({ apiKey: key.key, provider:"query", model:"test", tokens:{prompt_tokens:1} });
   const url = "/api/usage/analytics?period=all&" + new URLSearchParams({project});
   const report = await analytics(req(url, "GET", admin));

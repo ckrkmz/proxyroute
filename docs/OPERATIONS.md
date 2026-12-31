@@ -68,16 +68,27 @@ Add `--force` to restore even if the schema is unchanged. This discards later wr
 
 ## Update handoff and reset credits
 
-For the managed upgrade from schema 16 or 17 to 18, the app reads the host updater's
-`installing` marker for its own version. SQLite holds the migration open while
-the real health endpoint is available. Other requests return 503. The matching
-`done` marker commits the change; stopping the new process before confirmation
-discards the transaction. Keep the updater and service on the same data path,
-with the default 120-second probe deadline. A stale marker or missing
-confirmation can stop startup after 180 seconds. Check the service journal,
-installed package, updater status and schema before a manual restart. Never
-force a success marker. This protection requires the marker and native SQLite,
-and does not cover manual upgrades, a missing marker or failures after commit.
+Schema 17 introduced encryption for provider connections. Schema 18 extended
+encryption to proxies, provider nodes and private settings. Schema 19 adds
+versioned tariff history.
+
+On a managed production upgrade from schema 16, 17 or 18 to 19, a matching
+`installing` marker and native SQLite keep the migration in an open transaction.
+`GET /api/health` is available to the updater, other application requests return
+503, and existing readers still see the old schema. A matching `done` marker
+commits the upgrade. The app then completes any pending gateway-key page and
+WAL cleanup, starts normal retention cleanup for expired usage and logs, and
+starts background jobs.
+
+If the updater rejects the candidate and stops it before confirmation, SQLite
+discards the pending transaction and the updater can restart the previous
+release with its original data. Keep the updater and service on the same data
+path. The default probe deadline is 120 seconds. If confirmation never arrives
+within 180 seconds, or the pending marker disappears or changes unexpectedly,
+the candidate rolls back and exits. Check the service journal, installed package,
+updater status and schema before restarting. Leave status markers to the updater.
+Manual upgrades and starts without a matching marker use the normal migration
+path. For failures after commit, use the recovery procedure below.
 
 Automatic reset remains off by default. For an unconfirmed reset in the quota
 panel, disable automatic use for that account. Check the provider's reset
@@ -219,9 +230,11 @@ The command prints the release that made the backup. The same or a newer release
 
 To unpack an older archive by hand, use a private, empty working directory with `umask 077` and `gpg --output snapshot.tar --decrypt /path/to/snapshot.tar.gpg`, and follow the [restore checklist](#restore-checklist). Never combine a restored database with stale WAL/SHM files.
 
-Migration backups under `DATA_DIR/db/backups/` omit request details. Only the newest three that ProxyRoute made are kept; other directories there are left alone. Pre-migration snapshots containing connections, nodes, proxy pools or settings are sealed. Startup also checks recognized older snapshots and legacy `db.json` files for provider rows. Review cleanup warnings and inventory other backup locations, old exports and SQLite sidecars manually. Keep older full backups until a replacement restore succeeds.
+Lightweight migration snapshots under `DATA_DIR/db/backups/` omit request details and do not include the keys required for recovery. ProxyRoute keeps its three newest migration snapshots. It seals pre-migration snapshots containing connections, nodes, proxy pools or settings. Startup also checks recognized older snapshots and legacy `db.json` files for provider rows. Review cleanup warnings and inventory other backup locations, old exports and SQLite sidecars manually. Keep a separate verified full backup and matching keys before upgrading.
 
-**Rollback after committing schema 18:** an older binary rejects the newer schema. Keep traffic closed and restore the matching pre-upgrade full backup. For an encrypted lightweight snapshot, from a trusted matching checkout run `node scripts/ops/recover-snapshot.mjs /path/to/data.sqlite.enc /path/to/provider-keys /private/new.sqlite`. Use the original filename and a new private output path; `db.json.enc` is supported as well. Check SQLite integrity, version and matching secrets before recovery. The output contains plaintext credentials.
+**Rollback after committing schema 19.** An older binary rejects the newer schema. Close traffic, stop the service and use the [restore checklist](#restore-checklist) with the matching pre-upgrade release, verified full backup, gateway key material and separate provider key archive. For Vault-backed keys, retain access to the original Transit key. Open traffic only after verifying the restored service and reconciling revocations and rotations since the backup.
+
+For manual recovery from a sealed migration snapshot, run `node scripts/ops/recover-snapshot.mjs /path/to/data.sqlite.enc /path/to/provider-keys /private/new.sqlite` from a trusted matching checkout. Use the original snapshot filename and a new private output path. The helper also accepts `db.json.enc`. Protect recovered output as plaintext credential material and check SQLite integrity, schema and matching keys before restoring it.
 
 ## Logs and health
 

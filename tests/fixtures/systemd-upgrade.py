@@ -13,6 +13,8 @@ from http.server import ThreadingHTTPServer
 SEED = Path("/mnt/fixture")
 DATA = Path("/opt/proxyroute_data")
 STATUS = DATA / "update-status.json"
+TARGET_SCHEMA = 19
+TARIFF_TABLES = {"tariffCurrent", "tariffSourceState", "tariffVersions"}
 
 
 def call(method, path, expected=200, body=None, headers=None):
@@ -55,9 +57,12 @@ def wait_for(predicate, label, seconds=600, *, retry=False):
     raise RuntimeError("Timed out: " + label)
 
 
-def schema():
+def schema(*, check_tariffs=False):
     db = sqlite3.connect(f"file:{DATA}/db/data.sqlite?mode=ro", uri=True)
     try:
+        if check_tariffs:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            assert TARIFF_TABLES <= tables
         return int(db.execute("SELECT value FROM _meta WHERE key='schemaVersion'").fetchone()[0])
     finally:
         db.close()
@@ -77,7 +82,7 @@ def rehearsal(mock):
     call("PUT", "/api/keys/" + disabled["id"], 200, {"isActive": False}, admin)
 
     def verify(version, expected_schema):
-        assert schema() == expected_schema
+        assert schema(check_tariffs=expected_schema == TARGET_SCHEMA) == expected_schema
         assert not (DATA / "initial-password").exists()
         admin = login(password)
         result = json.loads(call("GET", "/api/version/update/status", headers=admin)[1])
@@ -107,14 +112,14 @@ def rehearsal(mock):
     # The operator should need only another click, even after a failed unit.
     call("POST", "/api/version/update", 202, {}, admin)
     wait_for(lambda: json.loads(STATUS.read_text())["state"] == "done", "successful retry", retry=True)
-    wait_for(lambda: schema() == 18, "committed migration")
-    verify(candidate, 18)
+    wait_for(lambda: schema() == TARGET_SCHEMA, "committed migration")
+    verify(candidate, TARGET_SCHEMA)
     subprocess.run(["systemctl", "restart", "proxyroute.service"], check=True)
     # During a restart the old listener may reset the connection (curl 56).
     subprocess.run(["/usr/bin/curl", "--retry", "30", "--retry-all-errors", "--retry-delay", "1",
                     "--max-time", "5", "--retry-max-time", "60",
                     "-fs", "-o", "/dev/null", "http://127.0.0.1:20128/api/health"], check=True)
-    verify(candidate, 18)
+    verify(candidate, TARGET_SCHEMA)
     assert not (DATA / "update-request").exists()
     assert Path("/usr/bin/update").read_bytes() == (SEED / "frozen-update").read_bytes()
 

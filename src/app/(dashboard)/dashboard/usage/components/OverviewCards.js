@@ -2,18 +2,30 @@
 
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
+import { translate, useTf } from "@/i18n/runtime";
+import {
+  awaitingPriceText, cachedMetric, costMetric, directionMetric, summaryMoney, totalsRow,
+} from "./usageCoverage";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
 
-function Kpi({ label, value, tone, sub }) {
+function Kpi({ label, value, tone, sub, status, awaiting, unavailable }) {
   return (
     <Card padding="none" className="flex min-w-0 flex-col p-4">
       <span className="text-[13px] text-text-main">{label}</span>
-      <span className={`metric-value mt-3 w-full truncate text-[24px] leading-none ${tone || "text-text-main"}`} title={value}>
+      <span
+        className={`metric-value mt-3 w-full leading-none ${tone || "text-text-main"} ${unavailable
+          ? "text-[15px] [overflow-wrap:anywhere]"
+          : "truncate text-[24px]"}`}
+        title={value}
+      >
         {value}
       </span>
-      <span className="mt-1.5 text-[11px] text-text-subtle">{sub}</span>
+      <div className="mt-1.5 text-[11px] text-text-subtle">
+        {sub}
+        {status && <div>{translate(status)}</div>}
+        {awaiting && <div>{awaiting}</div>}
+      </div>
     </Card>
   );
 }
@@ -23,16 +35,33 @@ Kpi.propTypes = {
   value: PropTypes.string,
   tone: PropTypes.string,
   sub: PropTypes.string,
+  status: PropTypes.string,
+  awaiting: PropTypes.string,
+  unavailable: PropTypes.bool,
 };
 
 export default function OverviewCards({ stats }) {
+  const tf = useTf();
+  const row = totalsRow(stats);
+  const cards = [
+    { label: "Total Requests", metric: { value: row.requests }, sub: "selected period" },
+    { label: "Input Tokens", metric: directionMetric(row, row.promptTokens, row.inputUnreported), sub: "prompt" },
+    { label: "Cached Tokens", metric: cachedMetric(row), tone: "text-indigo-700 dark:text-indigo-300", sub: "cache reads" },
+    { label: "Output Tokens", metric: directionMetric(row, row.completionTokens, row.outputUnreported), tone: "text-[#e5b33a]", sub: "completion" },
+    { label: "Est. Cost", metric: costMetric(row), formatter: summaryMoney, tone: "text-brand-400", sub: "estimated, not billing", awaiting: awaitingPriceText(row, tf) },
+  ];
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-      <Kpi label="Total Requests" value={fmt(stats.totalRequests)} sub="selected period" />
-      <Kpi label="Input Tokens" value={fmt(stats.totalPromptTokens)} sub="prompt" />
-      <Kpi label="Cached Tokens" value={fmt(stats.totalCachedTokens)} tone="text-indigo-300" sub="cache reads" />
-      <Kpi label="Output Tokens" value={fmt(stats.totalCompletionTokens)} tone="text-[#e5b33a]" sub="completion" />
-      <Kpi label="Est. Cost" value={`~${fmtCost(stats.totalCost)}`} tone="text-brand-400" sub="estimated, not billing" />
+      {cards.map(({ label, metric, formatter = fmt, ...props }) => (
+        <Kpi
+          key={label}
+          label={translate(label)}
+          value={metric.value === null ? translate(metric.status) : formatter(metric.value)}
+          status={metric.value === null ? null : metric.status}
+          unavailable={metric.value === null}
+          {...props}
+        />
+      ))}
     </div>
   );
 }

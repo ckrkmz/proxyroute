@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import path from "node:path";
 // Both modules read their file path from DATA_DIR at import time, so the temp
 // data dir has to be in place before the first import.
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-catalog-"));
+const previousDataDir = process.env.DATA_DIR;
 process.env.DATA_DIR = dataDir;
 const catalogFile = path.join(dataDir, "model-catalog.json");
 
@@ -27,10 +28,10 @@ const entries = [
   { provider: "kimi", model: "kimi-k3", current: { contextWindow: 128000, maxOutput: 32000 } },
 ];
 
-let build, getCatalogModalities, invalidateCatalog, syncModelCatalog, startModelCatalogSync, capabilities;
+let build, getCatalogModalities, invalidateCatalog, capabilities;
 
 beforeAll(async () => {
-  ({ build, syncModelCatalog, startModelCatalogSync } = await import("../../src/lib/modelCatalog/sync.js"));
+  ({ build } = await import("../../src/lib/modelCatalog/sync.js"));
   // the builder is exercised directly; a missing export must fail loudly here
   // rather than skip every case below
   expect(typeof build).toBe("function");
@@ -41,8 +42,60 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  if (previousDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = previousDataDir;
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
+
+async function withCatalogSync(modelsTag, test) {
+  const key = Symbol.for("proxyroute.modelCatalogSync");
+  const previousSync = globalThis[key];
+  const previousDb = globalThis._dbAdapter;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-catalog-sync-"));
+  const hooks = new Map(["beforeExit", "SIGINT", "SIGTERM"].map(event => [event, process.listeners(event)]));
+  delete globalThis[key];
+  delete globalThis._dbAdapter;
+  vi.stubEnv("DATA_DIR", dir);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-30T00:00:00Z"));
+  vi.resetModules();
+  const pricedUpstream = {
+    ...upstream,
+    zai: { models: { "glm-4.6v": { ...upstream.zai.models["glm-4.6v"], cost: { input: 1, output: 2 } } } },
+  };
+  const liteLLM = {
+    "gpt-catalog-fixture": {
+      mode: "chat", litellm_provider: "openai", input_cost_per_token: 0.000001, output_cost_per_token: 0.000002,
+    },
+  };
+  const response = (url, modelsTag) => url === "https://models.dev/api.json"
+    ? Response.json(pricedUpstream, { headers: { etag: modelsTag } })
+    : Response.json(liteLLM, { headers: { etag: '"lite"' } });
+  const fetchMock = vi.fn(async url => response(url, modelsTag));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const { syncModelCatalog } = await import("../../src/lib/modelCatalog/sync.js");
+    expect((await syncModelCatalog()).status).toBe("updated");
+    fetchMock.mockClear();
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    await test({ fetchMock, response, syncModelCatalog, file: path.join(dir, "model-catalog.json") });
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    globalThis._dbAdapter?.instance?.close();
+    if (previousDb) globalThis._dbAdapter = previousDb;
+    else delete globalThis._dbAdapter;
+    globalThis[key] = previousSync;
+    for (const [event, existing] of hooks) {
+      for (const listener of process.listeners(event)) {
+        if (!existing.includes(listener)) process.removeListener(event, listener);
+      }
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 describe("model catalog", () => {
   it("keys modalities by gateway and writes no model-only key", () => {
@@ -152,39 +205,24 @@ describe("catalog schema", () => {
   });
 
   it("rebuilds an older-schema file instead of trusting its etag", async () => {
-    fs.writeFileSync(catalogFile, JSON.stringify({ v: 1, etag: 'W/"old"', models: {}, providers: {} }));
-    invalidateCatalog();
-    startModelCatalogSync();   // picks the file's etag + schema version back up
-
-    const sent = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = async (_url, options) => {
-      sent.push(options?.headers || {});
-      return { ok: true, status: 200, headers: new Map([["etag", 'W/"new"']]), json: async () => upstream };
-    };
-    try {
+    await withCatalogSync('W/"old"', async ({ fetchMock, response, syncModelCatalog, file }) => {
+      fs.writeFileSync(file, JSON.stringify({ v: 1, etag: 'W/"old"', models: {}, providers: {} }));
+      fetchMock.mockImplementation(async url => response(url, 'W/"new"'));
       expect((await syncModelCatalog()).status).toBe("updated");
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-    expect(sent[0]["if-none-match"]).toBeUndefined();
-    const written = JSON.parse(fs.readFileSync(catalogFile, "utf8"));
-    expect(written.v).toBe(2);
-    expect(written.models["glm:glm-4.6v"]).toEqual({ vision: true });
+      expect(fetchMock.mock.calls.map(([, options]) => options.headers["if-none-match"]))
+        .toEqual([undefined, '"lite"']);
+      const written = JSON.parse(fs.readFileSync(file, "utf8"));
+      expect(written.v).toBe(2);
+      expect(written.models["glm:glm-4.6v"]).toEqual({ vision: true });
+    });
   });
 
   it("asks upstream for a 304 once the file is current", async () => {
-    const sent = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = async (_url, options) => {
-      sent.push(options?.headers || {});
-      return { ok: false, status: 304, headers: new Map(), json: async () => ({}) };
-    };
-    try {
+    await withCatalogSync('W/"new"', async ({ fetchMock, syncModelCatalog }) => {
+      fetchMock.mockImplementation(async () => new Response(null, { status: 304 }));
       expect((await syncModelCatalog()).status).toBe("unchanged");
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-    expect(sent[0]["if-none-match"]).toBe('W/"new"');
+      expect(fetchMock.mock.calls.map(([, options]) => options.headers["if-none-match"]))
+        .toEqual(['W/"new"', '"lite"']);
+    });
   });
 });

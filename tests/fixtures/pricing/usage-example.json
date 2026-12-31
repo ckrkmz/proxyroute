@@ -1,0 +1,45 @@
+{
+  "note": "Synthetic tariff and stream events. Both providers include thinking in output tokens. Anthropic does not itemise the 40 reasoning tokens. This repo reads prompt_tokens_details.cache_creation_tokens as a gateway extension to the OpenAI-compatible format. Native OpenAI Chat Completions omits that field.",
+  "cost": { "input": 2, "output": 10, "cache_read": 0.2, "cache_write": 2.5 },
+  "expectedTokens": {
+    "prompt_tokens": 1000,
+    "cached_tokens": 150,
+    "cache_creation_input_tokens": 50,
+    "completion_tokens": 200,
+    "total_tokens": 1200
+  },
+  "expectedCost": 0.003755,
+  "reasoning": 40,
+  "events": {
+    "openai-compatible": [
+      {
+        "object": "chat.completion.chunk",
+        "choices": [],
+        "usage": {
+          "prompt_tokens": 1000,
+          "prompt_tokens_details": { "cached_tokens": 150, "cache_creation_tokens": 50 },
+          "completion_tokens": 200,
+          "completion_tokens_details": { "reasoning_tokens": 40 },
+          "total_tokens": 1200
+        }
+      }
+    ],
+    "anthropic": [
+      {
+        "type": "message_start",
+        "message": {
+          "usage": {
+            "input_tokens": 800,
+            "cache_read_input_tokens": 150,
+            "cache_creation_input_tokens": 50,
+            "output_tokens": 1
+          }
+        }
+      },
+      {
+        "type": "message_delta",
+        "usage": { "output_tokens": 200 }
+      }
+    ]
+  }
+}

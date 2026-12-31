@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { setImmediate } from "node:timers/promises";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "../translator/registerAll.js";
 
-const { executeMock } = vi.hoisted(() => ({
+const { executeMock, saveRequestUsage } = vi.hoisted(() => ({
   executeMock: vi.fn(),
+  saveRequestUsage: vi.fn(async () => {}),
 }));
 
 vi.mock("../../open-sse/executors/index.js", () => ({
@@ -33,9 +35,25 @@ vi.mock("@/lib/usageDb.js", () => ({
   trackPendingRequest: vi.fn(),
   appendRequestLog: vi.fn(async () => {}),
   saveRequestDetail: vi.fn(async () => {}),
+  saveRequestUsage,
 }));
 
-const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
+const { handleChatCore: handleChatCoreImpl } = await import("../../open-sse/handlers/chatCore.js");
+const handleChatCore = vi.fn(handleChatCoreImpl);
+
+function mockUpstreamReply(usage) {
+  executeMock.mockResolvedValue({
+    response: Response.json({
+      id: "chatcmpl-test",
+      object: "chat.completion",
+      choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop", index: 0 }],
+      ...(usage && { usage }),
+    }),
+    url: "https://api.openai.com/v1/chat/completions",
+    headers: {},
+    transformedBody: null,
+  });
+}
 
 describe("handleChatCore Headroom diagnostics", () => {
   beforeEach(() => {
@@ -46,16 +64,13 @@ describe("handleChatCore Headroom diagnostics", () => {
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
-    executeMock.mockResolvedValue({
-      response: new Response(JSON.stringify({
-        id: "chatcmpl-test",
-        object: "chat.completion",
-        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop", index: 0 }],
-      }), { status: 200, headers: { "content-type": "application/json" } }),
-      url: "https://api.openai.com/v1/chat/completions",
-      headers: {},
-      transformedBody: null,
-    });
+    mockUpstreamReply();
+  });
+
+  afterEach(async () => {
+    await setImmediate();
+    const jsonRequests = handleChatCore.mock.calls.filter(([{ body }]) => body.stream === false);
+    expect(saveRequestUsage).toHaveBeenCalledTimes(jsonRequests.length);
   });
 
   it("dev compresses prose while code, diffs, paths and tool code arrive byte-identical", async () => {
@@ -115,7 +130,7 @@ describe("handleChatCore Headroom diagnostics", () => {
   it("logs why Headroom was skipped on chat completions", async () => {
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
 
-    await handleChatCore({
+    const result = await handleChatCore({
       body: { model: "gpt-4o", stream: false, messages: [{ role: "user", content: "hello" }] },
       modelInfo: { provider: "openai", model: "gpt-4o" },
       credentials: { apiKey: "test-key", providerSpecificData: {} },
@@ -133,6 +148,13 @@ describe("handleChatCore Headroom diagnostics", () => {
         headers: { accept: "application/json" },
       },
     });
+
+    expect(result.success).toBe(true);
+    expect(result.response.status).toBe(200);
+    expect(saveRequestUsage).toHaveBeenCalledOnce();
+    const [record] = saveRequestUsage.mock.calls[0];
+    expect(record).toMatchObject({ usageKind: "missing", usageReported: false });
+    expect(record.tokens).toBeNull();
 
     expect(log.warn).toHaveBeenCalledWith(
       "HEADROOM",
@@ -218,6 +240,7 @@ describe("handleChatCore Headroom diagnostics", () => {
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const original = "very large context that should be replaced";
     const compressed = "compressed context";
+    mockUpstreamReply({ prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 });
 
     global.fetch = vi.fn(async (url) => {
       if (String(url).includes("/v1/compress")) {
@@ -231,7 +254,7 @@ describe("handleChatCore Headroom diagnostics", () => {
       throw new Error(`unexpected fetch: ${url}`);
     });
 
-    await handleChatCore({
+    const result = await handleChatCore({
       body: { model, stream: false, messages: [{ role: "user", content: original }] },
       modelInfo: { provider, model },
       credentials: { apiKey: "test-key", providerSpecificData: {} },
@@ -249,6 +272,15 @@ describe("handleChatCore Headroom diagnostics", () => {
         headers: { accept: "application/json" },
       },
     });
+
+    expect(result.success).toBe(true);
+    expect(result.response.status).toBe(200);
+    expect((await result.response.json()).choices[0].message.content).toBe("ok");
+    expect(saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      provider, model, connectionId: "test-conn", endpoint: "/v1/chat/completions",
+      usageKind: "reported", usageReported: true,
+      tokens: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5, cached_tokens: 0, cache_creation_input_tokens: 0 },
+    }));
 
     expect(executeMock).toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining(provider === "commandcode"
@@ -435,6 +467,7 @@ describe("handleChatCore Headroom diagnostics", () => {
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const pxpipeTransform = vi.fn();
     const messages = [{ role: "user", content: "Write polished prose." }];
+    mockUpstreamReply({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
 
     global.fetch = vi.fn(async (url) => {
       throw new Error(`unexpected fetch: ${url}`);
@@ -466,6 +499,10 @@ describe("handleChatCore Headroom diagnostics", () => {
       },
     });
 
+    expect(saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      usageKind: "reported", usageReported: true,
+      tokens: expect.objectContaining({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }),
+    }));
     expect(global.fetch).not.toHaveBeenCalled();
     expect(pxpipeTransform).not.toHaveBeenCalled();
     expect(executeMock).toHaveBeenCalledWith(expect.objectContaining({

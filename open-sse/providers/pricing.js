@@ -1,3 +1,6 @@
+import { TOKENS_PER_MILLION, hasBaseRates, isContextThreshold, isRate, rateFields, RATE_NAMES, selectServiceRates } from "./pricingRates.js";
+
+// Legacy model metadata only. Usage billing must go through usageTariff.js.
 // Pricing rates for AI models — all rates in $/1M tokens
 //
 // Fallback order (first match wins):
@@ -472,58 +475,40 @@ export function formatCost(cost) {
   return `$${cost.toFixed(2)}`;
 }
 
-/**
- * Pick the rates that apply to this request. Long-context pricing (models.dev
- * "tiers") switches every rate once the prompt crosses the tier size.
- * @param {object} pricing
- * @param {number} promptTokens cache-inclusive prompt size
- */
-export function ratesForPrompt(pricing, promptTokens) {
-  if (!pricing?.tiers?.length) return pricing;
-  let applied = pricing;
-  for (const tier of pricing.tiers) {
-    if (promptTokens > tier.above) applied = { ...pricing, ...tier };
+/** Pick the published schedule for the cache-inclusive prompt size. */
+export function ratesForPrompt(pricing, promptTokens, options) {
+  const base = selectServiceRates(pricing, options?.serviceTier);
+  if (!base || !Array.isArray(base.tiers)) return base;
+  let applied = base;
+  const tiers = base.tiers.filter(tier => isContextThreshold(tier?.above) && promptTokens > tier.above)
+    .sort((a, b) => a.above - b.above);
+  for (const tier of tiers) {
+    applied = { ...applied, ...rateFields(tier, RATE_NAMES), above: tier.above };
   }
   return applied;
 }
 
 /**
- * Calculate cost from canonical tokens and a rate table ($ per 1M tokens).
- *
- * Token contract (canonicalizeUsage):
- *   prompt_tokens     includes cached_tokens and cache_creation_input_tokens
- *   completion_tokens includes reasoning_tokens — every vendor bills thinking as
- *                     output, so reasoning is never charged on top of it.
- *                     When a rate table carries an explicit `reasoning` rate,
- *                     only the reasoning share is re-priced at that rate.
- *
- * @param {object} tokens
- * @param {object} pricing
- * @returns {number} cost in dollars
+ * Canonical prompt tokens include cache reads and all writes. One-hour writes
+ * are a subset of all writes, and reasoning is a subset of output tokens.
  */
-export function calculateCostFromTokens(tokens, pricing) {
-  if (!tokens || !pricing) return 0;
+export function calculateCostFromTokens(tokens, pricing, options) {
+  if (!tokens) return 0;
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const input = count(tokens.prompt_tokens ?? tokens.input_tokens);
+  const rates = ratesForPrompt(pricing, input, options);
+  if (!hasBaseRates(rates)) return 0;
+  const cached = count(tokens.cached_tokens ?? tokens.cache_read_input_tokens);
+  const writes = count(tokens.cache_creation_input_tokens);
+  const oneHour = Math.min(writes, count(tokens.cache_creation_1h_input_tokens));
+  const uncached = Math.max(0, input - cached - writes);
+  const output = count(tokens.completion_tokens ?? tokens.output_tokens);
+  const reasoning = Math.min(output, count(tokens.reasoning_tokens));
 
-  const inputTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
-  const rates = ratesForPrompt(pricing, inputTokens);
-  const perToken = (rate) => (Number(rate) || 0) / 1000000;
-
-  const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
-  const cacheCreationTokens = tokens.cache_creation_input_tokens || 0;
-  const nonCachedInput = Math.max(0, inputTokens - cachedTokens - cacheCreationTokens);
-
-  let cost = nonCachedInput * perToken(rates.input);
-  if (cachedTokens > 0) cost += cachedTokens * perToken(rates.cached ?? rates.input);
-  if (cacheCreationTokens > 0) cost += cacheCreationTokens * perToken(rates.cache_creation ?? rates.input);
-
-  const outputTokens = tokens.completion_tokens || tokens.output_tokens || 0;
-  const reasoningTokens = Math.min(outputTokens, tokens.reasoning_tokens || 0);
-  if (reasoningTokens > 0 && Number.isFinite(Number(rates.reasoning))) {
-    cost += (outputTokens - reasoningTokens) * perToken(rates.output);
-    cost += reasoningTokens * perToken(rates.reasoning);
-  } else {
-    cost += outputTokens * perToken(rates.output);
-  }
-
-  return cost;
+  const cachedRate = isRate(rates.cached) ? rates.cached : rates.input;
+  const writeRate = isRate(rates.cache_creation) ? rates.cache_creation : rates.input;
+  const oneHourRate = isRate(rates.cache_creation_1h) ? rates.cache_creation_1h : writeRate;
+  const reasoningRate = isRate(rates.reasoning) ? rates.reasoning : rates.output;
+  return (uncached * rates.input + cached * cachedRate + (writes - oneHour) * writeRate +
+    oneHour * oneHourRate + (output - reasoning) * rates.output + reasoning * reasoningRate) / TOKENS_PER_MILLION;
 }

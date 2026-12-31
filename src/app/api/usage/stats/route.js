@@ -1,8 +1,12 @@
+import { publicStats } from "@/lib/usage/modelDisplay.js";
 import { NextResponse } from "next/server";
 import { dashboardRole } from "@/dashboardGuard";
 import { getUsageStats } from "@/lib/usageDb";
 
 const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);
+const VIEWER_COVERAGE_COUNTS = [
+  "partialUsage", "usageUnreported", "inputUnreported", "outputUnreported", "unknownCosts", "pendingCosts",
+];
 
 export const dynamic = "force-dynamic";
 
@@ -19,11 +23,20 @@ export async function GET(request) {
     if (!role) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const stats = await getUsageStats(period);
     const headers = { "Cache-Control": "no-store" };
-    if (role === "admin") return NextResponse.json(stats, { headers });
+    if (role === "admin") return NextResponse.json(publicStats(stats), { headers });
     // Detailed aggregates include free-text endpoint URLs and account labels.
     const totals = {};
     for (const field of ["totalRequests", "totalPromptTokens", "totalCompletionTokens", "totalCachedTokens", "totalCost"]) {
       totals[field] = Number.isFinite(stats[field]) ? stats[field] : 0;
+    }
+    for (const field of VIEWER_COVERAGE_COUNTS) {
+      const count = stats[field];
+      if (!Number.isSafeInteger(count) || count < 0) continue;
+      if (field === "pendingCosts" && !(Number.isSafeInteger(stats.unknownCosts) && count <= stats.unknownCosts)) continue;
+      totals[field] = count;
+    }
+    if (typeof stats.costCoverageIncomplete === "boolean") {
+      totals.costCoverageIncomplete = stats.costCoverageIncomplete;
     }
     return NextResponse.json(totals, { headers });
   } catch (error) {
