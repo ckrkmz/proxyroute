@@ -566,7 +566,7 @@ it("validates all rates, keeps explicit zero and omits empty optional fields", a
   expect(popup.getAttribute("aria-modal")).toBe("true");
   expect(popup.textContent).toContain("Underlying source price");
   expect(popup.textContent).toContain("one flat rate");
-  const field = name => [...popup.querySelectorAll("label")].find(label => label.textContent.replace("*", "").trim() === name).control;
+  const field = name => [...popup.querySelectorAll("label")].find(label => label.textContent.replaceAll("*", "").trim() === name).control;
   expect(document.activeElement).toBe(field("Input"));
   for (const invalid of ["1e3", "1,5", "0x10", "-1", "+1", "1000001"]) {
     await type(field("Input"), invalid);

@@ -61,6 +61,41 @@ it("correlates concurrent JSON and SSE, validates separate client IDs and joins 
   }
 });
 
+it.each([false, true])("records each fusion panel and the repeated judge exactly once (stream=%s)", async stream => {
+  const name = "fusion-accounting";
+  const models = ["panel-a", "panel-b"];
+  const combo = await repo.createCombo({ name, models: models.map(m => provider + "/" + m) });
+  const rates = input => ({ [provider]: { "panel-a": { input, output: 2 }, "panel-b": { input: 3, output: 4 } } });
+  const start = db.get("SELECT coalesce(max(id),0) AS id FROM usageHistory").id;
+  try {
+    await repo.updatePricing(rates(1));
+    await repo.updateSettings({ comboStrategies: { [name]: { fallbackStrategy:"fusion" } } });
+    fake.execute.mockClear().mockImplementation(async ({ stream: streaming }) => {
+      // The default judge repeats panel-a. Its original quote must survive the intervening edit.
+      if (fake.execute.mock.calls.length === 2) await repo.updatePricing(rates(9));
+      return { response: upstream(streaming), url:"fixture", headers:{}, transformedBody:{} };
+    });
+    const response = await post(request(stream, {}, name));
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(stream ? "[DONE]" : "hello");
+    expect(fake.execute).toHaveBeenCalledTimes(3);
+    expect(await repo.getPricingForModel(provider, "panel-a")).toMatchObject({ input: 9 });
+    const history = db.all("SELECT * FROM usageHistory WHERE id > ? ORDER BY model", [start]);
+    expect(history.map(r => r.model)).toEqual(["panel-a", "panel-a", "panel-b"]);
+    expect(history.map(r => r.cost)).toEqual([0.000007, 0.000007, 0.000017]);
+    expect(new Set(history.map(r => r.requestId)).size).toBe(3);
+    expect(rows(response.headers.get("x-request-id"))).toMatchObject([{ model:"panel-a" }]);
+    for (const row of history) {
+      expect(row).toMatchObject({ promptTokens:3, completionTokens:2 });
+      expect(JSON.parse(row.meta)).toMatchObject({ attempts:1, fallbacks:0 });
+    }
+  } finally {
+    await repo.updateSettings({ comboStrategies: {} });
+    await repo.deleteCombo(combo.id);
+    for (const model of models) await repo.resetPricing(provider, model);
+  }
+});
+
 it("least-connections sends three overlapping requests to three accounts", async () => {
   const third = await repo.createProviderConnection({ provider, authType:"apikey", name:"third", apiKey:"fake",
     providerSpecificData: { apiType:"chat", baseUrl:"https://fixture.invalid" } });

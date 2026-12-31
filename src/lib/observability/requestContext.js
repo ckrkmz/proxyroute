@@ -29,6 +29,19 @@ export function startInference(request, run) {
   });
 }
 
+// Panel members run concurrently and can even repeat the judge's model.
+// Give each its own usage claim and detail ID. Only the final answer owns
+// the outer live route and its stream completion fallback.
+export function runFusionPanel(run) {
+  const parent = currentInference();
+  if (!parent) return run();
+  return storage.run({
+    ...parent, requestId: randomUUID(), liveRouteId: null,
+    tariffScope: parent.tariffScope ?? parent,
+    attempts: 0, fallbacks: 0, failure: null, usageStarted: false, tariffEvidence: null,
+  }, run);
+}
+
 export function noteAttempt(provider, model, connectionId) {
   const t = currentInference();
   if (!t) return;

@@ -1,6 +1,6 @@
 import { readBoundedJson, oversizedBodyResponse } from "open-sse/utils/boundedBody.js";
 import { chatBodyLimit, publicOutputPolicy, isPublicRequest } from "@/sse/config/publicRequests.js";
-import { bindInference, currentInference, noteAttempt } from "@/lib/observability/requestContext.js";
+import { bindInference, currentInference, noteAttempt, runFusionPanel } from "@/lib/observability/requestContext.js";
 import { endLiveRoute, updateLiveRoute } from "@/lib/observability/liveRoutes.js";
 import { observeConnection } from "@/lib/observability/providerHealth.js";
 import { classifyInferenceError } from "open-sse/services/inferenceError.js";
@@ -183,7 +183,8 @@ async function dispatchChat(request, clientRawRequest = null, { compact = false,
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+          const run = () => handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+          return isPanel ? runFusionPanel(run) : run();
         },
         log,
         comboName: modelStr,
@@ -284,7 +285,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+            const run = () => handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess);
+            return isPanel ? runFusionPanel(run) : run();
           },
           log,
           comboName: modelStr,

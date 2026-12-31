@@ -10,8 +10,10 @@ export async function captureRequestTariff({
   const inference = currentInference();
   const key = JSON.stringify([provider, pricingModel, routedModel]);
   if (inference) {
-    products = requestTariffs.get(inference);
-    if (!products) requestTariffs.set(inference, products = new Map());
+    // A repeated panel product and its judge share the first captured quote.
+    const scope = inference.tariffScope ?? inference;
+    products = requestTariffs.get(scope);
+    if (!products) requestTariffs.set(scope, products = new Map());
   }
   // Keep absence and failed reads sticky across retries as well as priced results.
   let captured = products?.get(key);
