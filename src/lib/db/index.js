@@ -60,7 +60,7 @@ export {
 
 // Pricing
 export {
-  getPricing, getPricingForModel, updatePricing, resetPricing, resetAllPricing,
+  getPricing, getPricingForModel, updatePricing, resetPricing, resetAllPricing, captureUsageTariff,
 } from "./repos/pricingRepo.js";
 
 // Disabled models
@@ -194,6 +194,7 @@ export async function importDb(payload) {
     throw new Error("Invalid database payload");
   }
   const db = await getAdapter();
+  const { invalidatePricingCache, replacePricing } = await import("./repos/pricingRepo.js");
 
   db.transaction(() => {
     // A settings dump omits financial history. Never replenish a metered key by
@@ -216,7 +217,7 @@ export async function importDb(payload) {
     db.run(`DELETE FROM proxyPools`);
     db.run(`DELETE FROM apiKeys`);
     db.run(`DELETE FROM combos`);
-    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`);
+    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias')`);
 
     // Settings
     db.run(`INSERT INTO settings(id, data) VALUES(1, ?)`, [encodeConfig(db, "settings", 1, settings)]);
@@ -271,11 +272,10 @@ export async function importDb(payload) {
     for (const [tool, mappings] of Object.entries(payload.mitmAlias || {})) {
       db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('mitmAlias', ?, ?)`, [tool, stringifyJson(mappings || {})]);
     }
-    for (const [provider, models] of Object.entries(payload.pricing || {})) {
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('pricing', ?, ?)`, [provider, stringifyJson(models || {})]);
-    }
+    replacePricing(db, payload.pricing ?? {});
   });
 
+  invalidatePricingCache();
   return { success: true };
 }
 

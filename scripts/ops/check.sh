@@ -6,8 +6,22 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -m 700 "$scratch/home" "$scratch/data"
 cd "$root/tests"
+pricing_tests=(
+  unit/{catalog-pricing,litellm-pricing,tariff-history,usage-measurement,usage-analytics,reprice-usage,model-discovery,upgrade-handoff}.test.js
+  unit/{model-catalog-sync,pricing-sync,usage-pricing,pending-usage,model-catalog-scope,model-catalog-parity,pricing-management}.test.js
+  unit/pricing-dashboard.test.js
+  unit/{media-usage-pricing,embedding-usage-persistence,codex-image-usage-persistence,cloudflare-systemone,nace-systemone-provider}.test.js
+  unit/inference-{json-usage,correlation,health}.test.js
+)
+for test_file in "${pricing_tests[@]}"; do
+  if [[ ! -f "$test_file" ]]; then
+    printf 'Missing required test %s\n' "$test_file" >&2
+    exit 1
+  fi
+done
 env -i PATH="$PATH" HOME="$scratch/home" DATA_DIR="$scratch/data" \
   ./node_modules/.bin/vitest run \
+    "${pricing_tests[@]}" \
     unit/headroom*.test.js \
     unit/{route-matrix,security-g2-model-discovery}.test.js \
     unit/{credential-broker-isolation-116,ollama-local-embeddings,ollama-local-tts,ollama-systemone,search-ssrf-guard}.test.js \

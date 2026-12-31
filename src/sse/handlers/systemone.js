@@ -15,9 +15,9 @@ import { handleSystemoneCore, validateSystemonePayload } from "open-sse/handlers
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { getModelUpstreamId } from "open-sse/config/providerModels.js";
 import * as log from "../utils/logger.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
-import { saveRequestUsage } from "@/lib/usageDb.js";
 
 /**
  * Handle System One (Jev) decision requests for the Next.js server.
@@ -110,6 +110,8 @@ export async function handleSystemone(request) {
   }
 
   // Credential + fallback loop (mirrors handleEmbeddings)
+  const routedModel = customUpstreamModelId || getModelUpstreamId(provider, model) || model;
+  const accounting = { apiKey, endpoint: url.pathname, routedModel, products: new Map() };
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
@@ -146,25 +148,9 @@ export async function handleSystemone(request) {
       onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials, model);
       }
-    });
+    }, accounting);
 
-    if (result.success) {
-      if (result.usage) {
-        saveRequestUsage({
-          provider,
-          model,
-          connectionId: credentials.connectionId,
-          apiKey,
-          endpoint: url.pathname,
-          tokens: {
-            ...result.usage,
-            total_tokens: result.usage.prompt_tokens + result.usage.completion_tokens,
-          },
-          status: "success",
-        }).catch(() => {});
-      }
-      return result.response;
-    }
+    if (result.success) return result.response;
 
     if (result.requestScoped) return result.response;
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);

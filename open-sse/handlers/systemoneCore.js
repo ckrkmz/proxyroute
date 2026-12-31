@@ -11,6 +11,39 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
+
+function measureSystemoneUsage(raw) {
+  if (raw === undefined) return { usage: null, usageKind: "missing" };
+  if (!isPlainObject(raw)) return { usage: null, usageKind: "invalid" };
+
+  const { input_tokens: input, output_tokens: output, total_tokens: total } = raw;
+  const directions = [
+    ["input_tokens", "prompt_tokens", input],
+    ["output_tokens", "completion_tokens", output],
+  ];
+  const usage = {};
+  for (const [field, normalized, value] of directions) {
+    if (Object.hasOwn(raw, field)) {
+      if (!tokenCount(value)) return { usage: null, usageKind: "invalid" };
+      usage[normalized] = value;
+    }
+  }
+  const complete = input !== undefined && output !== undefined;
+  const sum = (input ?? 0) + (output ?? 0);
+  if (!tokenCount(sum) || (Object.hasOwn(raw, "total_tokens") &&
+      (!tokenCount(total) || (complete ? total !== sum : total < sum)))) {
+    return { usage: null, usageKind: "invalid" };
+  }
+  if (raw.estimated === true) return { usage, usageKind: "estimated" };
+  if (complete) return { usage, usageKind: "reported" };
+  if (input !== undefined || output !== undefined || total !== undefined) {
+    if (total !== undefined) usage.total_tokens = total;
+    return { usage, usageKind: "partial" };
+  }
+  return { usage: null, usageKind: "missing" };
+}
+
 /**
  * Validate System One request payload at the trust boundary.
  * Decision models (Clef, Jev, Drex) take `questions`; extraction models such as
@@ -63,7 +96,7 @@ export function buildSystemoneUrl(override, cfg) {
  * URL/headers come from the registry's systemoneConfig. Decision models have
  * no chat translation layer; Cloudflare's { result } envelope is unwrapped.
  *
- * @returns {Promise<{ success: boolean, response: Response, usage?: object, status?: number, error?: string }>}
+ * @returns {Promise<{ success: boolean, response: Response, usage?: object|null, usageKind?: string, status?: number, error?: string }>}
  */
 export async function handleSystemoneCore({
   body,
@@ -157,18 +190,16 @@ export async function handleSystemoneCore({
 
   // Cloudflare's REST API wraps the answer as { result: {...}, success, errors, messages }.
   // Callers speak System One, so hand them the inner result like any other provider's.
+  const upstreamFailed = responseBody?.success === false || !!responseBody?.error;
   if (responseBody?.result?.answers && !responseBody.answers) {
     responseBody = responseBody.result;
   }
 
   if (onRequestSuccess) await onRequestSuccess();
 
-  const usage = responseBody?.usage;
   return {
     success: true,
-    usage: usage
-      ? { prompt_tokens: usage.input_tokens || 0, completion_tokens: usage.output_tokens || 0 }
-      : null,
+    ...measureSystemoneUsage(upstreamFailed || responseBody?.error ? undefined : responseBody?.usage),
     response: new Response(JSON.stringify(responseBody), {
       headers: {
         "Content-Type": "application/json",

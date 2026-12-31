@@ -76,6 +76,7 @@ describe("Codex image usage persistence", () => {
         cached_tokens: 111,
         reasoning_tokens: 22,
       });
+      await onUsage?.({ prompt_tokens: 321, completion_tokens: 654, total_tokens: 975 });
       await onRequestSuccess?.();
       return { success: true, response: Response.json({ data: [{ b64_json: "image" }] }) };
     });
@@ -101,6 +102,9 @@ describe("Codex image usage persistence", () => {
         reasoning_tokens: 22,
       },
       status: "success",
+      usageKind: "reported",
+      usageReported: true,
+      tariffEvidence: expect.objectContaining({ provider: "codex" }),
     });
   });
 
@@ -115,6 +119,19 @@ describe("Codex image usage persistence", () => {
       body: JSON.stringify({ model: "cx/gpt-6-sol-image", prompt: "draw a cat" }),
     }));
 
+    expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
+  });
+
+  it("discards usage from an attempt that failed after reporting it", async () => {
+    mocks.handleImageGenerationCore.mockImplementation(async ({ onUsage }) => {
+      await onUsage({ prompt_tokens: 321, completion_tokens: 654, total_tokens: 975 });
+      return { success: false, requestScoped: true, response: Response.json({ error: "fixture" }, { status: 400 }) };
+    });
+    const response = await handleImageGeneration(new Request("http://localhost/v1/images/generations", {
+      method: "POST",
+      body: JSON.stringify({ model: "cx/gpt-6-sol-image", prompt: "draw a cat" }),
+    }));
+    expect(response.status).toBe(400);
     expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
   });
 });

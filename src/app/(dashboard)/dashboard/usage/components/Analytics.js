@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { getCurrentLocale, onLocaleChange, translate } from "@/i18n/runtime";
+import { getCurrentLocale, onLocaleChange, translate, useTf } from "@/i18n/runtime";
+import { costMoney, date, sourceNames, versionLabel } from "../../pricing/format";
 import { parseUsageRange } from "@/lib/usage/range.js";
 
 import { Badge, Button, Card, Input, SegmentedControl, Select } from "@/shared/components";
@@ -18,61 +19,168 @@ const PERIODS = [
 ];
 
 const dimensions = { provider: "Provider", model: "Model", apiKey: "API key", connection: "Connection" };
-const metrics = { requests: "Requests", failed: "Failed", tokens: "Tokens", cost: "Estimated cost" };
+const metrics = { requests: "Requests", failed: "Failed", tokens: "Tokens", cost: "Known cost" };
 const totals = {
   requests: "Requests",
-  success: "Successful",
-  failed: "Failed",
+  estimatedCost: "Known cost",
+  pendingCosts: "Requests awaiting a price",
+  usageUnreported: "Missing measurements",
   inputTokens: "Input tokens",
   outputTokens: "Output tokens",
-  splitCached: "Cached input",
+};
+const tokenLabels = {
   newInput: "New input",
+  splitCached: "Cache read",
+  splitWritten: "Cache write total",
+  cacheWritten1h: "Of which 1-hour writes",
+  reasoningTokens: "Of which reasoning",
   cacheShare: "Cache share",
+};
+const requestLabels = {
+  success: "Successful",
+  failed: "Failed",
+  partialUsage: "Partially measured requests",
   attempts: "Observed attempts",
   fallbacks: "Observed fallbacks",
   missingTariffs: "Requests without a tariff",
-  reasoningTokens: "Reasoning tokens",
-  usageUnreported: "Usage not reported",
-  estimatedCost: "Estimated cost",
+  unknownCosts: "Requests with unknown cost",
 };
-const totalColors = {
-  inputTokens: "text-brand-500",
-  outputTokens: "text-success",
-  splitCached: "text-indigo-300",
-  estimatedCost: "text-brand-500",
-  failed: "text-danger",
+const errorLabels = {
+  auth_invalid: "Invalid credentials",
+  auth_expired: "Authentication expired",
+  rate_limited: "Rate limit reached",
+  quota_exhausted: "Quota exhausted",
+  upstream_error: "Provider error",
+  timeout: "Request timed out",
+  network: "Network error",
+  bad_request: "Invalid request",
 };
+const latencyLabels = { avg: "Average", p50: "50th percentile", p95: "95th percentile", p99: "99th percentile" };
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const fmt = (n, locale) => (n == null ? "—" : n.toLocaleString(locale, { maximumFractionDigits: 2 }));
-const money = (v, locale) =>
-  v.toLocaleString(locale, { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+const missingAll = (missing, requests) => requests === 0 || (requests > 0 && missing >= requests);
+const markPartial = (value, partial) => partial ? value + " · " + translate("Partial") : value;
 
 function measuredValue(value, missing, requests) {
-  if (requests && missing === requests) return translate("Unknown");
-  return missing ? value + " · " + translate("Partial") : value;
+  return missingAll(missing, requests) ? translate("Unknown") : markPartial(value, missing > 0);
+}
+
+const splitKeys = ["newInput", "splitCached", "splitWritten", "cacheShare", "cacheWritten1h"];
+const tokenKeys = ["inputTokens", "outputTokens", "tokens", "reasoningTokens"];
+const knownInput = row => row.inputTokens ?? row.measuredInput;
+const incompleteSplit = row => row.splitInput != null && knownInput(row) != null && row.splitInput < knownInput(row);
+const incompleteUsage = row => row.usageUnreported > 0 || row.partialUsage > 0;
+
+function unreported(row, key) {
+  switch (key) {
+    case "cost":
+    case "estimatedCost":
+      return row.unknownCosts ?? 0;
+    case "inputTokens":
+      return Math.max(row.inputUnreported ?? 0, row.usageUnreported ?? 0);
+    case "outputTokens":
+      return Math.max(row.outputUnreported ?? 0, row.usageUnreported ?? 0);
+    case "tokens":
+    case "reasoningTokens":
+      return row.usageUnreported ?? 0;
+    default:
+      return 0;
+  }
 }
 
 export function analyticsValue(row, key, locale) {
   const value = row[key];
   if (key === "estimatedCost" || key === "cost") {
-    return measuredValue(money(value, locale), row.unknownCosts, row.requests);
+    return value == null ? translate("Unknown") : measuredValue(costMoney(value, locale), unreported(row, key), row.requests);
+  }
+  if ([...splitKeys, ...tokenKeys, "attempts", "fallbacks"].includes(key)) {
+    if (row.requests === 0) return translate("Not measured");
+    if (value == null) {
+      if ((key === "attempts" && row.attemptSamples === 0) || (key === "fallbacks" && row.fallbackSamples === 0)) return translate("Unknown");
+      return translate("Not measured");
+    }
   }
   if (key === "attempts" || key === "fallbacks") {
     const count = key === "attempts" ? row.attemptSamples : row.fallbackSamples;
     return measuredValue(fmt(value, locale), row.requests - count, row.requests);
   }
-  if (["inputTokens", "outputTokens", "tokens", "reasoningTokens"].includes(key)) {
-    return measuredValue(fmt(value, locale), row.usageUnreported, row.requests);
+  if (tokenKeys.includes(key)) {
+    const missing = unreported(row, key);
+    if (missingAll(missing, row.requests)) return translate("Unknown");
+    const partial = key === "inputTokens" || key === "outputTokens" ? missing > 0 : incompleteUsage(row);
+    return markPartial(fmt(value, locale), partial);
   }
-  if (["splitCached", "newInput", "cacheShare"].includes(key)) {
-    if (value == null) return "—";
-    const partial = row.splitInput < (row.inputTokens ?? row.measuredInput) || row.usageUnreported > 0;
-    return fmt(value, locale) + (key === "cacheShare" ? "%" : "") + (partial ? " · " + translate("Partial") : "");
+  if (splitKeys.includes(key)) {
+    const formatted = key === "cacheShare"
+      ? (value / 100).toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 })
+      : fmt(value, locale);
+    return markPartial(formatted, incompleteSplit(row) || incompleteUsage(row));
   }
   return fmt(value, locale);
 }
 
+function DetailCard({ title, children }) {
+  return (
+    <Card className="min-w-0">
+      <details className="space-y-3">
+        <summary className="focus-ring cursor-pointer rounded text-[15px] font-medium">{title}</summary>
+        {children}
+      </details>
+    </Card>
+  );
+}
+
+function MetricLine({ label, metric, row, locale, children }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1">
+      <dt className="text-text-muted">{label}</dt>
+      <dd className="metric-value">{analyticsValue(row, metric, locale)}</dd>
+      {children && <dd className="col-span-2">{children}</dd>}
+    </div>
+  );
+}
+
+function MeasurementDetails({ summary, locale }) {
+  const tf = useTf();
+  const metric = (key, label, children) => <MetricLine label={label} metric={key} row={summary} locale={locale}>{children}</MetricLine>;
+  return (
+    <>
+      <DetailCard title="Token details">
+        <dl className="space-y-2 text-[13px]">
+          {metric("inputTokens", totals.inputTokens,
+            <dl className="space-y-1 border-l border-border pl-3">
+              {metric("newInput", tokenLabels.newInput)}
+              {metric("splitCached", tokenLabels.splitCached)}
+              {metric("splitWritten", tokenLabels.splitWritten,
+                <dl className="border-l border-border pl-3">
+                  {metric("cacheWritten1h", tokenLabels.cacheWritten1h)}
+                </dl>)}
+            </dl>)}
+          {metric("outputTokens", totals.outputTokens,
+            <dl className="border-l border-border pl-3">
+              {metric("reasoningTokens", tokenLabels.reasoningTokens)}
+            </dl>)}
+          {metric("cacheShare", tokenLabels.cacheShare)}
+        </dl>
+        {incompleteSplit(summary) && (
+          <p className="text-[13px] text-text-muted">{tf("The split covers {split} of {total} input tokens.", { split: fmt(summary.splitInput, locale), total: fmt(knownInput(summary), locale) })}</p>
+        )}
+        <p className="text-[13px] text-text-muted">Cache share uses only requests with a measured split.</p>
+      </DetailCard>
+      <DetailCard title="Request details">
+        <dl className="space-y-1 text-[13px]">
+          {Object.entries(requestLabels).filter(([key]) => key !== "partialUsage" || summary.partialUsage !== undefined).map(([key, label]) => (
+            <MetricLine key={key} label={label} metric={key} row={summary} locale={locale} />
+          ))}
+        </dl>
+        <p className="text-[13px] text-text-muted">One request can have several attempts.</p>
+      </DetailCard>
+    </>
+  );
+}
+
 function RangeControls({ query, setQuery }) {
+  const tf = useTf();
   const [period, setPeriod] = useState("7d");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -95,12 +203,11 @@ function RangeControls({ query, setQuery }) {
     <div className="flex min-w-0 max-w-full flex-wrap items-end gap-3">
       <fieldset className="min-w-0 max-w-full">
         <legend className="mb-1.5 text-[13px] font-medium">
-          <span>Period</span>
-          <span className="sr-only">: {PERIODS.find((option) => option.value === period).label}</span>
+          {tf("Period: {period}", { period: translate(PERIODS.find(option => option.value === period).label) })}
         </legend>
         <SegmentedControl
           size="sm"
-          className="max-w-full"
+          className="max-w-full flex-wrap overflow-visible [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-offset-2 [&>button:focus-visible]:outline-primary"
           options={PERIODS}
           value={period}
           onChange={change}
@@ -150,11 +257,13 @@ function Breakdown({ title, rows, locale }) {
     requests: "Requests",
     tokens: "Tokens",
     ...(title === "Model" ? {
-      splitCached: totals.splitCached, newInput: totals.newInput, cacheShare: totals.cacheShare,
-      attempts: totals.attempts, fallbacks: totals.fallbacks, usageUnreported: totals.usageUnreported,
-      missingTariffs: totals.missingTariffs,
+      splitCached: tokenLabels.splitCached, newInput: tokenLabels.newInput,
+      splitWritten: tokenLabels.splitWritten, cacheWritten1h: tokenLabels.cacheWritten1h,
+      ...(rows.some(row => Object.hasOwn(row, "reasoningTokens")) && { reasoningTokens: tokenLabels.reasoningTokens }),
+      cacheShare: tokenLabels.cacheShare, attempts: requestLabels.attempts, fallbacks: requestLabels.fallbacks,
+      usageUnreported: totals.usageUnreported, missingTariffs: requestLabels.missingTariffs, pendingCosts: totals.pendingCosts,
     } : {}),
-    cost: "Estimated cost",
+    cost: "Known cost",
     errorRate: "Error rate",
   };
   const valueColumns = Object.keys(cols).slice(2, -1);
@@ -166,11 +275,18 @@ function Breakdown({ title, rows, locale }) {
         v?.toLocaleLowerCase(locale).includes(filter.toLocaleLowerCase(locale)),
       ),
     )
-    .sort(
-      (a, b) =>
-        (sort.key === "name" ? label(a).localeCompare(label(b), locale) : a[sort.key] - b[sort.key]) *
-        (sort.ascending ? 1 : -1),
-    );
+    .sort((a, b) => {
+      const { key, ascending } = sort;
+      const direction = ascending ? 1 : -1;
+      if (key === "name") return direction * label(a).localeCompare(label(b), locale);
+      const sortable = row =>
+        (key === "cost" || tokenKeys.includes(key)) && missingAll(unreported(row, key), row.requests)
+          ? null : row[key];
+      const first = sortable(a);
+      const second = sortable(b);
+      if (first == null || second == null) return Number(first == null) - Number(second == null);
+      return direction * (first - second);
+    });
   return (
     <Card className="min-w-0" title={<span id={id}>{title}</span>}>
       <Input
@@ -242,13 +358,13 @@ function Breakdown({ title, rows, locale }) {
                   <span
                     className={`rounded-[5px] px-1.5 py-0.5 font-mono text-[11.5px] ${
                       r.errorRate >= 0.05
-                        ? "bg-rose-500/15 text-rose-300"
+                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
                         : r.errorRate >= 0.01
-                          ? "bg-amber-500/15 text-amber-300"
-                          : "bg-emerald-500/12 text-emerald-300"
+                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                     }`}
                   >
-                    {fmt(r.errorRate * 100, locale)}%
+                    {r.errorRate == null ? "—" : fmt(r.errorRate * 100, locale) + "%"}
                   </span>
                 </td>
               </tr>
@@ -274,8 +390,8 @@ function Activity({ data, locale }) {
   const series = data.timeSeries
     .map((row) => ({ ...row, time: Date.parse(row.timestamp) }))
     .filter((row) => Number.isFinite(row.time))
-    .filter(row => (metric !== "cost" || row.unknownCosts < row.requests)
-      && (metric !== "tokens" || row.usageUnreported < row.requests));
+    .filter(row => Number.isFinite(row[metric])
+      && ((metric !== "cost" && metric !== "tokens") || !missingAll(unreported(row, metric), row.requests)));
   const counts = new Map(data.heatmap.map((r) => [r.day * 24 + r.hour, r.requests]));
   const max = Math.max(1, ...counts.values());
   return (
@@ -301,7 +417,7 @@ function Activity({ data, locale }) {
             xKey="time"
             name={translate(metrics[metric])}
             height={240}
-            formatter={(v) => fmt(v, locale)}
+            formatter={(v) => metric === "cost" ? costMoney(v, locale) : fmt(v, locale)}
             labelFormatter={(v) => dateFormat.format(new Date(v))}
             xAxisProps={{
               type: "number",
@@ -313,6 +429,9 @@ function Activity({ data, locale }) {
           />
         ) : (
           <ChartEmpty height={240}>No data for this period</ChartEmpty>
+        )}
+        {(metric === "tokens" || metric === "cost") && (
+          <p className="text-[13px] text-text-muted">Charts include only known measurements.</p>
         )}
       </Card>
       <Card className="min-w-0" title={<span id={id}>Hourly activity (UTC)</span>}>
@@ -374,6 +493,7 @@ export default function Analytics() {
   const [project, setProject] = useState("");
   const query = rangeQuery && rangeQuery + (project ? "&" + new URLSearchParams({ project }) : "");
   const [result, setResult] = useState(null);
+  const [retry, setRetry] = useState(0);
   const [locale, setLocale] = useState(getCurrentLocale);
   useEffect(() => onLocaleChange(() => setLocale(getCurrentLocale())), []);
   useEffect(() => {
@@ -391,7 +511,7 @@ export default function Analytics() {
         if (!controller.signal.aborted) setResult({ query, error: true });
       });
     return () => controller.abort();
-  }, [query]);
+  }, [query, retry]);
   const current = query && result?.query === query ? result : null;
   const data = current?.data;
   const summary = { ...data?.totals, ...data?.measurements };
@@ -443,19 +563,18 @@ export default function Analytics() {
           ))}
       </Card>
       {query && !current && <p role="status">Loading analytics…</p>}
-      {current?.error && <p role="alert">Could not load analytics.</p>}
+      {current?.error && (
+        <Card className="flex flex-wrap items-center gap-3">
+          <p role="alert">Could not load analytics.</p>
+          <Button variant="secondary" onClick={() => { setResult(null); setRetry(retry + 1); }}>Try again</Button>
+        </Card>
+      )}
       {data && (
         <>
           <p className="text-[13px] text-text-muted">
-            API costs use recorded rates in USD. Codex reports subscription quotas separately in Quota Tracker.
+            Known cost uses the rates recorded at the time. Subscription usage is shown at API-equivalent rates. These estimates do not represent actual charges.
           </p>
-          <p className="text-[13px] text-text-muted">
-            Input includes cached tokens. Output includes reasoning. Cache share uses only requests with a measured split.
-          </p>
-          <p className="text-[13px] text-text-muted">
-            One request can have several attempts. Partial values and charts include only known measurements. A dash means no measurement.
-          </p>
-          <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-5">
+          <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-6">
             {Object.entries(totals).map(([key, label]) => {
               const value = analyticsValue(summary, key, locale);
               return (
@@ -465,7 +584,7 @@ export default function Analytics() {
                 >
                   <dt className="text-[12px] font-medium text-text-muted sm:text-[13px]">{label}</dt>
                   <dd
-                    className={`metric-value w-full truncate text-[15px] font-medium tabular-nums xl:text-[18px] ${totalColors[key] || ""}`}
+                    className={`metric-value w-full wrap-anywhere text-[15px] font-medium tabular-nums xl:text-[18px]`}
                     title={value}
                   >
                     {value}
@@ -474,33 +593,37 @@ export default function Analytics() {
               );
             })}
           </dl>
-          <Card title="Measured latency (ms)">
-            <dl className="mt-2 grid grid-cols-4 gap-2">
-              {Object.entries(data.latencyMs).map(([k, v]) => (
-                <div key={k}>
-                  <dt>{k === "avg" ? "Average" : k}</dt>
-                  <dd className="metric-value font-medium">{fmt(v, locale)}</dd>
-                </div>
+          <MeasurementDetails summary={summary} locale={locale} />
+          <DetailCard title="Activity and latency">
+            <Card title="Measured latency (ms)">
+              <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {Object.entries(data.latencyMs).map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{latencyLabels[k]}</dt>
+                    <dd className="metric-value font-medium">{fmt(v, locale)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Card>
+            <Activity data={data} locale={locale} />
+          </DetailCard>
+          <DetailCard title="Top 20 by requests">
+            <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+              {Object.entries(dimensions).map(([k, v]) => (
+                <Breakdown key={k} title={v} rows={data.breakdowns[k]} locale={locale} />
               ))}
-            </dl>
-          </Card>
-          <Activity data={data} locale={locale} />
-          <h3 className="font-medium">Top 20 by requests</h3>
-          <div className="grid gap-4 xl:grid-cols-2">
-            {Object.entries(dimensions).map(([k, v]) => (
-              <Breakdown key={k} title={v} rows={data.breakdowns[k]} locale={locale} />
-            ))}
-          </div>
-          <Card title="Connections with most errors">
+            </div>
+          </DetailCard>
+          <DetailCard title="Connections with most errors">
             {data.errorConnections.length ? (
               <ol className="divide-y divide-border/50">
                 {data.errorConnections.map((r, i) => (
                   <li key={i} className="py-2 text-[13px]">
-                    <b>{r.name ?? translate("Unknown")}</b> · {fmt(r.failed, locale)}
+                    <b data-i18n-skip={r.name ? true : undefined}>{r.name ?? "Unknown"}</b> · {fmt(r.failed, locale)}
                     <small className="block">
-                      {Object.entries(r.categories)
-                        .map(([k, v]) => k + ": " + v)
-                        .join(" · ")}
+                      {Object.entries(r.categories).map(([k, v]) => (
+                        <span key={k} className="mr-2 inline-flex gap-1"><span>{errorLabels[k] ?? "Unknown"}</span><span>{fmt(v, locale)}</span></span>
+                      ))}
                     </small>
                   </li>
                 ))}
@@ -508,22 +631,22 @@ export default function Analytics() {
             ) : (
               <p>No data for this period</p>
             )}
-          </Card>
-          <Card title="Recorded tariffs">
+          </DetailCard>
+          <DetailCard title="Recorded tariffs">
             {data.tariffs.length ? (
               <ul className="divide-y divide-border/50">
                 {data.tariffs.map((r, i) => (
-                  <li key={i} className="py-2 text-[13px]">
-                    <Badge size="sm">{r.source === "user" ? "User rate" : "Default rate"}</Badge>
-                    {" · "}
-                    {r.updatedAt || r.version}
+                  <li key={i} className="flex flex-wrap items-center gap-2 py-2 text-[13px]">
+                    <Badge size="sm">{sourceNames[r.source] ?? "Unknown source"}</Badge>
+                    {r.version != null && <span className="inline-flex gap-1"><span>Version</span><span>{versionLabel(r.version, locale)}</span></span>}
+                    {r.updatedAt && <time dateTime={r.updatedAt}>{date(r.updatedAt, locale)}</time>}
                   </li>
                 ))}
               </ul>
             ) : (
               <p>No tariff recorded</p>
             )}
-          </Card>
+          </DetailCard>
         </>
       )}
     </div>

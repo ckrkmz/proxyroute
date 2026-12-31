@@ -1,5 +1,6 @@
 import { publicText } from "../../shared/utils/keyOwnership.js";
 export { publicText };
+export { publicModel } from "./modelDisplay.js";
 
 export function connectionName(provider, id) {
   if (!id || !publicText(id) || !/^[\w-]+$/.test(id)) return null;

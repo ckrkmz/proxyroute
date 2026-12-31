@@ -1,17 +1,44 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getCurrentLocale, translate, useTf } from "@/i18n/runtime";
+import {
+  awaitingPriceText, cachedMetric, costMetric, directionMetric, metricText, summaryMoney, totalsRow,
+} from "@/app/(dashboard)/dashboard/usage/components/usageCoverage";
 import Badge from "../Badge";
 import Card from "../Card";
 import { ProjectFilter, ProjectBadge } from "../KeyProject";
+import { viewerPages } from "./routes";
 
-const totals = {
-  totalRequests: "Requests",
-  totalPromptTokens: "Input tokens",
-  totalCompletionTokens: "Output tokens",
-  totalCachedTokens: "Cached tokens",
-  totalCost: "Estimated cost",
-};
+function UsageTotals({ data }) {
+  const tf = useTf();
+  const row = totalsRow(data);
+  const formatCount = value => value.toLocaleString(getCurrentLocale());
+  const metrics = [
+    { label: "Requests", metric: { value: row.requests } },
+    { label: "Input tokens", metric: directionMetric(row, row.promptTokens, row.inputUnreported) },
+    { label: "Output tokens", metric: directionMetric(row, row.completionTokens, row.outputUnreported) },
+    { label: "Cached tokens", metric: cachedMetric(row) },
+    { label: "Estimated cost", metric: costMetric(row), formatter: summaryMoney, note: awaitingPriceText(row, tf) },
+  ];
+
+  return (
+    <div data-i18n-skip>
+      <p className="mb-2 text-[13px] text-text-muted">{translate("Last 7 days")}</p>
+      <dl>
+        {metrics.map(({ label, metric, formatter = formatCount, note }) => (
+          <div key={label} className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-[13px] last:border-0">
+            <dt className="text-text-muted">{translate(label)}</dt>
+            <dd className="text-right">
+              <span className="metric-value font-medium">{metricText(metric, formatter, tf)}</span>
+              {note && <span className="block text-[11px] text-text-muted">{note}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 export default function ViewerPage({ page }) {
   const [data, setData] = useState(null);
@@ -44,6 +71,14 @@ export default function ViewerPage({ page }) {
         <p role="status">Loading...</p>
       </Card>
     );
+
+  if (page.api === viewerPages["/dashboard/usage"].api) {
+    return (
+      <Card title={page.title} icon="bar_chart">
+        {data.totalRequests != null && <UsageTotals data={data} />}
+      </Card>
+    );
+  }
 
   return (
     <Card
@@ -104,19 +139,6 @@ export default function ViewerPage({ page }) {
             </li>
           ))}
         </ul>
-      )}
-      {data.totalRequests != null && (
-        <>
-          <p className="mb-2 text-[13px] text-text-muted">Last 7 days</p>
-          <dl>
-            {Object.entries(totals).map(([key, label]) => (
-              <div key={key} className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-[13px] last:border-0">
-                <dt className="text-text-muted">{label}</dt>
-                <dd className="metric-value font-medium">{data[key]}</dd>
-              </div>
-            ))}
-          </dl>
-        </>
       )}
     </Card>
   );

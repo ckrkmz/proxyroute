@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { logLabel, logTarget } from "./logPrivacy.js";
 
 const MAX_RECORDS = 5000;
 const RETENTION_MS = 15 * 60 * 1000;
@@ -12,14 +13,23 @@ function now() { return Date.now(); }
 
 function cleanClient(client) {
   return {
-    name: client?.name || "Unknown client",
-    version: client?.version || null,
-    platform: client?.platform || null,
+    name: client?.name ? logLabel(client.name) : "Unknown client",
+    version: client?.version ? logLabel(client.version) : null,
+    platform: client?.platform ? logLabel(client.platform) : null,
   };
 }
 
-function emit(event) {
-  state.pending.push(event);
+function publicRecord(record) {
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => {
+    if (key === "client") return [key, cleanClient(value)];
+    if (key === "endpoint") return [key, typeof value === "string" ? logTarget(value) : null];
+    if (typeof value === "string") return [key, logLabel(value)];
+    return [key, Number.isFinite(value) ? value : null];
+  }));
+}
+
+function emit(type, record) {
+  state.pending.push({ type, record: publicRecord(record) });
   if (state.timer) return;
   state.timer = setTimeout(() => {
     state.timer = null;
@@ -38,7 +48,7 @@ function prune(timestamp = now()) {
       record.status = "aborted";
       record.endedAt = cutoff;
       record.latencyMs = Math.max(0, cutoff - record.startedAt);
-      emit({ type: "end", record: { ...record } });
+      emit("end", record);
     }
   }
   state.records = state.records.filter(record => (record.endedAt || timestamp) >= cutoff);
@@ -77,8 +87,8 @@ export function startLiveRoute(trace, request) {
   };
   state.records.push(record);
   trace.liveRouteId = record.id;
-  emit({ type: "start", record: { ...record } });
-  return record;
+  emit("start", record);
+  return publicRecord(record);
 }
 
 function find(traceOrId) {
@@ -88,11 +98,12 @@ function find(traceOrId) {
 
 export function updateLiveRoute(traceOrId, patch = {}) {
   const record = find(traceOrId);
-  if (!record || record.status !== "running") return record;
-  Object.assign(record, patch);
-  if (patch.client) record.client = cleanClient(patch.client);
-  emit({ type: "update", record: { ...record } });
-  return record;
+  if (!record || record.status !== "running") return record && publicRecord(record);
+  for (const [key, value] of Object.entries(patch)) {
+    if (Object.hasOwn(record, key)) record[key] = key === "client" ? cleanClient(value) : value;
+  }
+  emit("update", record);
+  return publicRecord(record);
 }
 
 export function noteLiveAttempt(traceOrId, provider, model, connectionId) {
@@ -102,13 +113,13 @@ export function noteLiveAttempt(traceOrId, provider, model, connectionId) {
   record.attempts += 1;
   if (changed) record.fallbacks += 1;
   Object.assign(record, { provider, model, connectionId });
-  emit({ type: "update", record: { ...record } });
-  return record;
+  emit("update", record);
+  return publicRecord(record);
 }
 
 export function endLiveRoute(traceOrId, entry = {}) {
   const record = find(traceOrId);
-  if (!record || record.status !== "running") return record;
+  if (!record || record.status !== "running") return record && publicRecord(record);
   const tokens = entry.tokens || {};
   const status = entry.status === "aborted" || entry.status === "cancelled" ? "aborted"
     : entry.status === "error" || entry.status === "failed" ? "error" : "ok";
@@ -125,8 +136,8 @@ export function endLiveRoute(traceOrId, entry = {}) {
     model: entry.model ?? record.model,
     connectionId: entry.connectionId ?? record.connectionId,
   });
-  emit({ type: "end", record: { ...record } });
-  return record;
+  emit("end", record);
+  return publicRecord(record);
 }
 
 export function subscribeLiveRoutes(listener) {
@@ -140,7 +151,7 @@ export function getLiveRouteListenerCount() {
 
 export function getLiveRoutesSnapshot(timestamp = now()) {
   prune(timestamp);
-  return state.records.map(record => ({ ...record, client: { ...record.client } }));
+  return state.records.map(publicRecord);
 }
 
 export function resetLiveRoutes() {

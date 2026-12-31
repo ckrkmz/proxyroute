@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import dns from "node:dns";
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDER_MEDIA } from "../../open-sse/providers/index.js";
 import { buildSystemoneUrl, handleSystemoneCore } from "../../open-sse/handlers/systemoneCore.js";
@@ -107,7 +108,12 @@ describe("handleSystemoneCore for nace", () => {
   });
 
   it("uses a saved host override joined with the registry path", async () => {
-    const r = await call("drex-max", { apiKey: "k", providerSpecificData: { baseUrl: "https://gateway.example/v1" } });
-    expect(r.url).toBe("https://gateway.example/v1/systemone");
+    const lookup = vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    try {
+      const r = await call("drex-max", { apiKey: "k", providerSpecificData: { baseUrl: "https://gateway.example/v1" } });
+      expect(r.url).toBe("https://gateway.example/v1/systemone");
+    } finally {
+      lookup.mockRestore();
+    }
   });
 });

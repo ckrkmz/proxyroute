@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { diffDiscoveryModels } from "@/lib/modelDiscovery/diff.js";
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), connections: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), connections: vi.fn(), pricingRefresh: vi.fn() }));
+vi.mock("@/lib/modelCatalog/sync.js", () => ({ requestPricingRefresh: mocks.pricingRefresh }));
 vi.mock("@/lib/modelDiscovery/listConnectionModels.js", async (importOriginal) => ({
   ...await importOriginal(),
   listConnectionModels: mocks.list,
@@ -110,7 +111,7 @@ describe("shared listing", () => {
 
   it("reuses the OpenCode public catalog for connected free providers without changing the picker API", async () => {
     const { listConnectionModels } = await vi.importActual("@/lib/modelDiscovery/listConnectionModels.js");
-    vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "192.0.2.42", family: 4 }]);
+    vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [
       { id: "paid-only" }, { name: "new-chat-free" }, { id: "deepseek-v4-flash-free" },
     ] }));
@@ -125,14 +126,14 @@ describe("shared listing", () => {
 });
 
 describe("model discovery job", () => {
-  let directory, db, runModelDiscovery, getModelDiscoveryState, getCustomModels, deleteCustomModel;
+  let directory, db, runModelDiscovery, startModelDiscovery, getModelDiscoveryState, getCustomModels, deleteCustomModel;
   let getNotificationsRepo, listAuditEntries;
   const connection = (provider, id = provider, extra = {}) => ({ id, provider, isActive: true, ...extra });
 
   beforeAll(async () => {
     directory = await mkdtemp(join(tmpdir(), "proxyroute-discovery-test-"));
     vi.stubEnv("DATA_DIR", directory);
-    ({ runModelDiscovery, getModelDiscoveryState } = await import("@/lib/modelDiscovery/sync.js"));
+    ({ runModelDiscovery, startModelDiscovery, getModelDiscoveryState } = await import("@/lib/modelDiscovery/sync.js"));
     ({ getCustomModels, deleteCustomModel } = await import("@/lib/db/repos/aliasRepo.js"));
     ({ getNotificationsRepo } = await import("@/lib/db/repos/notificationsRepo.js"));
     ({ listAuditEntries } = await import("@/lib/db/repos/auditRepo.js"));
@@ -173,6 +174,7 @@ describe("model discovery job", () => {
     mocks.connections.mockResolvedValue([connection("codex")]);
     mocks.list.mockResolvedValue({ models: [{ id: "gpt-discovery-integration", name: "Discovery Test" }] });
     expect((await runModelDiscovery()).added).toBe(1);
+    expect(mocks.pricingRefresh).toHaveBeenCalledOnce();
     expect(await getCustomModels()).toEqual([
       { providerAlias: "cx", id: "gpt-discovery-integration", name: "Discovery Test", type: "llm" },
     ]);
@@ -190,6 +192,17 @@ describe("model discovery job", () => {
     await deleteCustomModel({ providerAlias: "cx", id: "gpt-discovery-integration" });
     expect((await runModelDiscovery()).added).toBe(0);
     expect(await getCustomModels()).toEqual([]);
+  });
+
+  it("only publishes new models present across active accounts and preserves disabled IDs", async () => {
+    const { disableModels } = await import("@/lib/db/repos/disabledModelsRepo.js");
+    await disableModels("cx", ["gpt-discovery-disabled"]);
+    mocks.connections.mockResolvedValue([connection("codex", "alpha"), connection("codex", "beta")]);
+    mocks.list.mockImplementation(async ({ id }) => ({
+      models: ["gpt-discovery-shared", "gpt-discovery-disabled", `gpt-discovery-${id}`].map(id => ({ id })),
+    }));
+    expect((await runModelDiscovery()).added).toBe(1);
+    expect(await getCustomModels()).toMatchObject([{ id: "gpt-discovery-shared" }]);
   });
 
   it("isolates failures, chooses one active connection per provider, and skips unsupported providers", async () => {
@@ -232,5 +245,21 @@ describe("model discovery job", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect((await pending).providers.codex).toEqual({ status: "error", reason: "timeout" });
     expect(mocks.list.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  it("discovers on the hourly default and requests pricing in the same discovery round", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("MODEL_DISCOVERY", "");
+    vi.stubEnv("MODEL_DISCOVERY_INTERVAL_HOURS", "");
+    mocks.connections.mockResolvedValue([connection("codex")]);
+    mocks.list.mockResolvedValue({ models: [] });
+    startModelDiscovery();
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(mocks.list).toHaveBeenCalledOnce();
+    mocks.list.mockResolvedValue({ models: [{ id: "gpt-discovery-next-hour" }] });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(await getCustomModels()).toMatchObject([{ id: "gpt-discovery-next-hour" }]);
+    expect(mocks.pricingRefresh).toHaveBeenCalledOnce();
+    vi.clearAllTimers();
   });
 });

@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 import re
 import runpy
@@ -25,6 +26,25 @@ from http.server import ThreadingHTTPServer
 
 OPS = Path(__file__).resolve().parent
 Provider = runpy.run_path(str(OPS / "http-smoke.py"))["Provider"]
+TARGET_SCHEMA = 19
+HANDOFF_SCHEMAS = (16, 17, 18)
+TARIFF_TABLES = {"tariffSourceState", "tariffVersions", "tariffCurrent"}
+
+
+def read_database(path):
+    return closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True))
+
+
+def schema_version(db):
+    return int(db.execute("SELECT value FROM _meta WHERE key='schemaVersion'").fetchone()[0])
+
+
+def assert_target_schema(db):
+    assert schema_version(db) == TARGET_SCHEMA
+    stamp = db.execute("SELECT value FROM _meta WHERE key='backupSchemaVersion'").fetchone()
+    assert int(stamp[0]) == TARGET_SCHEMA
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert TARIFF_TABLES <= tables
 
 
 def version_of(archive):
@@ -78,6 +98,19 @@ def previous_release(directory, candidate, baseline=None):
 
 def exercise_handoff(root, package, env, version, previous_schema, password, port, reject):
     """Run real candidate/rollback servers when the frozen helper probes health."""
+    database = root / "data/db/data.sqlite"
+
+    def existing_state():
+        with read_database(database) as db:
+            db.execute("BEGIN")
+            objects = db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
+            versions = db.execute("SELECT key, value FROM _meta WHERE key IN ('schemaVersion', 'backupSchemaVersion')"
+                                  " ORDER BY key").fetchall()
+            rows = [db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in
+                    ("settings", "providerConnections", "providerNodes", "apiKeys", "usageHistory", "usageDaily", "kv")]
+            return objects, versions, rows
+
+    before = existing_state()
     gate = root / "probe"
     (root / "data/update-request").touch()
     status = root / "data/update-status.json"
@@ -95,13 +128,6 @@ def exercise_handoff(root, package, env, version, previous_schema, password, por
             return client.getresponse().status
         finally:
             client.close()
-
-    def schema():
-        db = sqlite3.connect(f"file:{root}/data/db/data.sqlite?mode=ro", uri=True)
-        try:
-            return int(db.execute("SELECT value FROM _meta WHERE key='schemaVersion'").fetchone()[0])
-        finally:
-            db.close()
 
     try:
         for rollback in ([False, True] if reject else [False]):
@@ -123,15 +149,14 @@ def exercise_handoff(root, package, env, version, previous_schema, password, por
                 time.sleep(.1)
             else:
                 raise RuntimeError("Readiness timed out")
-            if previous_schema in (16, 17):
-                assert schema() == previous_schema
-                if not rollback:
-                    assert request("/v1/models") == 503
+            if previous_schema in HANDOFF_SCHEMAS and not rollback:
+                assert request("/v1/models") == 503
+                assert existing_state() == before, "Candidate exposed schema or user data before approval"
             if reject and not rollback:
                 server.terminate()
                 server.wait(timeout=15)
                 server = None
-                assert schema() == previous_schema
+                assert existing_state() == before, "Rejected candidate persisted schema or user data"
                 gate.rename(root / "reject")
                 continue
             gate.unlink()
@@ -141,9 +166,12 @@ def exercise_handoff(root, package, env, version, previous_schema, password, por
                 if request("/v1/models") != 503:
                     break
                 time.sleep(.1)
+            if reject:
+                assert existing_state() == before, "Rollback did not restore the old schema and user data"
+            else:
+                with read_database(database) as db:
+                    assert_target_schema(db)
             assert request("/api/auth/login", True) == 200
-            if previous_schema in (16, 17):
-                assert schema() == (previous_schema if reject else 18)
             print("PASS: frozen updater", "restored old server and schema" if reject else "confirmed real readiness")
     finally:
         for proc in (server, updater):
@@ -210,7 +238,7 @@ def restore_fixture(root, package, env, version):
     assert (snapshot / "provider-key-backend").read_text().strip() == "file"
     assert (snapshot / "service.env").read_bytes() == config.read_bytes()
     manifest = json.loads((snapshot / "manifest.json").read_text())
-    assert manifest["release"] == version and manifest["schema"] == 18
+    assert manifest["release"] == version and manifest["schema"] == TARGET_SCHEMA
     assert manifest["counts"]["apiKeys"] == 2 and manifest["counts"]["providerConnections"] == 1
     assert manifest["counts"]["auditLog"] > 0
     assert not any(item.suffix in (".key", ".vault") for item in snapshot.iterdir())
@@ -232,7 +260,7 @@ def restore_fixture(root, package, env, version):
     env.update(dict(line.split("=", 1) for line in (restored / "restored-host-config/service.env").read_text().splitlines()))
 
 
-def fixture(root, archives):
+def fixture(root, archives, expected_previous_schema=None):
     env = dict(PATH=f"{root}/bin:{os.environ['PATH']}", HOME=str(root),
                npm_config_prefix=str(root / "prefix"), npm_config_userconfig="/dev/null",
                PROXYROUTE_UPDATE_SIGNERS=str(root / "signers"), UPDATE_BACKUP="0",
@@ -292,11 +320,15 @@ esac'''
                                    .replace("/run/proxyroute-update.lock", str(root / "lock")))
         package = root / "prefix/lib/node_modules/proxyroute"
         if i:
-            with sqlite3.connect(f"file:{root}/data/db/data.sqlite?mode=ro", uri=True) as old:
-                previous_schema = int(old.execute("SELECT value FROM _meta WHERE key='schemaVersion'").fetchone()[0])
-            old.close()
-            if previous_schema in (16, 17):
+            with read_database(root / "data/db/data.sqlite") as old:
+                previous_schema = schema_version(old)
+                prior_provider = old.execute("SELECT data FROM providerConnections").fetchone()[0]
+            if i == 1 and expected_previous_schema is not None:
+                assert previous_schema == expected_previous_schema
+            if previous_schema in HANDOFF_SCHEMAS:
                 exercise_handoff(root, package, env, version, previous_schema, password, port, True)
+            snapshot_pattern = f"schema-{previous_schema}-to-{TARGET_SCHEMA}-*/data.sqlite.enc"
+            prior_snapshots = set((root / "data/db/backups").glob(snapshot_pattern))
             exercise_handoff(root, package, env, version, previous_schema, password, port, False)
         else:
             subprocess.run(["bash", root / "update", "--install-only"], env=env, cwd=root,
@@ -370,10 +402,10 @@ esac'''
                     assert len(json.loads(listing)["keys"]) == 2
                     assert all(value.encode() not in overview + listing for value in (
                         provider_secret, disabled["key"], auth["Authorization"].split()[1], password))
-                    with sqlite3.connect(f"file:{current}/db/data.sqlite?mode=ro", uri=True) as db:
+                    with read_database(current / "db/data.sqlite") as db:
+                        assert_target_schema(db)
                         stored = db.execute("SELECT data FROM providerConnections").fetchone()[0]
                         assert provider_secret not in stored and json.loads(stored)["sealed"].startswith("v1:")
-                    db.close()
                     headers, report = call("POST", "/api/settings/database", 200, {
                         "action": "summary", "password": password
                     }, admin)
@@ -405,15 +437,19 @@ esac'''
                     call("GET", "/v1/models", 401, headers={"Authorization": "Bearer " + disabled["key"]})
                     call("GET", "/v1/models", 200, headers=auth)
                     print("PASS: encrypted configuration restore, session revocation and gateway key policies")
-                    if i and previous_schema < 17:
-                        snapshot = next((current / "db/backups").glob("schema-*-to-*/data.sqlite.enc"))
+                    if i and previous_schema < TARGET_SCHEMA:
+                        snapshots = set((current / "db/backups").glob(snapshot_pattern)) - prior_snapshots
+                        assert len(snapshots) == 1, "Missing encrypted snapshot from the approved upgrade"
+                        snapshot = snapshots.pop()
                         recovered = root / "old.sqlite"
                         subprocess.run(["node", OPS / "recover-snapshot.mjs", snapshot, current / "provider-keys",
-                                        recovered], check=True)
-                        with sqlite3.connect(f"file:{recovered}?mode=ro", uri=True) as db:
+                                        recovered], env=env, check=True)
+                        with read_database(recovered) as db:
                             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-                            assert provider_secret in db.execute("SELECT data FROM providerConnections").fetchone()[0]
-                        db.close()
+                            assert schema_version(db) == previous_schema
+                            assert db.execute("SELECT data FROM providerConnections").fetchone()[0] == prior_provider
+                            if previous_schema < 17:
+                                assert provider_secret in prior_provider
                         print("PASS: encrypted migration snapshot recovers original provider configuration")
                 print(f"PASS: v{version} - login, provider, active and disabled keys, SSE")
                 if boot == 1:
@@ -437,10 +473,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as mock:
         threading.Thread(target=mock.serve_forever, daemon=True).start()
         archives = sys.argv[1:]
+        signed_schema_18 = archives[0] == "--from-1.1.2"
         if archives[0] in ("--latest", "--from-1.1.2"):
             if len(archives) != 2:
                 sys.exit(__doc__)
             download = Path(tmp) / "verified"
             download.mkdir()
-            archives[0] = previous_release(download, archives[1], "v1.1.2" if archives[0] == "--from-1.1.2" else None)
-        fixture(Path(tmp), archives)
+            archives[0] = previous_release(download, archives[1], "v1.1.2" if signed_schema_18 else None)
+        fixture(Path(tmp), archives, expected_previous_schema=18 if signed_schema_18 else None)

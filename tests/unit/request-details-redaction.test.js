@@ -39,4 +39,16 @@ describe("request-details redaction", () => {
     expect(out.status).toBe("error");
     expect(out.latency).toEqual({ total: 100 });
   });
+
+  it("masks exposed metadata labels and preserves qualified model names", () => {
+    const inputs = ["lab/m@preset", "@scope/family/model", "model@20261221", "vendor/model:free", "ns/model (ultra)", "ns/task-7"];
+    const visible = redactDetails(inputs.map(model => ({ id: "request-1", model })));
+    expect(visible.map(row => row.model)).toEqual(inputs);
+    const [hidden] = redactDetails([{
+      id: "person@example.invalid", provider: "../provider.txt", model: "ns/prefixsk-fictional-token-1234",
+      connectionId: "D:/directory/account.txt", status: "<p>private</p>", timestamp: "2026-12-21T00:00:00Z",
+    }]);
+    expect(hidden).toMatchObject({ id: "[REDACTED]", provider: "[REDACTED]", model: "[REDACTED]",
+      connectionId: "[REDACTED]", status: "[REDACTED]", timestamp: "2026-12-21T00:00:00Z" });
+  });
 });

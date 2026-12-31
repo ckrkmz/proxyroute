@@ -34,7 +34,10 @@ vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
   updateProviderCredentials: vi.fn(),
   checkAndRefreshToken: async (_provider, credentials) => credentials,
 }));
-vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: mocks.saveRequestUsage }));
+vi.mock("@/lib/usageDb.js", () => ({
+  captureUsageTariff: async () => ({ select: () => null }),
+  saveRequestUsage: mocks.saveRequestUsage,
+}));
 
 import { handleEmbeddings } from "../../src/sse/handlers/embeddings.js";
 
@@ -62,6 +65,9 @@ describe("embedding usage persistence", () => {
       apiKey: "client-key",
       endpoint: "/v1/embeddings",
       status: "success",
+      usageKind: "reported",
+      usageReported: true,
+      tariffEvidence: expect.objectContaining({ provider: "openai" }),
       tokens: { prompt_tokens: 12, completion_tokens: 0, total_tokens: 12 },
     }));
   });

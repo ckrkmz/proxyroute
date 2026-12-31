@@ -1,3 +1,4 @@
+import { saveRequestDetail } from "@/lib/usageDb.js";
 import { convertResponsesStreamToJson } from "../../transformer/streamToJsonConverter.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { createErrorResult } from "../../utils/error.js";
@@ -7,11 +8,11 @@ import { openAICompletionToClaudeMessage } from "../../translator/concerns/claud
 import { PROVIDERS } from "../../config/providers.js";
 import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
+import { createUsageMeasurement } from "../../utils/usageTracking.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
-import { saveRequestDetail, appendRequestLog } from "@/lib/usageDb.js";
 
 function textFromResponsesMessageItem(item) {
   if (!item?.content || !Array.isArray(item.content)) return "";
@@ -108,24 +109,56 @@ function chatCompletionToResponses(responseBody, customToolNames = null) {
   };
 }
 
+function createSSEUsageObserver(measurement) {
+  let eventName;
+  return line => {
+    const trimmed = line.trim();
+    if (!trimmed) eventName = undefined;
+    if (trimmed.startsWith("event:")) eventName = trimmed.slice(6).trim();
+    if (!trimmed.startsWith("data:")) return null;
+    const payload = trimmed.slice(5).trim();
+    if (payload === "[DONE]") {
+      measurement?.observe({ done: true });
+      return null;
+    }
+    let chunk;
+    try { chunk = JSON.parse(payload); } catch { return null; }
+    measurement?.observe(chunk, eventName ?? chunk?.type);
+    return chunk;
+  };
+}
+
+// Observe the Responses wire stream without buffering or changing the bytes
+// consumed by the converter, which only carries forward the three totals.
+function measureResponsesStream(stream, measurement) {
+  if (!stream) return stream;
+  const observeLine = createSSEUsageObserver(measurement);
+  const decoder = new TextDecoder();
+  let tail = "";
+  return stream.pipeThrough(new TransformStream({
+    transform(bytes, controller) {
+      const lines = (tail + decoder.decode(bytes, { stream: true })).split("\n");
+      tail = lines.pop();
+      for (const line of lines) observeLine(line);
+      controller.enqueue(bytes);
+    },
+    flush() { observeLine(tail + decoder.decode()); },
+  }));
+}
+
 /**
  * Parse OpenAI-style SSE text into a single chat completion JSON.
  * Used when provider forces streaming but client wants non-streaming.
  */
-export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
+export function parseSSEToOpenAIResponse(rawSSE, fallbackModel, measurement) {
   const chunks = [];
   let streamError = null;
+  const observeLine = createSSEUsageObserver(measurement);
 
   for (const line of String(rawSSE || "").split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) continue;
-    const payload = trimmed.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
-    try {
-      const chunk = JSON.parse(payload);
-      if (chunk?.error) streamError = chunk.error;
-      else chunks.push(chunk);
-    } catch { /* ignore malformed lines */ }
+    const chunk = observeLine(line);
+    if (chunk?.error) streamError = chunk.error;
+    else if (chunk) chunks.push(chunk);
   }
 
   if (streamError) return { error: streamError };
@@ -194,12 +227,17 @@ export async function handleForcedSSEToJson(options) {
   try { return await readResponse(options); } finally { options.trackDone(); }
 }
 
-async function readResponse({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, appendLog, reqTag, log }) {
+async function readResponse({ providerResponse, sourceFormat, targetFormat, provider, model, routedModel, tariffEvidence, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, appendLog, reqTag, log }) {
   const ctx = {
     provider, model, connectionId,
     request: extractRequestConfig(body, stream),
     providerRequest: finalBody || translatedBody || null
   };
+
+  const measurement = createUsageMeasurement();
+  const saveMeasured = measured => saveUsageStats({
+    ...measured, provider, model, routedModel, tariffEvidence, requestStartTime, finalBody, translatedBody, connectionId, apiKey, endpoint: clientRawRequest?.endpoint,
+  });
 
   // Codex/Responses API SSE path
   // Branch on the UPSTREAM format (targetFormat = format we spoke to the provider in),
@@ -208,26 +246,22 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
   const isCodexResponsesApi = isResponsesProvider(provider) || targetFormat === FORMATS.OPENAI_RESPONSES;
   if (isCodexResponsesApi) {
     try {
-      const jsonResponse = await convertResponsesStreamToJson(providerResponse.body);
+      const jsonResponse = await convertResponsesStreamToJson(measureResponsesStream(providerResponse.body, measurement));
       if (onRequestSuccess) await onRequestSuccess();
 
-      const usage = jsonResponse.usage || {};
+      const measured = measurement.result();
+      const { tokens: usage } = measured;
       appendLog({ tokens: usage, status: "200 OK" });
-      saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
+      saveMeasured(measured);
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
-      // Same cache-inclusive total for the recorded detail, so the DB and the
-      // client-facing usage can never disagree.
-      const inTokensForLog = (usage.input_tokens || 0)
-        + (usage.cache_read_input_tokens || usage.cached_tokens || 0)
-        + (usage.cache_creation_input_tokens || 0);
-      const { msgItem, textContent } = pickAssistantMessageForChatCompletion(jsonResponse.output);
+      const { textContent } = pickAssistantMessageForChatCompletion(jsonResponse.output);
       const totalLatency = Date.now() - requestStartTime;
 
       saveRequestDetail(buildRequestDetail({
         ...ctx,
         latency: { ttft: totalLatency, total: totalLatency },
-        tokens: { prompt_tokens: inTokensForLog, completion_tokens: usage.output_tokens || 0 },
+        tokens: usage,
         response: { content: textContent, thinking: null, finish_reason: jsonResponse.status || "unknown" },
         status: "success"
       }, { endpoint: clientRawRequest?.endpoint || null })).catch(() => {});
@@ -237,20 +271,19 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
         return { success: true, response: new Response(JSON.stringify(restoreToolNames(jsonResponse, toolNameMap)), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
       }
 
-      // Build client-format response.
-      // input_tokens EXCLUDES cached tokens on cache-capable upstreams, so summing
-      // only input+output under-reports prompt_tokens — measured: 2012 reported
-      // where the real prompt was ~5344 with 5332 served from cache. Fold the cache
-      // counters in, and keep them visible in prompt_tokens_details so a client can
-      // tell a cache hit from a small prompt.
-      const cacheRead = usage.cache_read_input_tokens || usage.cached_tokens || 0;
-      const cacheCreate = usage.cache_creation_input_tokens || 0;
-      const inTokens = (usage.input_tokens || 0) + cacheRead + cacheCreate;
-      const outTokens = usage.output_tokens || 0;
+      // Keep the converter's client response totals and forward the measured
+      // cache and reasoning details on Chat-compatible responses.
+      const cacheRead = usage?.cached_tokens ?? 0;
+      const cacheCreate = usage?.cache_creation_input_tokens ?? 0;
+      const inTokens = usage?.prompt_tokens ?? jsonResponse.usage.input_tokens;
+      const outTokens = usage?.completion_tokens ?? jsonResponse.usage.output_tokens;
       const cacheDetails = (cacheRead > 0 || cacheCreate > 0)
         ? { prompt_tokens_details: {
               ...(cacheRead > 0 ? { cached_tokens: cacheRead } : {}),
               ...(cacheCreate > 0 ? { cache_creation_tokens: cacheCreate } : {}) } }
+        : {};
+      const reasoningDetails = usage?.reasoning_tokens != null
+        ? { completion_tokens_details: { reasoning_tokens: usage.reasoning_tokens } }
         : {};
       let finalResp;
 
@@ -286,7 +319,7 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
           created: jsonResponse.created_at || Math.floor(Date.now() / 1000),
           model: jsonResponse.model || model,
           choices: [{ index: 0, message, finish_reason: finishReason }],
-          usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens, ...cacheDetails }
+          usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens, ...cacheDetails, ...reasoningDetails }
         };
       }
 
@@ -304,7 +337,7 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
   // Standard Chat Completions SSE path
   try {
     const sseText = await providerResponse.text();
-    const parsed = parseSSEToOpenAIResponse(sseText, model);
+    const parsed = parseSSEToOpenAIResponse(sseText, model, measurement);
     if (!parsed) return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid SSE response for non-streaming request");
     if (parsed.error) {
       // Structured error chunks may carry the real upstream status (e.g. the
@@ -323,9 +356,10 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
 
     if (onRequestSuccess) await onRequestSuccess();
 
-    const usage = parsed.usage || {};
+    const measured = measurement.result();
+    const { tokens: usage } = measured;
     appendLog({ tokens: usage, status: "200 OK" });
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
+    saveMeasured(measured);
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
     const totalLatency = Date.now() - requestStartTime;
@@ -340,15 +374,6 @@ async function readResponse({ providerResponse, sourceFormat, targetFormat, prov
       },
       status: "success"
     }, { endpoint: clientRawRequest?.endpoint || null })).catch(() => {});
-
-    // Re-attach usage explicitly. This handler already HAS the correct usage — it is
-    // the same object written to the usage DB, and for a cached Claude request that DB
-    // row reads cache_read_input_tokens: 11022 — yet the client was observed receiving
-    // no usage field at all (verified 2026-08-04 with a fingerprinted payload matched
-    // on both sides). Whatever drops it between assembly and serialisation, the client
-    // must not be left unable to account for its own token spend: a caller cannot tell
-    // a 90%-cached request from a cheap one without this.
-    if (usage && Object.keys(usage).length > 0) parsed.usage = usage;
 
     // Strip reasoning_content only when content is non-empty.
     // When content is empty (e.g. thinking models that used all tokens for reasoning),

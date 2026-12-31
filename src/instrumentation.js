@@ -44,9 +44,13 @@ export async function register() {
         }
       }
       const { finishUpgradeHandoff } = await import("@/lib/db/upgradeHandoff.js");
+      const { installCatalogSource } = await import("open-sse/providers/catalogOverride.js");
+      await installCatalogSource();
       await finishUpgradeHandoff(async () => {
         const { startNotifications } = await import("@/lib/notifications/scheduler");
         startNotifications();
+        const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
+        await startModelCatalogSync();
         const { startModelDiscovery } = await import("@/lib/modelDiscovery/sync.js");
         startModelDiscovery();
         // Started here, not from the dashboard layout: credits must not expire on an API-only server.
@@ -61,13 +65,5 @@ export async function register() {
         }
       });
     }
-
-    // Server-only: lets capabilities.js read the synced catalog without pulling
-    // node:fs into the dashboard's browser bundle.
-    const { installCatalogSource } = await import("open-sse/providers/catalogOverride.js");
-    await installCatalogSource();
-
-    const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
-    startModelCatalogSync();
   }
 }

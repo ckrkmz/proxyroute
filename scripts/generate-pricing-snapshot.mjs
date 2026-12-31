@@ -1,26 +1,25 @@
 #!/usr/bin/env node
-// Regenerate open-sse/providers/pricingSnapshot.json from models.dev.
-// Only first-party vendor list prices are bundled (OpenAI, Anthropic, Google …);
-// gateway prices come from the daily runtime sync.
-//
-//   node scripts/generate-pricing-snapshot.mjs            # fetch models.dev
-//   node scripts/generate-pricing-snapshot.mjs api.json   # use a local copy
+// Regenerate the bundled first-party pricing catalog from models.dev.
+// Pass the path to a downloaded api.json to generate it offline.
 
-import fs from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPricing } from "../open-sse/providers/catalogPricing.js";
+import { PRICING_VERSION } from "../open-sse/providers/pricingRates.js";
+import { fetchSource, readJson, validProviders, writeAtomic } from "../src/lib/modelCatalog/sources.js";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const out = path.join(root, "open-sse/providers/pricingSnapshot.json");
+const source = "models.dev";
+const input = process.argv[2];
+const out = fileURLToPath(new URL("../open-sse/providers/pricingSnapshot.json", import.meta.url));
 
-const source = process.argv[2];
-const catalog = source
-  ? JSON.parse(fs.readFileSync(source, "utf8"))
-  : await (await fetch("https://models.dev/api.json", { signal: AbortSignal.timeout(60000) })).json();
+try {
+  const catalog = input ? readJson(input) : (await fetchSource(source)).raw;
+  const { providers } = buildPricing(catalog, []);
+  if (!validProviders(providers)) throw new Error("Invalid pricing catalog");
 
-const { providers } = buildPricing(catalog, []);
-const snapshot = { v: 1, source: "models.dev", syncedAt: new Date().toISOString().slice(0, 10), providers };
-fs.writeFileSync(out, JSON.stringify(snapshot) + "\n");
-const models = Object.values(providers).reduce((n, t) => n + Object.keys(t).length, 0);
-console.log(`pricingSnapshot.json: ${Object.keys(providers).length} vendors, ${models} models, ${(fs.statSync(out).size / 1024).toFixed(1)}KB`);
+  writeAtomic(out, { v: PRICING_VERSION, source, syncedAt: new Date().toISOString(), providers });
+  const count = Object.values(providers).reduce((total, rows) => total + Object.keys(rows).length, 0);
+  console.log(`pricingSnapshot.json — ${Object.keys(providers).length} vendors, ${count} models`);
+} catch {
+  console.error("Could not generate pricingSnapshot.json");
+  process.exitCode = 1;
+}

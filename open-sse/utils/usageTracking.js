@@ -111,246 +111,241 @@ export function filterUsageForFormat(usage, targetFormat) {
   return pickFields(fields);
 }
 
-/**
- * Normalize usage object - ensure all values are valid numbers
- */
+function tokenCount(value) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
+const TOKEN_FIELDS = [
+  "prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens",
+  "cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation_1h_input_tokens",
+  "reasoning_tokens"
+];
+
 export function normalizeUsage(usage) {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
 
   const normalized = {};
-  const assignNumber = (key, value) => {
-    if (value === undefined || value === null) return;
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) normalized[key] = numeric;
-  };
-
-  assignNumber("prompt_tokens", usage?.prompt_tokens);
-  assignNumber("completion_tokens", usage?.completion_tokens);
-  assignNumber("total_tokens", usage?.total_tokens);
-  assignNumber("cache_read_input_tokens", usage?.cache_read_input_tokens);
-  assignNumber("cache_creation_input_tokens", usage?.cache_creation_input_tokens);
-  assignNumber("cached_tokens", usage?.cached_tokens);
-  assignNumber("reasoning_tokens", usage?.reasoning_tokens);
-
-  // Preserve nested details objects for OpenAI format forwarding
-  if (usage?.prompt_tokens_details && typeof usage.prompt_tokens_details === "object") {
-    normalized.prompt_tokens_details = usage.prompt_tokens_details;
+  for (const field of TOKEN_FIELDS) {
+    const count = tokenCount(usage[field]);
+    if (count !== undefined) normalized[field] = count;
   }
-  if (usage?.completion_tokens_details && typeof usage.completion_tokens_details === "object") {
-    normalized.completion_tokens_details = usage.completion_tokens_details;
-  }
+  if (!Object.keys(normalized).length) return null;
 
-  if (Object.keys(normalized).length === 0) return null;
+  for (const field of ["prompt_tokens_details", "completion_tokens_details"]) {
+    if (usage[field] && typeof usage[field] === "object") normalized[field] = usage[field];
+  }
   return normalized;
 }
 
-/**
- * Canonicalize usage into ONE storage/cost convention so token counts and cost
- * are consistent across providers:
- *   prompt_tokens               = total input INCLUDING cache read + cache creation
- *   cached_tokens               = cache-read portion (subset of prompt_tokens)
- *   cache_creation_input_tokens = cache-write portion (subset of prompt_tokens)
- *   completion_tokens, reasoning_tokens, total_tokens
- *
- * Discriminator: Claude reports cache_read_input_tokens with a prompt that
- * EXCLUDES cache, so we fold cache into prompt. OpenAI/Gemini report
- * cached_tokens already counted inside prompt, so we pass through. Idempotent:
- * once folded the output carries cached_tokens (not cache_read_input_tokens),
- * so re-running takes the passthrough branch and does not double-add.
- *
- * @param {object} usage - a normalizeUsage()-shaped object
- * @returns {object|null} canonical token object, or null for invalid input
- */
+// Storage convention: cache reads and writes are subsets of prompt_tokens,
+// and reasoning is a subset of completion_tokens. Unknown totals stay absent.
 export function canonicalizeUsage(usage) {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
 
-  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-  const completion = num(usage.completion_tokens ?? usage.output_tokens);
-  const reasoning = num(usage.reasoning_tokens);
-  // Fall back to the nested prompt_tokens_details.cache_creation_tokens shape
-  // (buildUsage()'s OpenAI-forwarding format) when the top-level field is
-  // absent, so callers that pass a buildUsage() object through don't silently
-  // drop cache_creation.
-  const cacheCreation = num(usage.cache_creation_input_tokens ?? usage.prompt_tokens_details?.cache_creation_tokens);
+  const inputDetails = usage.prompt_tokens_details ?? usage.input_tokens_details;
+  const outputDetails = usage.completion_tokens_details ?? usage.output_tokens_details;
+  const cached = tokenCount(usage.cached_tokens ?? inputDetails?.cached_tokens);
+  const cacheRead = tokenCount(usage.cache_read_input_tokens);
+  const shortWrite = tokenCount(usage.cache_creation?.ephemeral_5m_input_tokens);
+  const longWrite = tokenCount(usage.cache_creation_1h_input_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens
+    ?? inputDetails?.cache_creation_1h_tokens);
+  const cacheWrite = tokenCount(usage.cache_creation_input_tokens ?? inputDetails?.cache_creation_tokens)
+    ?? (shortWrite != null || longWrite != null ? (shortWrite ?? 0) + (longWrite ?? 0) : undefined);
+  const completion = tokenCount(usage.completion_tokens ?? usage.output_tokens);
+  const reasoning = tokenCount(usage.reasoning_tokens ?? outputDetails?.reasoning_tokens);
+  const total = tokenCount(usage.total_tokens);
 
-  let prompt = num(usage.prompt_tokens ?? usage.input_tokens);
-  let cached;
+  let prompt = tokenCount(usage.prompt_tokens ?? usage.input_tokens);
+  if ([prompt, completion, cached, cacheRead, cacheWrite, reasoning, total].every(count => count == null)) return null;
 
-  // Claude path: prompt excludes cache; cache_read_input_tokens and/or
-  // cache_creation_input_tokens are separate. A cache-miss "first write" only
-  // carries cache_creation_input_tokens (no cache_read_input_tokens yet), so
-  // check both fields — otherwise a first-write request falls through to the
-  // OpenAI passthrough branch below and cache_creation never gets folded in.
-  // Guard on the absence of `cached_tokens`: our own canonical output always
-  // sets that key (even to 0), so re-running canonicalizeUsage on an already-
-  // folded result takes the passthrough branch instead of folding again.
-  if (usage.cached_tokens === undefined &&
-      (usage.cache_read_input_tokens !== undefined || usage.cache_creation_input_tokens !== undefined)) {
-    cached = num(usage.cache_read_input_tokens);
-    prompt = prompt + cached + cacheCreation;
-  } else {
-    // OpenAI/Gemini path (or already-canonical input): prompt already includes cached_tokens.
-    // Mirror the cacheCreation fallback above: buildUsage() only ever emits the
-    // nested prompt_tokens_details.cached_tokens shape, so without this the
-    // cache-read count is silently dropped on every buildUsage()-derived usage.
-    cached = num(usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens);
+  // Claude reports new input separately. The cached_tokens marker also makes
+  // this idempotent when a caller passes already canonical tokens.
+  if (prompt != null && cached == null && (cacheRead != null ||
+      (cacheWrite != null && !inputDetails))) {
+    prompt += (cacheRead ?? 0) + (cacheWrite ?? 0);
   }
 
-  const result = {
-    prompt_tokens: prompt,
-    completion_tokens: completion,
-    // Recompute rather than pass through: when the fold branch ran above,
-    // an upstream total_tokens (cache-exclusive) would otherwise be stale.
-    total_tokens: prompt + completion,
-    cached_tokens: cached,
-    cache_creation_input_tokens: cacheCreation,
+  return {
+    ...(prompt != null && { prompt_tokens: prompt }),
+    ...(completion != null && { completion_tokens: completion }),
+    ...(prompt != null && completion != null
+      ? { total_tokens: prompt + completion }
+      : total != null && { total_tokens: total }),
+    cached_tokens: cached ?? cacheRead ?? 0,
+    cache_creation_input_tokens: cacheWrite ?? 0,
+    ...(longWrite != null && { cache_creation_1h_input_tokens: longWrite }),
+    ...(reasoning != null && { reasoning_tokens: reasoning }),
   };
-  if (reasoning > 0) result.reasoning_tokens = reasoning;
-  return result;
 }
 
-/**
- * Check if usage has valid token data
- * Valid = has at least one token field with value > 0
- * Invalid = empty object {}, null, undefined, no token fields, or all zeros
- */
 export function hasValidUsage(usage) {
-  if (!usage || typeof usage !== "object") return false;
-
-  // Check for any known token field with value > 0
-  const tokenFields = [
-    "prompt_tokens", "completion_tokens", "total_tokens",  // OpenAI
-    "input_tokens", "output_tokens",                        // Claude
-    "promptTokenCount", "candidatesTokenCount"              // Gemini
-  ];
-
-  for (const field of tokenFields) {
-    if (typeof usage[field] === "number" && usage[field] > 0) {
-      return true;
-    }
-  }
-
-  return false;
+  return !!usage && [
+    "prompt_tokens", "completion_tokens", "total_tokens",
+    "input_tokens", "output_tokens", "promptTokenCount", "candidatesTokenCount",
+  ].some(field => typeof usage[field] === "number" && usage[field] > 0);
 }
 
-/**
- * Extract usage from any format (Claude, OpenAI, Gemini, Responses API)
- */
-export function extractUsage(chunk) {
+export function extractUsage(chunk, eventName = chunk?.type) {
   if (!chunk || typeof chunk !== "object") return null;
 
-  // Claude format (message_start event): carries input_tokens + cache_read +
-  // cache_creation. message_delta later carries only the final output_tokens,
-  // so callers must MERGE (mergeUsage), not overwrite, to keep cache counts.
-  if (chunk.type === "message_start" && chunk.message?.usage && typeof chunk.message.usage === "object") {
-    const u = chunk.message.usage;
+  const response = chunk.message ?? chunk.response ?? chunk;
+  const usage = response.usage;
+  if (usage && typeof usage === "object") {
+    const promptDetails = usage.prompt_tokens_details ?? usage.input_tokens_details;
+    const completionDetails = usage.completion_tokens_details ?? usage.output_tokens_details;
+    const isClaude = eventName === "message_start" || eventName === "message_delta" || eventName === "message"
+      || (!promptDetails && !completionDetails && response.object !== "response"
+        && !eventName?.startsWith?.("response.") && usage.prompt_tokens == null);
+    const shortWrite = tokenCount(usage.cache_creation?.ephemeral_5m_input_tokens);
+    const longWrite = tokenCount(usage.cache_creation_1h_input_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens
+      ?? promptDetails?.cache_creation_1h_tokens);
+    const cacheWrite = tokenCount(usage.cache_creation_input_tokens ?? promptDetails?.cache_creation_tokens)
+      ?? (shortWrite != null || longWrite != null ? (shortWrite ?? 0) + (longWrite ?? 0) : undefined);
+    const cached = usage.cached_tokens ?? promptDetails?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+
+    const normalized = normalizeUsage({
+      prompt_tokens: usage.prompt_tokens ?? usage.input_tokens,
+      completion_tokens: usage.completion_tokens ?? usage.output_tokens,
+      total_tokens: usage.total_tokens,
+      cached_tokens: isClaude ? cached : (cached ?? usage.cache_read_input_tokens ?? (cacheWrite != null ? 0 : undefined)),
+      cache_read_input_tokens: isClaude ? usage.cache_read_input_tokens : undefined,
+      cache_creation_input_tokens: cacheWrite,
+      cache_creation_1h_input_tokens: longWrite,
+      reasoning_tokens: usage.reasoning_tokens ?? completionDetails?.reasoning_tokens,
+      prompt_tokens_details: promptDetails,
+      completion_tokens_details: completionDetails,
+    });
+    if (normalized && usage.estimated === true) normalized.estimated = true;
+    return normalized;
+  }
+
+  const gemini = chunk.usageMetadata ?? response.usageMetadata;
+  if (gemini && typeof gemini === "object") {
+    const candidates = tokenCount(gemini.candidatesTokenCount);
+    const thoughts = tokenCount(gemini.thoughtsTokenCount);
     return normalizeUsage({
-      prompt_tokens: u.input_tokens || 0,
-      completion_tokens: u.output_tokens || 0,
-      cache_read_input_tokens: u.cache_read_input_tokens,
-      cache_creation_input_tokens: u.cache_creation_input_tokens
+      prompt_tokens: gemini.promptTokenCount,
+      completion_tokens: candidates != null ? candidates + (thoughts ?? 0) : undefined,
+      total_tokens: gemini.totalTokenCount,
+      cached_tokens: gemini.cachedContentTokenCount,
+      reasoning_tokens: thoughts,
     });
   }
 
-  // Claude format (message_delta event)
-  if (chunk.type === "message_delta" && chunk.usage && typeof chunk.usage === "object") {
+  if (chunk.done === true && (chunk.prompt_eval_count != null || chunk.eval_count != null)) {
+    const prompt = tokenCount(chunk.prompt_eval_count);
+    const completion = tokenCount(chunk.eval_count);
     return normalizeUsage({
-      prompt_tokens: chunk.usage.input_tokens || 0,
-      completion_tokens: chunk.usage.output_tokens || 0,
-      cache_read_input_tokens: chunk.usage.cache_read_input_tokens,
-      cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens
-    });
-  }
-
-  // OpenAI Responses API format (response.completed or response.done)
-  if ((chunk.type === "response.completed" || chunk.type === "response.done") && chunk.response?.usage && typeof chunk.response.usage === "object") {
-    const usage = chunk.response.usage;
-    const cachedTokens = usage.input_tokens_details?.cached_tokens;
-    return normalizeUsage({
-      prompt_tokens: usage.input_tokens || usage.prompt_tokens || 0,
-      completion_tokens: usage.output_tokens || usage.completion_tokens || 0,
-      cached_tokens: cachedTokens,
-      reasoning_tokens: usage.output_tokens_details?.reasoning_tokens,
-      prompt_tokens_details: cachedTokens ? { cached_tokens: cachedTokens } : undefined
-    });
-  }
-
-  // OpenAI format (also covers DeepSeek which uses prompt_cache_hit_tokens)
-  if (chunk.usage && typeof chunk.usage === "object" && chunk.usage.prompt_tokens !== undefined) {
-    return normalizeUsage({
-      prompt_tokens: chunk.usage.prompt_tokens,
-      completion_tokens: chunk.usage.completion_tokens || 0,
-      cached_tokens: chunk.usage.prompt_tokens_details?.cached_tokens || chunk.usage.prompt_cache_hit_tokens,
-      reasoning_tokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
-      prompt_tokens_details: chunk.usage.prompt_tokens_details,
-      completion_tokens_details: chunk.usage.completion_tokens_details
-    });
-  }
-
-  // Gemini format (Antigravity)
-  // Antigravity wraps usageMetadata inside response: { response: { usageMetadata: {...} } }
-  const usageMeta = chunk.usageMetadata || chunk.response?.usageMetadata;
-  if (usageMeta && typeof usageMeta === "object") {
-    return normalizeUsage({
-      prompt_tokens: usageMeta.promptTokenCount || 0,
-      // Gemini reports thinking apart from the answer; both are billed as output,
-      // and the canonical contract is completion_tokens INCLUDING reasoning.
-      completion_tokens: (usageMeta.candidatesTokenCount || 0) + (usageMeta.thoughtsTokenCount || 0),
-      total_tokens: usageMeta.totalTokenCount,
-      cached_tokens: usageMeta.cachedContentTokenCount,
-      reasoning_tokens: usageMeta.thoughtsTokenCount
-    });
-  }
-
-  // Ollama NDJSON format (raw from provider, before translation)
-  // Ollama sends: {"model":"...","done":true,"prompt_eval_count":N,"eval_count":M,"prompt_eval_cached_count":C}
-  // prompt_eval_cached_count is a cache-read subset of prompt_eval_count (cache-INCLUSIVE).
-  if (chunk.done === true && typeof chunk.prompt_eval_count === "number") {
-    return normalizeUsage({
-      prompt_tokens: chunk.prompt_eval_count || 0,
-      completion_tokens: chunk.eval_count || 0,
-      total_tokens: (chunk.prompt_eval_count || 0) + (chunk.eval_count || 0),
-      cached_tokens: chunk.prompt_eval_cached_count || 0
+      prompt_tokens: prompt,
+      completion_tokens: completion,
+      total_tokens: prompt != null && completion != null ? prompt + completion : undefined,
+      cached_tokens: chunk.prompt_eval_cached_count ?? 0,
     });
   }
 
   return null;
 }
 
-// Field-wise max-merge of two usage objects. Anthropic splits usage across
-// events: message_start has real input+cache (output is a placeholder 1),
-// message_delta has the real cumulative output (input/cache absent). Max keeps
-// the meaningful value from each without clobbering. Idempotent for other
-// providers that emit a single complete usage object.
-//
-// Exception: some Anthropic-compatible providers (e.g. Alibaba Token Plan)
-// report message_start.input_tokens as the TOTAL before cache accounting, then
-// message_delta.input_tokens as the NON-CACHED portion alongside cache fields.
-// In that case max-merge keeps the inflated pre-cache total; prefer the delta's
-// input_tokens so canonicalizeUsage folds cache correctly.
+// Stream counters are cumulative. Some Claude-compatible providers report an
+// inclusive input at message_start, then replace it with new input and cache
+// breakdown in message_delta.
 export function mergeUsage(prev, next) {
-  if (!prev) return next || null;
-  if (!next) return prev;
-  // The upstream trailer supersedes the estimate emitted with the finish chunk.
-  if (prev.estimated) return next;
+  if (!prev || prev.estimated) return next || prev || null;
+  if (!next || next.estimated) return prev;
+
   const merged = { ...prev };
-  const nextHasCache = next.cache_read_input_tokens != null || next.cache_creation_input_tokens != null;
-  const prevHasCache = prev.cache_read_input_tokens != null || prev.cache_creation_input_tokens != null;
-  const preferNextInput = nextHasCache && !prevHasCache && next.prompt_tokens != null;
-  for (const [k, v] of Object.entries(next)) {
-    // typeof NaN === "number" — guard with Number.isFinite so one malformed
-    // chunk can't poison the whole accumulation (Math.max(x, NaN) is NaN).
-    if (typeof v === "number" && Number.isFinite(v)) {
-      if (k === "prompt_tokens" && preferNextInput) {
-        merged[k] = v;
-      } else {
-        merged[k] = Math.max(typeof merged[k] === "number" ? merged[k] : 0, v);
-      }
-    } else if (v && typeof v === "object") {
-      merged[k] = v; // nested details objects: take latest
+  const hasCache = usage => usage.cache_read_input_tokens != null ||
+    (usage.cached_tokens == null && usage.cache_creation_input_tokens != null);
+  const replaceInput = hasCache(next) && !hasCache(prev);
+  for (const [field, value] of Object.entries(next)) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      merged[field] = (field === "prompt_tokens" && replaceInput)
+        ? value
+        : Math.max(merged[field] ?? 0, value);
+    } else if (value && typeof value === "object") {
+      merged[field] = { ...merged[field], ...value };
     }
   }
   return merged;
+}
+
+// Observe provider events before any response translation or display estimates.
+export function createUsageMeasurement() {
+  let tokens = null;
+  let estimatedTokens = null;
+  let serviceTier;
+  let resolvedModel;
+  let complete = false;
+  let failed = false;
+  let hasGeminiUsage = false;
+  let candidateTokens;
+  let toolPromptTokens;
+
+  return {
+    observe(chunk, eventName = chunk?.type) {
+      const response = chunk?.message ?? chunk?.response ?? chunk;
+      const gemini = chunk?.usageMetadata ?? response?.usageMetadata;
+      const tier = response?.service_tier ?? response?.usage?.service_tier ?? chunk?.service_tier
+        ?? response?.serviceTier ?? response?.usage?.speed ?? gemini?.trafficType;
+      const model = response?.modelVersion ?? response?.model ?? chunk?.modelVersion ?? chunk?.model;
+      if (typeof tier === "string" && tier.trim()) serviceTier = tier;
+      if (typeof model === "string" && model.trim()) resolvedModel = model;
+
+      const extracted = extractUsage(chunk, eventName);
+      const choices = Array.isArray(chunk?.choices) ? chunk.choices : null;
+      const chatFinished = choices?.some(choice => !!choice?.finish_reason);
+      const isChatDelta = choices?.some(choice => !!choice?.delta);
+      const isChatPlaceholder = isChatDelta && !chatFinished
+        && !TOKEN_FIELDS.some(field => extracted?.[field] > 0);
+      if (extracted?.estimated) {
+        estimatedTokens = extracted;
+      } else if (extracted && !isChatPlaceholder) {
+        // Claude's message_start output is provisional. Wait for a message_delta
+        // before treating even a zero output count as a measurement.
+        const observed = { ...extracted };
+        if (eventName === "message_start") delete observed.completion_tokens;
+        tokens = mergeUsage(tokens, normalizeUsage(observed));
+      }
+      hasGeminiUsage ||= !!gemini;
+      const candidates = tokenCount(gemini?.candidatesTokenCount);
+      if (candidates != null) candidateTokens = Math.max(candidateTokens ?? 0, candidates);
+      const toolPrompt = tokenCount(gemini?.toolUsePromptTokenCount);
+      if (toolPrompt != null) toolPromptTokens = Math.max(toolPromptTokens ?? 0, toolPrompt);
+
+      failed ||= !!chunk?.error || eventName === "error" || eventName === "response.failed"
+        || response?.status === "failed";
+      complete ||= eventName === "message_stop" || eventName === "response.completed"
+        || eventName === "response.done" || eventName === "response.incomplete"
+        || response?.status === "completed" || response?.status === "incomplete"
+        || (eventName === "message_delta" && !!chunk?.delta?.stop_reason)
+        || chunk?.done === true || chatFinished
+        || (choices?.length === 0 && !!extracted)
+        || (Array.isArray(response?.candidates) && response.candidates.some(candidate => !!candidate?.finishReason));
+      return extracted;
+    },
+
+    result({ json = false } = {}) {
+      const measured = tokens && { ...tokens };
+      if (measured?.prompt_tokens != null && toolPromptTokens != null) measured.prompt_tokens += toolPromptTokens;
+      if (measured && candidateTokens != null) {
+        measured.completion_tokens = candidateTokens + (measured.reasoning_tokens ?? 0);
+      } else if (hasGeminiUsage && measured && (json || complete)) {
+        // Gemini may omit candidatesTokenCount. Prefer the final total over the
+        // reasoning count alone when the reported input accounts for the rest.
+        const output = measured.total_tokens - measured.prompt_tokens;
+        if (output >= (measured.reasoning_tokens ?? 0)) measured.completion_tokens = output;
+      }
+      if (!measured && estimatedTokens) {
+        return { tokens: canonicalizeUsage(estimatedTokens), usageKind: "estimated", serviceTier, resolvedModel };
+      }
+      const usageKind = !measured ? "missing"
+        : !failed && (json || complete) && measured.prompt_tokens != null && measured.completion_tokens != null
+          ? "reported" : "partial";
+      return { tokens: canonicalizeUsage(measured), usageKind, serviceTier, resolvedModel };
+    },
+  };
 }
 
 /**

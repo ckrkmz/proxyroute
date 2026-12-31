@@ -1,0 +1,520 @@
+{
+  "source": {
+    "url": "https://models.dev/api.json",
+    "sha256": "05afcea9d71c6ddff27bc4c22c192df548cc3b3a63b6bc09c931a79bc8d9793d",
+    "unit": "USD per 1M tokens",
+    "report": "06bf7548 R0"
+  },
+  "pairs": [
+    {
+      "no": 1,
+      "id": "nvidia/nemotron-3.5-super-vl",
+      "cost": {
+        "input": 0.15,
+        "output": 0.47
+      },
+      "first": {
+        "id": "nvidia/nemotron-3.5-super-vl:free",
+        "cost": {
+          "input": 0.0,
+          "output": 0.0
+        }
+      }
+    },
+    {
+      "no": 2,
+      "id": "nvidia/nemotron-3.5-lightning:free",
+      "cost": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "first": {
+        "id": "nvidia/nemotron-3.5-lightning",
+        "cost": {
+          "input": 0.05,
+          "output": 0.16
+        }
+      }
+    },
+    {
+      "no": 3,
+      "id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "cost": {
+        "input": 0.3,
+        "output": 1.2
+      },
+      "first": {
+        "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "cost": {
+          "input": 0.0,
+          "output": 0.0
+        }
+      }
+    },
+    {
+      "no": 4,
+      "id": "particle-ai/particle-1",
+      "cost": {
+        "input": 0.07,
+        "output": 0.5
+      },
+      "first": {
+        "id": "particle-ai/particle-1:free",
+        "cost": {
+          "input": 0.0,
+          "output": 0.0
+        }
+      }
+    },
+    {
+      "no": 5,
+      "id": "prime-intellect/intellect-4:free",
+      "cost": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "first": {
+        "id": "prime-intellect/intellect-4",
+        "cost": {
+          "input": 0.1,
+          "output": 0.4
+        }
+      }
+    },
+    {
+      "no": 6,
+      "id": "mistralai/mistral-nemo",
+      "cost": {
+        "input": 0.029,
+        "output": 0.03
+      },
+      "first": {
+        "id": "mistralai/mistral-nemo:tee",
+        "cost": {
+          "input": 0.03,
+          "output": 0.03
+        }
+      }
+    },
+    {
+      "no": 7,
+      "id": "~deepseek/deepseek-flash-latest:tee",
+      "cost": {
+        "input": 0.21,
+        "output": 1.1
+      },
+      "first": {
+        "id": "~deepseek/deepseek-flash-latest",
+        "cost": {
+          "input": 0.015,
+          "output": 0.06
+        }
+      }
+    },
+    {
+      "no": 8,
+      "id": "google/gemma-4-31b-it",
+      "cost": {
+        "input": 0.083,
+        "output": 0.139
+      },
+      "first": {
+        "id": "google/gemma-4-31b-it:tee",
+        "cost": {
+          "input": 0.095,
+          "output": 0.29
+        }
+      }
+    },
+    {
+      "no": 9,
+      "id": "google/gemma-4-31b-it:free",
+      "cost": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "first": {
+        "id": "google/gemma-4-31b-it:tee",
+        "cost": {
+          "input": 0.095,
+          "output": 0.29
+        }
+      }
+    },
+    {
+      "no": 10,
+      "id": "google/gemma-4-26b-a4b-it:free",
+      "cost": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "first": {
+        "id": "google/gemma-4-26b-a4b-it:tee",
+        "cost": {
+          "input": 0.032,
+          "output": 0.117
+        }
+      }
+    },
+    {
+      "no": 11,
+      "id": "google/gemma-4-26b-a4b-it",
+      "cost": {
+        "input": 0.06375,
+        "output": 0.19125
+      },
+      "first": {
+        "id": "google/gemma-4-26b-a4b-it:tee",
+        "cost": {
+          "input": 0.032,
+          "output": 0.117
+        }
+      }
+    },
+    {
+      "no": 12,
+      "id": "tencent/hy4.1-flash",
+      "cost": {
+        "input": 0.035,
+        "output": 0.1405
+      },
+      "first": {
+        "id": "tencent/hy4.1-flash:tee",
+        "cost": {
+          "input": 0.6,
+          "output": 2.4
+        }
+      }
+    },
+    {
+      "no": 13,
+      "id": "z-ai/glm-5.3",
+      "cost": {
+        "input": 0.0774,
+        "output": 1.554
+      },
+      "first": {
+        "id": "z-ai/glm-5.3:free",
+        "cost": {
+          "input": 0.0,
+          "output": 0.0
+        }
+      }
+    },
+    {
+      "no": 14,
+      "id": "z-ai/glm-5.3:tee",
+      "cost": {
+        "input": 1.8,
+        "output": 5.75
+      },
+      "first": {
+        "id": "z-ai/glm-5.3:free",
+        "cost": {
+          "input": 0.0,
+          "output": 0.0
+        }
+      }
+    },
+    {
+      "no": 15,
+      "id": "z-ai/glm-5.3-flash:tee",
+      "cost": {
+        "input": 0.08,
+        "output": 0.5
+      },
+      "first": {
+        "id": "z-ai/glm-5.3-flash",
+        "cost": {
+          "input": 0.075,
+          "output": 0.25
+        }
+      }
+    },
+    {
+      "no": 16,
+      "id": "thinkingmachines/inkling-2-small",
+      "cost": {
+        "input": 0.19,
+        "output": 1.5
+      },
+      "first": {
+        "id": "thinkingmachines/inkling-2-small:tee",
+        "cost": {
+          "input": 0.3,
+          "output": 1.0
+        }
+      }
+    },
+    {
+      "no": 17,
+      "id": "thinkingmachines/inkling-2-mini",
+      "cost": {
+        "input": 0.02475,
+        "output": 0.099
+      },
+      "first": {
+        "id": "thinkingmachines/inkling-2-mini:tee",
+        "cost": {
+          "input": 0.06,
+          "output": 0.24
+        }
+      }
+    },
+    {
+      "no": 18,
+      "id": "openai/gpt-oss-120b:tee",
+      "cost": {
+        "input": 0.12,
+        "output": 0.5
+      },
+      "first": {
+        "id": "openai/gpt-oss-120b",
+        "cost": {
+          "input": 0.09,
+          "output": 0.36
+        }
+      }
+    },
+    {
+      "no": 19,
+      "id": "~z-ai/glm-latest:tee",
+      "cost": {
+        "input": 1.8,
+        "output": 5.75
+      },
+      "first": {
+        "id": "~z-ai/glm-latest",
+        "cost": {
+          "input": 1.4,
+          "output": 4.4
+        }
+      }
+    },
+    {
+      "no": 20,
+      "id": "~z-ai/glm-flash-latest:tee",
+      "cost": {
+        "input": 0.08,
+        "output": 0.5
+      },
+      "first": {
+        "id": "~z-ai/glm-flash-latest",
+        "cost": {
+          "input": 0.075,
+          "output": 0.25
+        }
+      }
+    },
+    {
+      "no": 21,
+      "id": "qwen/qwen3.6-27b",
+      "cost": {
+        "input": 0.45,
+        "output": 3.2
+      },
+      "first": {
+        "id": "qwen/qwen3.6-27b:tee",
+        "cost": {
+          "input": 0.31,
+          "output": 3.04
+        }
+      }
+    },
+    {
+      "no": 22,
+      "id": "qwen/qwen3-vl-30b-a3b-instruct",
+      "cost": {
+        "input": 0.15,
+        "output": 0.6
+      },
+      "first": {
+        "id": "qwen/qwen3-vl-30b-a3b-instruct:tee",
+        "cost": {
+          "input": 0.17,
+          "output": 0.65
+        }
+      }
+    },
+    {
+      "no": 23,
+      "id": "qwen/qwen3-coder-next:tee",
+      "cost": {
+        "input": 0.11,
+        "output": 0.8
+      },
+      "first": {
+        "id": "qwen/qwen3-coder-next",
+        "cost": {
+          "input": 0.12,
+          "output": 0.8
+        }
+      }
+    },
+    {
+      "no": 24,
+      "id": "qwen/qwen4-35b-a3b",
+      "cost": {
+        "input": 0.06,
+        "output": 0.36
+      },
+      "first": {
+        "id": "qwen/qwen4-35b-a3b:tee",
+        "cost": {
+          "input": 0.029,
+          "output": 0.175
+        }
+      }
+    },
+    {
+      "no": 25,
+      "id": "qwen/qwen3.5-27b:tee",
+      "cost": {
+        "input": 0.225,
+        "output": 1.88
+      },
+      "first": {
+        "id": "qwen/qwen3.5-27b",
+        "cost": {
+          "input": 0.26,
+          "output": 2.6
+        }
+      }
+    },
+    {
+      "no": 26,
+      "id": "qwen/qwen3.8-27b",
+      "cost": {
+        "input": 0.06,
+        "output": 1.96
+      },
+      "first": {
+        "id": "qwen/qwen3.8-27b:tee",
+        "cost": {
+          "input": 0.04,
+          "output": 1.25
+        }
+      }
+    },
+    {
+      "no": 27,
+      "id": "qwen/qwen3-30b-a3b-instruct-2507",
+      "cost": {
+        "input": 0.09,
+        "output": 0.3
+      },
+      "first": {
+        "id": "qwen/qwen3-30b-a3b-instruct-2507:tee",
+        "cost": {
+          "input": 0.1,
+          "output": 0.32
+        }
+      }
+    },
+    {
+      "no": 28,
+      "id": "deepseek/deepseek-v3.2:tee",
+      "cost": {
+        "input": 1.42,
+        "output": 4.7
+      },
+      "first": {
+        "id": "deepseek/deepseek-v3.2",
+        "cost": {
+          "input": 0.26,
+          "output": 0.38
+        }
+      }
+    },
+    {
+      "no": 29,
+      "id": "deepseek/deepseek-v4.1-flash-1214:tee",
+      "cost": {
+        "input": 0.21,
+        "output": 1.1
+      },
+      "first": {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "cost": {
+          "input": 0.015,
+          "output": 0.06
+        }
+      }
+    },
+    {
+      "no": 30,
+      "id": "deepseek/deepseek-v4.1-flash-1017",
+      "cost": {
+        "input": 0.04,
+        "output": 0.3
+      },
+      "first": {
+        "id": "deepseek/deepseek-v4.1-flash-1017:tee",
+        "cost": {
+          "input": 0.3,
+          "output": 1.2
+        }
+      }
+    },
+    {
+      "no": 31,
+      "id": "liquid/lfm-3-1.7b:free",
+      "cost": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "first": {
+        "id": "liquid/lfm-3-1.7b",
+        "cost": {
+          "input": 0.08,
+          "output": 0.2
+        }
+      }
+    },
+    {
+      "no": 32,
+      "id": "~moonshotai/kimi-pro-latest",
+      "cost": {
+        "input": 0.3,
+        "output": 8.0
+      },
+      "first": {
+        "id": "~moonshotai/kimi-pro-latest:tee",
+        "cost": {
+          "input": 2.7,
+          "output": 13.5
+        }
+      }
+    },
+    {
+      "no": 33,
+      "id": "moonshotai/kimi-k3.1-pro",
+      "cost": {
+        "input": 0.3,
+        "output": 8.0
+      },
+      "first": {
+        "id": "moonshotai/kimi-k3.1-pro:tee",
+        "cost": {
+          "input": 2.7,
+          "output": 13.5
+        }
+      }
+    },
+    {
+      "no": 34,
+      "id": "amazon/ergo-1.0",
+      "cost": {
+        "input": 1.0,
+        "output": 3.0
+      },
+      "first": {
+        "id": "amazon/ergo-1.0:tee",
+        "cost": {
+          "input": 1.6,
+          "output": 5.05
+        }
+      }
+    }
+  ]
+}

@@ -7,11 +7,18 @@ import { buildErrorBody } from "open-sse/utils/error.js";
 import { NextRequest } from "next/server";
 
 const dir = mkdtempSync(join(tmpdir(), "inference-health-"));
-let db, derive, observeConnection, providerHealth, endpoint;
+let db, derive, observeConnection, providerHealth, endpoint, updateSettings, conn;
 const now = Date.parse("2026-01-02T00:00:00Z");
 const date = ms => new Date(ms).toISOString();
+const healthRequest = (host = "localhost") => new NextRequest("http://localhost/api/providers/health",
+  { headers: host === null ? {} : { host } });
+const secrets = ["private@test.example","token-secret-41","refresh-secret-43","secret-key-42","sensitive upstream detail",
+  "accessToken","apiKey","refreshToken"];
 beforeAll(async () => {
   vi.stubEnv("DATA_DIR", dir);
+  vi.stubEnv("ALLOW_SQLJS", "1");
+  vi.stubEnv("BASE_URL", "");
+  vi.stubEnv("NEXT_PUBLIC_BASE_URL", "");
   const unavailable = () => { throw new Error("simulated unavailable"); };
   vi.doMock("@/lib/db/adapters/bunSqliteAdapter.js", unavailable);
   vi.doMock("@/lib/db/adapters/betterSqliteAdapter.js", unavailable);
@@ -20,6 +27,12 @@ beforeAll(async () => {
   expect(db.driver).toBe("sql.js");
   ({ deriveConnectionState: derive, observeConnection, providerHealth } = await import("@/lib/observability/providerHealth.js"));
   endpoint = (await import("@/app/api/providers/health/route.js")).GET;
+  const repo = await import("@/lib/db/index.js");
+  updateSettings = repo.updateSettings;
+  await updateSettings({ requireLogin: false });
+  conn = await repo.createProviderConnection({ provider: "example", authType: "oauth", name: "label secret-key-42",
+    email: "private@test.example", accessToken: "token-secret-41", refreshToken: "refresh-secret-43",
+    apiKey: "secret-key-42", lastError: "sensitive upstream detail", lastErrorAt: date(Date.now()-100), errorCode: 401 });
 });
 afterAll(() => { db?.close(); delete global._dbAdapter; vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -53,25 +66,37 @@ it.each([
 });
 
 it("aggregates last 24h in SQLite and exposes no stored credentials or raw error", async () => {
-  const { updateSettings, createProviderConnection } = await import("@/lib/db/index.js");
-  await updateSettings({ requireLogin: false });
-  const conn = await createProviderConnection({ provider: "example", authType: "oauth", name: "label secret-key-42",
-    email: "private@test.example", accessToken: "token-secret-41", refreshToken: "refresh-secret-43",
-    apiKey: "secret-key-42", lastError: "sensitive upstream detail", lastErrorAt: date(Date.now()-100), errorCode: 401 });
   const t = Date.now();
   for (const [ms,lat,status] of [[t-86401000,999,"error"],[t-500,10,"ok"],[t-400,20,"success"],[t-100,null,"error"]]) {
     db.run("INSERT INTO usageHistory(timestamp,connectionId,status,promptTokens,completionTokens,meta) VALUES(?,?,?,?,?,?)",
       [date(ms),conn.id,status,3,2,JSON.stringify({ latencyMs: lat })]);
   }
-  const resp = await endpoint(new NextRequest("http://localhost/api/providers/health"));
+  const resp = await endpoint(healthRequest());
   expect(resp.status).toBe(200);
   const bytes = await resp.text();
-  for (const secret of ["private@test.example","token-secret-41","refresh-secret-43","secret-key-42","sensitive upstream detail","accessToken","apiKey","refreshToken"])
-    expect(bytes).not.toContain(secret);
+  for (const secret of secrets) expect(bytes).not.toContain(secret);
   expect(JSON.parse(bytes).connections.find(c => c.id === conn.id)).toMatchObject({
     state: "degraded", lastErrorCategory: "auth_expired", quota: { known: false }, rateLimitResetAt: null,
     stats24h: { requests: 3, successRate: 2/3, avgLatencyMs: 15, p95LatencyMs: 20, totalTokens: 15 },
   });
+});
+
+it.each([null, "attacker.example", "localhost.attacker.example"])("denies Host %s with login disabled", async host => {
+  const allowed = await endpoint(healthRequest());
+  expect(allowed.status).toBe(200);
+  expect((await allowed.json()).connections).toContainEqual(expect.objectContaining({ id: conn.id }));
+  const denied = await endpoint(healthRequest(host));
+  expect(denied.status).toBe(403);
+  const bytes = await denied.text();
+  for (const value of ["connections", ...secrets]) expect(bytes).not.toContain(value);
+});
+
+it("requires a session with a local Host when login is enabled", async () => {
+  await updateSettings({ requireLogin: true });
+  try {
+    const denied = await endpoint(healthRequest());
+    expect(denied.status).toBe(401);
+  } finally { await updateSettings({ requireLogin: false }); }
 });
 
 it("throttles success writes but records failures and recovery inside the minute", async () => {

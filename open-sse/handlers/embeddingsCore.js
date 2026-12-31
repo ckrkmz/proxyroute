@@ -158,7 +158,7 @@ export async function handleEmbeddingsCore({
 
   return {
     success: true,
-    usage: normalized.usage || null,
+    usage: responseBody?.error || responseBody?.success === false ? null : normalized.usage || null,
     response: new Response(JSON.stringify(normalized), {
       headers: {
         "Content-Type": "application/json",

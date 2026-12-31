@@ -222,6 +222,25 @@ ColumnChart.propTypes = {
 
 /* ------------------------------------------------------------------------ */
 
+function isolatedStepDot(data, { key, color }) {
+  if (data.length < 2) return undefined;
+
+  const isolated = new Set();
+  data.forEach((row, index) => {
+    if (Number.isFinite(row?.[key]) &&
+        !Number.isFinite(data[index - 1]?.[key]) &&
+        !Number.isFinite(data[index + 1]?.[key])) {
+      isolated.add(index);
+    }
+  });
+  if (isolated.size === 0) return undefined;
+
+  return function renderIsolatedDot({ index, cx, cy }) {
+    if (!isolated.has(index)) return null;
+    return <circle key={index} cx={cx} cy={cy} r={3} fill={color} />;
+  };
+}
+
 /**
  * Stepped series chart. series: [{ key, name, color, area?: bool }]
  * The first area series gets a soft vertical gradient fill.
@@ -258,33 +277,24 @@ export function StepChart({
           cursor={{ stroke: CHART.grid, strokeDasharray: "3 4" }}
           content={<ChartTooltip formatter={formatter} labelFormatter={labelFormatter || xTickFormatter} names={names} />}
         />
-        {series.map((s) =>
-          s.area ? (
-            <Area
+        {series.map((s) => {
+          const Series = s.area ? Area : Line;
+          const dot = isolatedStepDot(data, s);
+          return (
+            <Series
               key={s.key}
               type="stepAfter"
               dataKey={s.key}
               name={names[s.key]}
               stroke={s.color}
               strokeWidth={1.25}
-              fill={`url(#${gid}-${s.key})`}
+              {...(s.area ? { fill: `url(#${gid}-${s.key})` } : { dot: false })}
+              {...(dot && { dot })}
               isAnimationActive={false}
               activeDot={{ r: 3, strokeWidth: 0, fill: s.color }}
             />
-          ) : (
-            <Line
-              key={s.key}
-              type="stepAfter"
-              dataKey={s.key}
-              name={names[s.key]}
-              stroke={s.color}
-              strokeWidth={1.25}
-              dot={false}
-              isAnimationActive={false}
-              activeDot={{ r: 3, strokeWidth: 0, fill: s.color }}
-            />
-          ),
-        )}
+          );
+        })}
         {avg > 0 && (
           <ReferenceLine y={avg} stroke={CHART.gold} strokeDasharray="5 4" ifOverflow="extendDomain" label={<AvgFlag />} />
         )}

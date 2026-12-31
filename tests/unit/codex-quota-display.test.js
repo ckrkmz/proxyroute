@@ -16,7 +16,7 @@ it("renders used and remaining shares, monthly amounts and renewal without a fak
     monthly: { used: 120, total: 500, usedPercent: 24, remaining: 76, resetAt: "2027-01-15T08:00:00Z" },
   });
   const html = renderToStaticMarkup(createElement(QuotaTable, { quotas, compact: true }));
-  for (const value of ["Primary window","0% used · 100% left","99.5% used · 0.5% left","120 / 500","24% used · 76% left","Renews"]) {
+  for (const value of ["Primary window","0% used · 100% left",`${(99.5).toLocaleString()}% used · ${(0.5).toLocaleString()}% left`,"120 / 500","24% used · 76% left","Renews"]) {
     expect(html).toContain(value);
   }
   expect(html).not.toContain("5h");

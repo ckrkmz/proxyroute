@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.12
+
+- Refresh model prices from LiteLLM and models.dev and retain the last verified rates when a source fails.
+- Use the tariff available at request start for token costs, even when prices change before the response arrives.
+- Distinguish missing, partial and estimated usage from reported zeroes and show requests awaiting pricing.
+
 ## 1.1.11
 
 - Show reported Codex quota windows, balances and reset times per account. Distinguish missing measurements and sign-in errors from exhausted quotas.

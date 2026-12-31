@@ -150,6 +150,41 @@ Caps accept bytes or `b`, `kb`, `mb` and `gb` suffixes (powers of 1024). Request
 
 Per-key quotas, budgets and concurrency are dashboard policies, not environment variables. See [administration](ADMINISTRATION.md).
 
+## Pricing sources
+
+An exact custom tariff with valid input and output rates in USD per million
+tokens takes precedence.
+For model vendors and subscription routes, ProxyRoute then prefers LiteLLM
+over models.dev. For gateways it prefers models.dev over LiteLLM. Lookup stays
+within the matched provider or vendor and model. The bundled snapshot is the
+last fallback for a matching rate. On subscription routes, catalog pricing
+uses the model vendor's API-equivalent rate for reporting.
+
+Automatic refresh is enabled by default. The first check is normally scheduled
+one minute after startup and the regular interval is 58 minutes. Discovery or
+missing-price events can request an early check, with at least 15 minutes
+between starts.
+Each source has a 60-second fetch timeout and retries independently, starting
+with a 15-minute backoff that grows to four hours. A source's `Retry-After`
+on HTTP 429 or 503 can extend that delay up to 24 hours. Set
+`MODEL_CATALOG_SYNC=off` to disable automatic refresh. Administrators can
+still use **Sync now** or `POST /api/models/catalog-sync`.
+
+Model discovery runs separately, first after two minutes and then hourly by
+default. Set `MODEL_DISCOVERY=off` to disable scheduled discovery or use
+`MODEL_DISCOVERY_INTERVAL_HOURS` to set the interval (1–168 hours).
+
+ProxyRoute keeps the last valid local prices when a source is unreachable or
+its payload is rejected. It stores versioned tariffs in SQLite and mirrors
+current catalogs to `DATA_DIR/model-pricing.json` and
+`DATA_DIR/litellm-pricing.json`. When a few entries are missing or incomplete,
+valid updates can proceed while affected entries retain their last good rates.
+The source reports `degraded` with `coverageLoss`. A 304 response or restart
+does not clear this warning. Widespread loss blocks publication for that source.
+A separate `not-verified-24h` warning indicates that `lastVerifiedAt` is absent
+or at least 24 hours old. See [usage analytics](architecture/usage-analytics.md)
+for the rules that govern historical costs.
+
 ## Development and testing
 
 | Variable | Default | Required | Description |
@@ -237,7 +272,6 @@ The following source-indexed inventory includes runtime, provider, CLI, framewor
 | `MINIMAX_DESKTOP_DATA_DIR` * | See source | Conditional | Read in [open-sse/services/minimaxCodeLease.js](../open-sse/services/minimaxCodeLease.js). |
 | `MITM_ROUTER_BASE` * | See source | Conditional | Read in [src/mitm/handlers/base.js](../src/mitm/handlers/base.js). |
 | `MITM_SERVER_PATH` * | See source | Conditional | Read in [src/shared/services/initializeApp.js](../src/shared/services/initializeApp.js). |
-| `MODEL_CATALOG_SYNC` * | See source | Conditional | Read in [src/lib/modelCatalog/sync.js](../src/lib/modelCatalog/sync.js). |
 | `NEXT_PHASE` * | See source | Conditional | Read in [src/instrumentation.js](../src/instrumentation.js). |
 | `NEXT_PUBLIC_BASE_URL` | See source | Conditional | Read in [src/dashboardGuard.js](../src/dashboardGuard.js). |
 | `NEXT_PUBLIC_CLOUD_URL` | See source | Conditional | Read in [src/app/(dashboard)/dashboard/cli-tools/components/ClaudeToolCard.js](../src/app/%28dashboard%29/dashboard/cli-tools/components/ClaudeToolCard.js). |
